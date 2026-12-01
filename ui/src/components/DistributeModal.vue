@@ -33,6 +33,21 @@ const liveTargets = computed(() =>
   store.targets.filter((target) => target.scope === "global" && store.isLiveTarget(target)),
 );
 
+const allTargetsSelected = computed(
+  () => liveTargets.value.length > 0 && liveTargets.value.every((target) => selectedTargetIds.value.includes(target.id)),
+);
+const someTargetsSelected = computed(
+  () => !allTargetsSelected.value && liveTargets.value.some((target) => selectedTargetIds.value.includes(target.id)),
+);
+
+function toggleAllTargets() {
+  if (allTargetsSelected.value) {
+    selectedTargetIds.value = [];
+  } else {
+    selectedTargetIds.value = liveTargets.value.map((target) => target.id);
+  }
+}
+
 watch(
   () => props.open,
   (isOpen) => {
@@ -102,7 +117,19 @@ async function confirmInstallAndDistribute() {
         <strong class="mono">{{ props.alreadyInstalledSlug || props.suggestedSlug }}</strong>
       </div>
 
-      <div class="targets-label">{{ t("distribute.targetsLabel") }}</div>
+      <div class="targets-head">
+        <span class="targets-label">{{ t("distribute.targetsLabel") }}</span>
+        <label v-if="liveTargets.length" class="select-all-toggle">
+          <span>{{ t("distribute.selectAll") }}</span>
+          <input
+            type="checkbox"
+            :checked="allTargetsSelected"
+            :indeterminate="someTargetsSelected"
+            :disabled="busy"
+            @change="toggleAllTargets"
+          />
+        </label>
+      </div>
       <div class="inset-group targets-list">
         <label v-for="target in liveTargets" :key="target.id" class="inset-row target-pick">
           <span class="agent-dot" :style="{ background: clientColor(target.kind) }" />
@@ -111,6 +138,7 @@ async function confirmInstallAndDistribute() {
           <input
             type="checkbox"
             :checked="selectedTargetIds.includes(target.id)"
+            :disabled="busy"
             @change="toggleTarget(target.id)"
           />
         </label>
@@ -119,13 +147,26 @@ async function confirmInstallAndDistribute() {
 
     <div class="overlay-foot">
       <div class="right">
-        <button type="button" class="btn ghost" @click="emit('close')">{{ t("common.cancel") }}</button>
-        <button type="button" class="btn accent" :disabled="busy" @click="confirmInstallAndDistribute">
-          {{
-            props.alreadyInstalledSlug
-              ? t("distribute.distributeNow")
-              : t("distribute.installAndDistribute", { n: selectedTargetIds.length })
-          }}
+        <button type="button" class="btn ghost" :disabled="busy" @click="emit('close')">{{ t("common.cancel") }}</button>
+        <button
+          type="button"
+          class="btn accent"
+          :class="{ 'is-busy': busy }"
+          :disabled="busy || (Boolean(props.alreadyInstalledSlug) && selectedTargetIds.length === 0)"
+          :aria-busy="busy"
+          @click="confirmInstallAndDistribute"
+        >
+          <template v-if="busy">
+            <AppIcon name="refresh" :size="13" class="spin" />
+            {{ t("distribute.syncing") }}
+          </template>
+          <template v-else>
+            {{
+              props.alreadyInstalledSlug
+                ? t("distribute.distributeNow")
+                : t("distribute.installAndDistribute", { n: selectedTargetIds.length })
+            }}
+          </template>
         </button>
       </div>
     </div>
@@ -139,7 +180,13 @@ async function confirmInstallAndDistribute() {
   background: var(--fill-quaternary); border: 0.5px solid var(--line);
   font-size: 12.5px;
 }
+.targets-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .targets-label { font-size: 12px; font-weight: 600; color: var(--dim); }
+.select-all-toggle {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-size: 12px; color: var(--dim); cursor: pointer; user-select: none;
+  padding-right: 12px;
+}
 .targets-list { max-height: 260px; overflow-y: auto; }
 .target-pick { cursor: pointer; justify-content: flex-start; }
 .agent-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }

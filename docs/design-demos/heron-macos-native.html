@@ -1101,6 +1101,36 @@ button { background: none; border: 0; padding: 0; cursor: pointer; }
   flex: 1; min-width: 0; height: 30px; padding: 0 10px; border-radius: 6px;
   border: 1px solid var(--hairline-strong); background: var(--group-bg); font-family: var(--font-mono); font-size: 12px;
 }
+.mac-btn.danger { color: var(--red); }
+.mac-btn.ghost { background: transparent; border-color: transparent; box-shadow: none; }
+.mac-btn.ghost:hover { background: var(--fill-quaternary); }
+.mac-btn:disabled { opacity: 0.42; pointer-events: none; }
+.trash-badge {
+  display: inline-flex; align-items: center; padding: 1px 7px; border-radius: 99px;
+  background: var(--fill-tertiary); color: var(--label-2); font-size: 11px; font-weight: 500;
+  margin-left: 6px; vertical-align: 1px;
+}
+.trash-conflict-pill {
+  display: inline-flex; align-items: center; padding: 1px 7px; border-radius: 5px;
+  background: var(--orange-soft); color: var(--orange-text); font-size: 11px; font-weight: 500;
+  margin-left: 6px; flex: none;
+}
+.trash-head-actions { display: inline-flex; align-items: center; gap: 6px; }
+.trash-row-ctrl { display: inline-flex; align-items: center; gap: 6px; flex: none; }
+.trash-search-bar {
+  display: flex; align-items: center; gap: 8px; padding: 8px 12px;
+  border-bottom: 0.5px solid var(--hairline); background: var(--fill-quaternary);
+}
+.trash-search-input {
+  flex: 1; min-width: 0; height: 26px; padding: 0 9px; border-radius: 6px;
+  border: 0.5px solid var(--hairline-strong); background: var(--group-bg);
+  font-size: 12px; color: var(--label);
+}
+.trash-empty {
+  padding: 28px 16px; display: flex; flex-direction: column; align-items: center; gap: 6px;
+  text-align: center; color: var(--label-3);
+}
+.trash-empty-title { font-size: 13px; font-weight: 500; color: var(--label-2); }
 </style>
 </head>
 <body>
@@ -1205,6 +1235,7 @@ const state = {
   projectClientFilter: "all",
   expandedProjSkills: {},
   settingsTab: "appearance",
+  trashSearch: "",
   settingsPalette: "default",
   settingsColorMode: "system",
   settingsLanguage: "zh-CN",
@@ -1326,6 +1357,69 @@ const state = {
     { id: "f1", slug: "domain-modeling", tint: "#5856d6", market: "ClawHub", url: "https://github.com/ddd-skills/domain-modeling", desc: "领域建模术语提炼、上下文边界划分与 ADR 架构决策模板。", note: "新项目建模时常备", addedAt: "2 天前" },
     { id: "f2", slug: "huashu-design", tint: "#007aff", market: "GitHub", url: "https://github.com/v5note/huashu-design", desc: "HTML 高保真原型与幻灯片设计工作流", note: "三方向设计规范", addedAt: "1 周前" },
     { id: "f3", slug: "rust-tauri-v2", tint: "#ff6b35", market: "skills.sh", url: "https://github.com/tauri-apps/skill-tauri-v2", desc: "Tauri 2 IPC 安全边界、状态管理与跨平台签名打包完整指南。", note: "桌面端升级用", addedAt: "昨天" }
+  ],
+
+  trashItems: [
+    {
+      id: "swift-testing-guide-2026-11-30T14-20-11-000Z",
+      slug: "swift-testing-guide",
+      deletedAt: "2026-11-30 22:20",
+      desc: "Swift Testing 宏断言、参数化测试与并发隔离最佳实践",
+      tint: "#007aff",
+      category: "测试验证",
+      origin: "GitHub",
+      md: "---\nname: swift-testing-guide\nversion: 1.2.0\n---\n\n使用 `@Test` 与 `#expect` 编写并发安全的 Swift Testing 用例，替代 XCTest 样板代码。"
+    },
+    {
+      id: "sql-perf-audit-2026-11-29T09-12-05-000Z",
+      slug: "sql-perf-audit",
+      deletedAt: "2026-11-29 17:12",
+      desc: "慢查询执行计划分析、联合索引建议与表锁风险审计",
+      tint: "#ff9500",
+      category: "代码审查",
+      origin: "本地收拢",
+      md: "---\nname: sql-perf-audit\n---\n\n自动解析 EXPLAIN ANALYZE 输出，识别全表扫描、隐式类型转换与索引失效风险。"
+    },
+    {
+      id: "wechat-mp-2026-11-28T07-00-00-000Z",
+      slug: "wechat-mp",
+      deletedAt: "2026-11-28 15:00",
+      desc: "微信公众号贴图渲染与长文排版工坊（旧版本备份）",
+      tint: "#ff9500",
+      category: "内容创作",
+      origin: "本地收拢",
+      md: "---\nname: wechat-mp\n---\n\n旧版 12 套公众号贴图模板备份（当前仓库中已有同名新版 wechat-mp）。"
+    },
+    {
+      id: "frontend-a11y-check-2026-11-27T11-45-30-000Z",
+      slug: "frontend-a11y-check",
+      deletedAt: "2026-11-27 19:45",
+      desc: "WCAG 2.2 键盘可达性、ARIA 语义与对比度自动巡检",
+      tint: "#34c759",
+      category: "前端规范",
+      origin: "GitHub",
+      md: "---\nname: frontend-a11y-check\nversion: 0.9.4\n---\n\n检查交互控件的焦点环、键盘 Tab 顺序、ARIA 属性配对与文字对比度。"
+    },
+    {
+      id: "obsidian-daily-sync-2026-11-25T03-18-42-000Z",
+      slug: "obsidian-daily-sync",
+      deletedAt: "2026-11-25 11:18",
+      desc: "将每日会议纪要与任务清单按模板归档到 Obsidian Vault",
+      tint: "#af52de",
+      category: "效率工具",
+      origin: "本地收拢",
+      md: "---\nname: obsidian-daily-sync\n---\n\n按 YYYY-MM-DD 自动追加今日待办、决策记录与反向链接到 Daily Note。"
+    },
+    {
+      id: "release-changelog-2026-11-22T16-05-00-000Z",
+      slug: "release-changelog",
+      deletedAt: "2026-11-23 00:05",
+      desc: "按 Conventional Commits 自动生成中英文发版日志与迁移说明",
+      tint: "#5856d6",
+      category: "发版运维",
+      origin: "GitHub",
+      md: "---\nname: release-changelog\nversion: 2.0.1\n---\n\n聚合 feat / fix / breaking change 提交，生成面向用户的中英文 Release Notes。"
+    }
   ]
 };
 
@@ -3104,10 +3198,17 @@ function renderSettingsView(area) {
       </div>
     `;
   } else if (state.settingsTab === "dataPaths") {
+    const isWin = state.os === "windows";
+    const appDataPath = isWin ? "%APPDATA%\\xin.v5ai.heron" : "~/Library/Application Support/xin.v5ai.heron";
+    const trashDirPath = isWin ? `${appDataPath}\\trash` : `${appDataPath}/trash`;
+    const trashCount = state.trashItems.length;
+    const conflictCount = state.trashItems.filter(isTrashConflict).length;
+    const restorableCount = trashCount - conflictCount;
     const paths = [
-      { name: "数据根目录", path: state.os === "windows" ? "%USERPROFILE%\\.heron" : "~/.heron" },
-      { name: "市场缓存", path: state.os === "windows" ? "%LOCALAPPDATA%\\heron\\market" : "~/.cache/heron/market" },
-      { name: "日志目录", path: state.os === "windows" ? "%USERPROFILE%\\.heron\\logs" : "~/.heron/logs" }
+      { key: "store", name: "Skill 仓库", hint: "所有受管 Skill 的统一存储目录", path: storePath() },
+      { key: "data", name: "应用数据", hint: "SQLite 索引库与运行时配置", path: appDataPath },
+      { key: "sourcesCache", name: "来源缓存", hint: "Git 仓库克隆与升级缓存", path: isWin ? `${appDataPath}\\sources-cache` : `${appDataPath}/sources-cache` },
+      { key: "trash", name: "回收站", hint: "安全移除的 Skill 暂存目录", path: trashDirPath }
     ];
     paneHtml = `
       <div class="set-group">
@@ -3116,12 +3217,51 @@ function renderSettingsView(area) {
           ${paths.map(p => `
             <div class="inset-row set-row">
               <div class="set-row-info">
-                <div class="row-name">${p.name}</div>
+                <div class="row-name">
+                  ${p.name}
+                  ${p.key === "trash" ? `<span class="trash-badge">${trashCount > 0 ? `${trashCount} 项` : "空"}</span>` : ""}
+                </div>
+                <div class="set-row-meta">${esc(p.hint)}</div>
                 <div class="set-row-meta mono">${esc(p.path)}</div>
               </div>
-              <button class="mac-btn sm" data-set-open="${esc(p.path)}">打开</button>
+              <div class="trash-row-ctrl">
+                ${p.key === "trash" ? `<button class="mac-btn sm ghost" id="btnTrashEmptyInline" ${trashCount === 0 ? "disabled" : ""}>清空</button>` : ""}
+                <button class="mac-btn sm" data-set-open="${esc(p.path)}">打开</button>
+              </div>
             </div>
           `).join("")}
+        </div>
+      </div>
+
+      <div class="set-group">
+        <div class="insp-group-label">
+          <span>回收站内容 · ${trashCount} 项${conflictCount ? `（${conflictCount} 项同名冲突）` : ""}</span>
+          ${trashCount > 0 ? `
+            <span class="trash-head-actions">
+              <button class="mac-btn sm tint" id="btnTrashRestoreAll" ${restorableCount === 0 ? "disabled" : ""}>全部还原${restorableCount < trashCount && restorableCount > 0 ? ` (${restorableCount})` : ""}</button>
+              <button class="mac-btn sm danger" id="btnTrashEmptyTop">清空回收站</button>
+            </span>
+          ` : ""}
+        </div>
+        <div class="set-callout">
+          还原会将 Skill 移回公共仓库（<span class="mono">${esc(storePath())}</span>）并重新注册索引，不会自动重新分发到 Agent；若仓库中已存在同名 Skill，需先处理同名项后再还原。
+        </div>
+        <div class="inset-group">
+          ${trashCount === 0 ? `
+            <div class="trash-empty">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" style="opacity:.6;"><path d="M4.5 7h15"/><path d="M9.5 7V4.5h5V7"/><path d="M6.5 7l1 12.5h9l1-12.5"/><path d="M10 10.5v6M14 10.5v6"/></svg>
+              <div class="trash-empty-title">回收站为空</div>
+              <div class="set-row-meta">从仓库或 Agent 安全移除的 Skill 会暂存在这里，随时可以还原。</div>
+            </div>
+          ` : `
+            ${(trashCount >= 4 || state.trashSearch) ? `
+              <div class="trash-search-bar">
+                <input class="trash-search-input" id="trashSearchInput" value="${esc(state.trashSearch)}" placeholder="按名称或目录筛选暂存项…" />
+                <button class="mac-btn sm ghost" id="btnTrashSearchClear" style="${state.trashSearch ? "" : "display:none;"}">清空</button>
+              </div>
+            ` : ""}
+            <div id="trashListBody">${renderTrashRowsHtml()}</div>
+          `}
         </div>
       </div>
     `;
@@ -3254,6 +3394,33 @@ function renderSettingsView(area) {
     showToast(state.settingsProxyEnabled ? "代理已启用" : "代理已停用");
     renderSettingsView(area);
   });
+
+  if (state.settingsTab === "dataPaths") {
+    document.getElementById("btnTrashEmptyInline")?.addEventListener("click", openTrashEmptySheet);
+    document.getElementById("btnTrashEmptyTop")?.addEventListener("click", openTrashEmptySheet);
+    document.getElementById("btnTrashRestoreAll")?.addEventListener("click", restoreAllTrash);
+
+    const listBody = document.getElementById("trashListBody");
+    const searchInput = document.getElementById("trashSearchInput");
+    const clearBtn = document.getElementById("btnTrashSearchClear");
+    const refreshTrashList = () => {
+      if (!listBody) return;
+      listBody.innerHTML = renderTrashRowsHtml();
+      bindTrashRowActions(listBody, refreshTrashList);
+      if (clearBtn) clearBtn.style.display = state.trashSearch ? "" : "none";
+    };
+    if (listBody) bindTrashRowActions(listBody, refreshTrashList);
+    searchInput?.addEventListener("input", e => {
+      state.trashSearch = e.target.value;
+      refreshTrashList();
+    });
+    clearBtn?.addEventListener("click", () => {
+      state.trashSearch = "";
+      if (searchInput) searchInput.value = "";
+      refreshTrashList();
+      searchInput?.focus();
+    });
+  }
 }
 
 // ==========================================================================
@@ -3321,8 +3488,213 @@ function openSafeRmSheet(id) {
   `);
   document.getElementById("shConfirmRm")?.addEventListener("click", () => {
     state.unmanaged = state.unmanaged.filter(x => x.id !== id);
+    if (!isLink) {
+      const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+      state.trashItems.unshift({
+        id: `${u.slug}-${stamp}`,
+        slug: u.slug,
+        deletedAt: "刚刚",
+        desc: "从 Agent 目录安全移除的 Skill",
+        tint: "#007aff",
+        category: "本地收拢",
+        origin: "回收站",
+        md: u.md || `---\nname: ${u.slug}\n---\n`
+      });
+    }
     closeSheet();
     showToast(isLink ? "已安全移除链接" : "已移至 Heron 回收站");
+    renderAll();
+  });
+}
+
+function isTrashConflict(item) {
+  const needle = item.slug.toLowerCase();
+  return state.skills.some(s => s.slug.toLowerCase() === needle);
+}
+
+function trashEntryPath(item) {
+  const isWin = state.os === "windows";
+  const base = isWin ? "%APPDATA%\\xin.v5ai.heron\\trash" : "~/Library/Application Support/xin.v5ai.heron/trash";
+  return isWin ? `${base}\\${item.id}` : `${base}/${item.id}`;
+}
+
+function renderTrashRowsHtml() {
+  const q = state.trashSearch.trim().toLowerCase();
+  const list = state.trashItems.filter(item =>
+    !q || item.slug.toLowerCase().includes(q) || item.id.toLowerCase().includes(q) || (item.desc || "").toLowerCase().includes(q)
+  );
+  if (!list.length) {
+    return `
+      <div class="trash-empty">
+        <div class="trash-empty-title">没有匹配的暂存项</div>
+        <div class="set-row-meta">当前筛选关键字为「${esc(state.trashSearch.trim())}」</div>
+        <button class="mac-btn sm" id="btnTrashFilterReset" style="margin-top:4px;">清空筛选</button>
+      </div>
+    `;
+  }
+  return list.map(item => {
+    const isConflict = isTrashConflict(item);
+    return `
+      <div class="inset-row set-row">
+        <div class="set-row-info">
+          <div class="row-name">
+            ${esc(item.slug)}
+            ${isConflict ? `<span class="trash-conflict-pill">同名冲突</span>` : ""}
+          </div>
+          ${item.desc ? `<div class="set-row-meta" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(item.desc)}</div>` : ""}
+          <div class="set-row-meta">
+            删除于 ${esc(item.deletedAt)} · <span class="mono">${esc(item.id)}</span>
+            ${isConflict ? ` · <span style="color:var(--orange-text);">仓库中已存在同名 Skill</span>` : ""}
+          </div>
+        </div>
+        <div class="trash-row-ctrl">
+          <button class="mac-btn sm tint" data-trash-restore="${esc(item.id)}" ${isConflict ? `disabled title="仓库中已存在同名 Skill，请先移除或重命名仓库中的版本"` : ""}>还原</button>
+          <button class="mac-btn sm" data-trash-preview="${esc(item.id)}">预览</button>
+          <button class="mac-btn sm danger" data-trash-del="${esc(item.id)}">彻底删除</button>
+        </div>
+      </div>
+    `;
+  }).join("");
+}
+
+function bindTrashRowActions(container, onFilterReset) {
+  container.querySelectorAll("[data-trash-restore]").forEach(b => b.addEventListener("click", () => {
+    restoreTrashItem(b.dataset.trashRestore);
+  }));
+  container.querySelectorAll("[data-trash-preview]").forEach(b => b.addEventListener("click", () => {
+    openTrashPreviewSheet(b.dataset.trashPreview);
+  }));
+  container.querySelectorAll("[data-trash-del]").forEach(b => b.addEventListener("click", () => {
+    openTrashDeleteSheet(b.dataset.trashDel);
+  }));
+  container.querySelector("#btnTrashFilterReset")?.addEventListener("click", () => {
+    state.trashSearch = "";
+    const inp = document.getElementById("trashSearchInput");
+    if (inp) inp.value = "";
+    onFilterReset();
+    inp?.focus();
+  });
+}
+
+function restoreTrashItem(id) {
+  const item = state.trashItems.find(x => x.id === id);
+  if (!item) return;
+  if (isTrashConflict(item)) {
+    showToast(`仓库中已存在「${item.slug}」，无法直接还原`);
+    return;
+  }
+  state.trashItems = state.trashItems.filter(x => x.id !== id);
+  state.skills.unshift({
+    slug: item.slug,
+    tint: item.tint || "#007aff",
+    category: item.category || "本地收拢",
+    version: "local",
+    desc: item.desc || "从回收站还原的 Skill",
+    origin: "回收站还原",
+    md: item.md || `---\nname: ${item.slug}\n---\n`,
+    map: {}
+  });
+  showToast(`已还原「${item.slug}」到 Skill 仓库`);
+  renderAll();
+}
+
+function restoreAllTrash() {
+  const restorable = state.trashItems.filter(item => !isTrashConflict(item));
+  const skipped = state.trashItems.length - restorable.length;
+  if (!restorable.length) {
+    showToast("暂无可直接还原的 Skill，请先处理同名冲突项");
+    return;
+  }
+  const restorableIds = new Set(restorable.map(x => x.id));
+  state.trashItems = state.trashItems.filter(x => !restorableIds.has(x.id));
+  restorable.slice().reverse().forEach(item => {
+    state.skills.unshift({
+      slug: item.slug,
+      tint: item.tint || "#007aff",
+      category: item.category || "本地收拢",
+      version: "local",
+      desc: item.desc || "从回收站还原的 Skill",
+      origin: "回收站还原",
+      md: item.md || `---\nname: ${item.slug}\n---\n`,
+      map: {}
+    });
+  });
+  if (state.trashItems.length === 0) state.trashSearch = "";
+  showToast(skipped > 0
+    ? `已还原 ${restorable.length} 项到仓库，跳过 ${skipped} 项同名冲突`
+    : `已全部还原 ${restorable.length} 项到 Skill 仓库`);
+  renderAll();
+}
+
+function openTrashPreviewSheet(id) {
+  const item = state.trashItems.find(x => x.id === id);
+  if (!item) return;
+  const isConflict = isTrashConflict(item);
+  const fullPath = trashEntryPath(item);
+  openSheet(`
+    <div class="sheet-head"><h3>${esc(item.slug)}</h3><button class="mac-btn sm" onclick="closeSheet()">关闭</button></div>
+    <div class="sheet-body">
+      <div class="set-row-meta">删除于 ${esc(item.deletedAt)} · 暂存目录</div>
+      <div class="mono" style="color:var(--label-2);word-break:break-all;">${esc(fullPath)}</div>
+      ${isConflict ? `<div class="set-callout" style="color:var(--orange-text);background:var(--orange-soft);border-color:transparent;">仓库中已存在同名「${esc(item.slug)}」，需先移除或重命名仓库中的版本后再还原。</div>` : ""}
+      <pre class="preview-pre">${esc(item.md || "（无 SKILL.md 预览内容）")}</pre>
+    </div>
+    <div class="sheet-foot">
+      <button class="mac-btn" id="shTrashOpenDir">打开所在目录</button>
+      <button class="mac-btn" onclick="closeSheet()">关闭</button>
+      ${!isConflict ? `<button class="mac-btn blue" id="shTrashRestoreNow">还原到仓库</button>` : ""}
+    </div>
+  `);
+  document.getElementById("shTrashOpenDir")?.addEventListener("click", () => {
+    showToast(`已在文件管理器打开 ${fullPath}`);
+  });
+  document.getElementById("shTrashRestoreNow")?.addEventListener("click", () => {
+    closeSheet();
+    restoreTrashItem(item.id);
+  });
+}
+
+function openTrashDeleteSheet(id) {
+  const item = state.trashItems.find(x => x.id === id);
+  if (!item) return;
+  openSheet(`
+    <div class="sheet-head"><h3>彻底删除</h3><button class="mac-btn sm" onclick="closeSheet()">关闭</button></div>
+    <div class="sheet-body">
+      <div>确定从回收站彻底删除 <b>${esc(item.slug)}</b> 吗？此操作将永久移除磁盘上的暂存目录，无法恢复。</div>
+      <div class="mono" style="color:var(--label-3);word-break:break-all;">${esc(trashEntryPath(item))}</div>
+    </div>
+    <div class="sheet-foot">
+      <button class="mac-btn" onclick="closeSheet()">取消</button>
+      <button class="mac-btn danger" id="shTrashDelConfirm">彻底删除</button>
+    </div>
+  `);
+  document.getElementById("shTrashDelConfirm")?.addEventListener("click", () => {
+    state.trashItems = state.trashItems.filter(x => x.id !== id);
+    if (state.trashItems.length === 0) state.trashSearch = "";
+    closeSheet();
+    showToast(`已彻底删除「${item.slug}」`);
+    renderAll();
+  });
+}
+
+function openTrashEmptySheet() {
+  const count = state.trashItems.length;
+  if (!count) return;
+  openSheet(`
+    <div class="sheet-head"><h3>清空回收站</h3><button class="mac-btn sm" onclick="closeSheet()">关闭</button></div>
+    <div class="sheet-body">
+      <div>确定清空回收站中的全部 <b>${count}</b> 项吗？清空后这些暂存目录将被永久删除，无法恢复。</div>
+    </div>
+    <div class="sheet-foot">
+      <button class="mac-btn" onclick="closeSheet()">取消</button>
+      <button class="mac-btn danger" id="shTrashEmptyConfirm">确认清空 (${count})</button>
+    </div>
+  `);
+  document.getElementById("shTrashEmptyConfirm")?.addEventListener("click", () => {
+    state.trashItems = [];
+    state.trashSearch = "";
+    closeSheet();
+    showToast(`已清空回收站（${count} 项）`);
     renderAll();
   });
 }

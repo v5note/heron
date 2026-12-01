@@ -15,10 +15,129 @@ const store = useAppStore();
 const { t } = useI18n();
 
 const boardRef = ref<HTMLElement | null>(null);
+const workspaceRef = ref<HTMLElement | null>(null);
 const leftScrollRef = ref<HTMLElement | null>(null);
 const rightScrollRef = ref<HTMLElement | null>(null);
 const inspectorRef = ref<HTMLElement | null>(null);
 const inspectorSearchInputRef = ref<HTMLInputElement | null>(null);
+
+const INSPECTOR_WIDTH_KEY = "heron.inspectorWidth";
+const INSPECTOR_DEFAULT_WIDTH = 338;
+const INSPECTOR_MIN_WIDTH = 240;
+const INSPECTOR_MAX_WIDTH = 480;
+const GRAPH_STAGE_MIN_WIDTH = 380;
+
+function readSavedInspectorWidth(): number | null {
+  try {
+    const raw = localStorage.getItem(INSPECTOR_WIDTH_KEY);
+    if (!raw) return null;
+    const parsed = Number(raw);
+    if (!Number.isFinite(parsed)) return null;
+    if (parsed < INSPECTOR_MIN_WIDTH || parsed > INSPECTOR_MAX_WIDTH) return null;
+    return Math.round(parsed);
+  } catch {
+    return null;
+  }
+}
+
+function persistInspectorWidth(width: number | null) {
+  try {
+    if (width === null) localStorage.removeItem(INSPECTOR_WIDTH_KEY);
+    else localStorage.setItem(INSPECTOR_WIDTH_KEY, String(width));
+  } catch {
+    /* ignore storage errors */
+  }
+}
+
+const workspaceWidth = ref(0);
+const customInspectorWidth = ref<number | null>(readSavedInspectorWidth());
+const isResizingInspector = ref(false);
+
+const inspectorMaxWidth = computed(() => {
+  if (workspaceWidth.value <= 0) return INSPECTOR_MAX_WIDTH;
+  return Math.max(
+    INSPECTOR_MIN_WIDTH,
+    Math.min(INSPECTOR_MAX_WIDTH, Math.floor(workspaceWidth.value - GRAPH_STAGE_MIN_WIDTH)),
+  );
+});
+
+const defaultInspectorWidth = computed(() => {
+  if (workspaceWidth.value <= 0 || workspaceWidth.value >= 1060) {
+    return INSPECTOR_DEFAULT_WIDTH;
+  }
+  return Math.round(
+    Math.max(248, Math.min(INSPECTOR_DEFAULT_WIDTH, workspaceWidth.value * 0.32)),
+  );
+});
+
+const effectiveInspectorWidth = computed(() => {
+  const target = customInspectorWidth.value ?? defaultInspectorWidth.value;
+  return Math.round(
+    Math.min(inspectorMaxWidth.value, Math.max(INSPECTOR_MIN_WIDTH, target)),
+  );
+});
+
+const inspectorCompact = computed(() => effectiveInspectorWidth.value <= 272);
+const workspaceStyle = computed(() => ({
+  "--inspector-w": `${effectiveInspectorWidth.value}px`,
+}));
+
+let dragStartX = 0;
+let dragStartWidth = INSPECTOR_DEFAULT_WIDTH;
+
+function onInspectorResizeMove(e: PointerEvent) {
+  if (!isResizingInspector.value) return;
+  const next = Math.min(
+    inspectorMaxWidth.value,
+    Math.max(INSPECTOR_MIN_WIDTH, Math.round(dragStartWidth + (dragStartX - e.clientX))),
+  );
+  customInspectorWidth.value = next;
+}
+
+function stopInspectorResize() {
+  if (!isResizingInspector.value) return;
+  isResizingInspector.value = false;
+  window.removeEventListener("pointermove", onInspectorResizeMove);
+  window.removeEventListener("pointerup", stopInspectorResize);
+  window.removeEventListener("pointercancel", stopInspectorResize);
+  document.body.style.cursor = "";
+  document.body.style.userSelect = "";
+  persistInspectorWidth(customInspectorWidth.value);
+}
+
+function startInspectorResize(e: PointerEvent) {
+  if (e.button !== 0) return;
+  e.preventDefault();
+  dragStartX = e.clientX;
+  dragStartWidth = effectiveInspectorWidth.value;
+  isResizingInspector.value = true;
+  document.body.style.cursor = "col-resize";
+  document.body.style.userSelect = "none";
+  window.addEventListener("pointermove", onInspectorResizeMove);
+  window.addEventListener("pointerup", stopInspectorResize);
+  window.addEventListener("pointercancel", stopInspectorResize);
+}
+
+function resetInspectorWidth() {
+  customInspectorWidth.value = null;
+  persistInspectorWidth(null);
+}
+
+function onInspectorResizeKeydown(e: KeyboardEvent) {
+  if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+    e.preventDefault();
+    const delta = e.key === "ArrowLeft" ? 16 : -16;
+    const next = Math.min(
+      inspectorMaxWidth.value,
+      Math.max(INSPECTOR_MIN_WIDTH, effectiveInspectorWidth.value + delta),
+    );
+    customInspectorWidth.value = next;
+    persistInspectorWidth(next);
+  } else if (e.key === "Home" || e.key === "Enter") {
+    e.preventDefault();
+    resetInspectorWidth();
+  }
+}
 
 const skillSearch = ref("");
 const inspectorSearch = ref("");
@@ -593,20 +712,32 @@ watch(
   { deep: false },
 );
 
+function syncWorkspaceSize() {
+  if (workspaceRef.value) {
+    workspaceWidth.value = workspaceRef.value.clientWidth;
+  }
+  scheduleDrawEdges();
+}
+
 onMounted(() => {
   if (!store.ready) void store.init();
   document.addEventListener("click", onDocClick);
-  if (boardRef.value && typeof ResizeObserver !== "undefined") {
-    resizeObserver = new ResizeObserver(scheduleDrawEdges);
-    resizeObserver.observe(boardRef.value);
+  if (workspaceRef.value) {
+    workspaceWidth.value = workspaceRef.value.clientWidth;
   }
-  window.addEventListener("resize", scheduleDrawEdges);
+  if (typeof ResizeObserver !== "undefined") {
+    resizeObserver = new ResizeObserver(syncWorkspaceSize);
+    if (boardRef.value) resizeObserver.observe(boardRef.value);
+    if (workspaceRef.value) resizeObserver.observe(workspaceRef.value);
+  }
+  window.addEventListener("resize", syncWorkspaceSize);
   nextTick(scheduleDrawEdges);
 });
 
 onBeforeUnmount(() => {
+  stopInspectorResize();
   document.removeEventListener("click", onDocClick);
-  window.removeEventListener("resize", scheduleDrawEdges);
+  window.removeEventListener("resize", syncWorkspaceSize);
   resizeObserver?.disconnect();
   skillDescObserver?.disconnect();
   skillDescObserver = null;
@@ -615,7 +746,12 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="graph-workspace">
+  <div
+    ref="workspaceRef"
+    class="graph-workspace"
+    :class="{ 'is-resizing': isResizingInspector }"
+    :style="workspaceStyle"
+  >
     <!-- Left + Center Interactive Graph Stage -->
     <section class="graph-stage">
       <div v-if="store.booting" class="graph-boot-bar" aria-hidden="true">
@@ -807,26 +943,47 @@ onBeforeUnmount(() => {
     </section>
 
     <!-- Right Native Inspector -->
-    <aside ref="inspectorRef" class="inspector" @scroll="onInspectorScroll">
-      <!-- Agent Inspector -->
-      <template v-if="selectedAgent">
-        <div class="insp-head">
-          <div class="insp-title-row">
-            <span
-              class="node-icon"
-              :style="{ background: clientColor(selectedAgent.id) + '1f', color: clientColor(selectedAgent.id) }"
-            >
-              <AppIcon :name="clientIcon(selectedAgent.id)" :size="15" />
-            </span>
-            <div style="min-width: 0; flex: 1">
-              <div style="display: flex; align-items: center; gap: 6px">
-                <strong style="font-size: 14px">{{ selectedAgent.display_name }}</strong>
-                <span v-if="selectedAgent.is_custom" class="tiny-badge">{{ t("agents.badgeCustom") }}</span>
+    <div class="inspector-shell">
+      <div
+        class="inspector-resizer"
+        :class="{ active: isResizingInspector }"
+        role="separator"
+        aria-orientation="vertical"
+        :aria-label="t('graph.inspectorResizeHint')"
+        :aria-valuemin="INSPECTOR_MIN_WIDTH"
+        :aria-valuemax="inspectorMaxWidth"
+        :aria-valuenow="effectiveInspectorWidth"
+        :title="t('graph.inspectorResizeHint')"
+        tabindex="0"
+        @pointerdown="startInspectorResize"
+        @dblclick="resetInspectorWidth"
+        @keydown="onInspectorResizeKeydown"
+      />
+      <aside
+        ref="inspectorRef"
+        class="inspector"
+        :class="{ 'is-compact': inspectorCompact }"
+        @scroll="onInspectorScroll"
+      >
+        <!-- Agent Inspector -->
+        <template v-if="selectedAgent">
+          <div class="insp-head">
+            <div class="insp-title-row">
+              <span
+                class="node-icon"
+                :style="{ background: clientColor(selectedAgent.id) + '1f', color: clientColor(selectedAgent.id) }"
+              >
+                <AppIcon :name="clientIcon(selectedAgent.id)" :size="15" />
+              </span>
+              <div style="min-width: 0; flex: 1">
+                <div style="display: flex; align-items: center; gap: 6px">
+                  <strong style="font-size: 14px">{{ selectedAgent.display_name }}</strong>
+                  <span v-if="selectedAgent.is_custom" class="tiny-badge">{{ t("agents.badgeCustom") }}</span>
+                </div>
+                <div class="mono muted" style="font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">
+                  {{ displayPath(selectedAgent.global_paths[0] ?? "", store.home) }}
+                </div>
               </div>
-              <div class="mono muted" style="font-size: 11px; overflow: hidden; text-overflow: ellipsis">
-                {{ displayPath(selectedAgent.global_paths[0] ?? "", store.home) }}
-              </div>
-            </div>
             <button
               v-if="selectedAgent.is_custom"
               type="button"
@@ -1062,7 +1219,8 @@ onBeforeUnmount(() => {
 
       <!-- Empty Inspector -->
       <div v-else class="empty" style="margin-top: 48px">{{ t("graph.inspectorEmpty") }}</div>
-    </aside>
+      </aside>
+    </div>
 
     <DetectedPreviewModal
       :open="Boolean(previewModalPath)"
@@ -1083,9 +1241,12 @@ onBeforeUnmount(() => {
 .graph-workspace {
   flex: 1;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 338px;
+  grid-template-columns: minmax(0, 1fr) var(--inspector-w, 338px);
   min-height: 0;
   height: 100%;
+}
+.graph-workspace.is-resizing {
+  user-select: none;
 }
 .graph-stage {
   position: relative;
@@ -1102,7 +1263,7 @@ onBeforeUnmount(() => {
   display: flex;
   justify-content: space-between;
   align-items: stretch;
-  gap: 72px;
+  gap: clamp(32px, 6vw, 72px);
   min-height: 0;
   overflow: hidden;
 }
@@ -1362,7 +1523,43 @@ onBeforeUnmount(() => {
 .clear-focus-link { margin-left: auto; font-size: 11.5px; color: var(--accent); }
 
 /* Inspector */
+.inspector-shell {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.inspector-resizer {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -4px;
+  width: 9px;
+  z-index: 20;
+  cursor: col-resize;
+  touch-action: none;
+  outline: none;
+}
+.inspector-resizer::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 4px;
+  width: 2px;
+  border-radius: 99px;
+  background: transparent;
+  transition: background 140ms var(--ease);
+}
+.inspector-resizer:hover::after,
+.inspector-resizer:focus-visible::after,
+.inspector-resizer.active::after {
+  background: var(--accent);
+}
 .inspector {
+  flex: 1;
+  min-height: 0;
   background: var(--inspector-bg);
   border-left: 0.5px solid var(--line);
   overflow-y: auto;
@@ -1370,6 +1567,25 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   gap: 16px;
+}
+.inspector.is-compact {
+  padding: 16px 12px 28px;
+}
+.inspector.is-compact .insp-sticky-search {
+  top: -16px;
+  margin: -6px -12px -4px;
+  padding: 10px 12px;
+}
+.inspector.is-compact .inset-row {
+  padding: 8px 10px;
+  gap: 8px;
+}
+.inspector .seg-control button {
+  padding: 0 6px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
 }
 .insp-head { display: flex; flex-direction: column; gap: 10px; }
 .insp-title-row { display: flex; align-items: center; gap: 10px; }
@@ -1464,7 +1680,13 @@ onBeforeUnmount(() => {
 }
 .row-left { min-width: 0; flex: 1; display: flex; align-items: center; gap: 8px; }
 .row-name { font-size: 13px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.row-meta { font-size: 11px; color: var(--faint); }
+.row-meta {
+  font-size: 11px;
+  color: var(--faint);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .mode-tag {
   font-size: 11px;
   font-weight: 500;

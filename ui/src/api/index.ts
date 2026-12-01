@@ -10,7 +10,7 @@ import type {
   DetectedRow, DiffReport, DiscoveredProject, Drift, FavoriteRow, InstallPlan, InstallPreview,
   LockFile, MarketInfo, MarketItem, ProjectSkill, ProxyConfig,
   RemoveDetectedOutcome, RemoveOutcome, RemovePlan, ScanReport, SkillRow, StarPrompt,
-  TargetRow, TrashEntry, UnknownAgentCandidate, UpgradeCandidate, UpgradeOutcome, VisibilityReport,
+  TargetRow, TrashEntry, TrashPreview, UnknownAgentCandidate, UpgradeCandidate, UpgradeOutcome, VisibilityReport,
 } from "./types";
 
 export interface AppError {
@@ -208,6 +208,9 @@ export const api = {
   openDir: (path: string) => call<void>("open_dir", { path }),
   trashList: () => call<TrashEntry[]>("trash_list"),
   trashEmpty: () => call<number>("trash_empty"),
+  trashRestore: (trashId: string) => call<SkillRow>("trash_restore", { trashId }),
+  trashDelete: (trashId: string) => call<void>("trash_delete", { trashId }),
+  trashPreview: (trashId: string) => call<TrashPreview>("trash_preview", { trashId }),
   /** (Re)build the tray icon's menu. Calling it again with new labels replaces the menu in place. */
   trayInstall: (items: TrayItem[]) => call<null>("tray_install", { items }),
 };

@@ -2,8 +2,9 @@
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import AppIcon, { type IconName } from "../components/AppIcon.vue";
+import AppOverlay from "../components/AppOverlay.vue";
 import { api } from "../api";
-import type { AppPaths, ProxyConfig } from "../api/types";
+import type { AppPaths, ProxyConfig, TrashEntry, TrashPreview } from "../api/types";
 import { checkForUpdate, installUpdate, type UpdateInfo } from "../api/updater";
 import { setLocale } from "../i18n";
 import { useAppStore, type ThemeId } from "../stores/app";
@@ -31,7 +32,7 @@ function selectSection(id: SettingsSection) {
   stopRecording();
   activeSection.value = id;
   if (id === "dataPaths") {
-    void loadTrashCount();
+    void loadTrash();
   }
 }
 
@@ -124,23 +125,156 @@ const dataPaths = computed(() => {
   }));
 });
 
-const trashCount = ref(0);
-const emptyingTrash = ref(false);
+const storeDirShown = computed(
+  () => dataPaths.value.find((d) => d.key === "store")?.shown ?? "~/.heron/skills",
+);
 
-async function loadTrashCount() {
+const trashEntries = ref<TrashEntry[]>([]);
+const trashLoading = ref(false);
+const trashSearch = ref("");
+const emptyingTrash = ref(false);
+const restoringId = ref<string | null>(null);
+const restoringAll = ref(false);
+const deletingId = ref<string | null>(null);
+
+const previewEntry = ref<TrashEntry | null>(null);
+const previewData = ref<TrashPreview | null>(null);
+const previewLoading = ref(false);
+const deleteConfirmEntry = ref<TrashEntry | null>(null);
+const emptyConfirmOpen = ref(false);
+
+const trashCount = computed(() => trashEntries.value.length);
+const trashConflictCount = computed(() => trashEntries.value.filter((e) => e.conflict).length);
+const trashRestorableCount = computed(() => trashCount.value - trashConflictCount.value);
+const filteredTrash = computed(() => {
+  const q = trashSearch.value.trim().toLowerCase();
+  if (!q) return trashEntries.value;
+  return trashEntries.value.filter(
+    (e) =>
+      e.slug.toLowerCase().includes(q) ||
+      e.id.toLowerCase().includes(q) ||
+      (e.description ?? "").toLowerCase().includes(q),
+  );
+});
+
+function formatTrashTime(iso: string | null): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+async function loadTrash() {
+  trashLoading.value = true;
   try {
-    const entries = await api.trashList();
-    trashCount.value = entries.length;
+    trashEntries.value = await api.trashList();
   } catch {
     // Silent fallback in browser preview or before host is ready.
+  } finally {
+    trashLoading.value = false;
   }
 }
 
-async function emptyTrash() {
+async function restoreEntry(entry: TrashEntry) {
+  if (entry.conflict || restoringId.value || restoringAll.value) return;
+  restoringId.value = entry.id;
+  try {
+    await api.trashRestore(entry.id);
+    await Promise.all([loadTrash(), store.loadSkills()]);
+    store.toast("ok", t("settings.trashRestoredOne", { slug: entry.slug }));
+  } catch (e) {
+    store.fail(e);
+    await loadTrash();
+  } finally {
+    restoringId.value = null;
+  }
+}
+
+async function restoreAllEntries() {
+  const targets = trashEntries.value.filter((e) => !e.conflict);
+  if (!targets.length || restoringAll.value || restoringId.value) return;
+  restoringAll.value = true;
+  let restored = 0;
+  let skipped = trashEntries.value.length - targets.length;
+  let firstErr: unknown = null;
+  try {
+    for (const entry of targets) {
+      try {
+        await api.trashRestore(entry.id);
+        restored += 1;
+      } catch (e) {
+        skipped += 1;
+        if (!firstErr) firstErr = e;
+      }
+    }
+    await Promise.all([loadTrash(), store.loadSkills()]);
+    if (restored === 0 && firstErr) {
+      store.fail(firstErr);
+    } else if (skipped > 0) {
+      store.toast("ok", t("settings.trashRestoredPartial", { n: restored, skipped }));
+    } else {
+      store.toast("ok", t("settings.trashRestoredAll", { n: restored }));
+    }
+  } finally {
+    restoringAll.value = false;
+  }
+}
+
+async function openTrashPreview(entry: TrashEntry) {
+  previewEntry.value = entry;
+  previewData.value = null;
+  previewLoading.value = true;
+  try {
+    previewData.value = await api.trashPreview(entry.id);
+  } catch (e) {
+    store.fail(e);
+    previewEntry.value = null;
+  } finally {
+    previewLoading.value = false;
+  }
+}
+
+async function restoreFromPreview() {
+  const entry = previewEntry.value;
+  if (!entry || entry.conflict) return;
+  previewEntry.value = null;
+  await restoreEntry(entry);
+}
+
+async function openEntryDir(entry: TrashEntry) {
+  try {
+    await api.openDir(entry.path);
+  } catch (e) {
+    store.fail(e);
+  }
+}
+
+async function confirmDeleteEntry() {
+  const entry = deleteConfirmEntry.value;
+  if (!entry || deletingId.value) return;
+  deletingId.value = entry.id;
+  try {
+    await api.trashDelete(entry.id);
+    deleteConfirmEntry.value = null;
+    await loadTrash();
+    if (trashEntries.value.length === 0) trashSearch.value = "";
+    store.toast("ok", t("settings.trashDeletedOne", { slug: entry.slug }));
+  } catch (e) {
+    store.fail(e);
+  } finally {
+    deletingId.value = null;
+  }
+}
+
+async function confirmEmptyTrash() {
+  if (emptyingTrash.value || trashCount.value === 0) return;
   emptyingTrash.value = true;
   try {
     const n = await api.trashEmpty();
-    trashCount.value = 0;
+    trashEntries.value = [];
+    trashSearch.value = "";
+    emptyConfirmOpen.value = false;
     store.toast("ok", t("settings.trashEmptied", { n }));
   } catch (e) {
     store.fail(e);
@@ -280,7 +414,7 @@ onMounted(async () => {
   // The shell already loaded every page's data once; re-running init() here would re-verify the
   // whole store on each visit for nothing.
   if (!store.ready) await store.init();
-  void loadTrashCount();
+  void loadTrash();
   try {
     const cfg = await api.netGetProxy();
     proxyConfig.value = cfg;
@@ -685,8 +819,8 @@ onBeforeUnmount(stopRecording);
                 <div class="row-info">
                   <div class="row-name">
                     {{ t(p.titleKey) }}
-                    <span v-if="p.key === 'trash' && trashCount > 0" class="trash-badge">
-                      {{ t("settings.pathTrashCount", { n: trashCount }) }}
+                    <span v-if="p.key === 'trash'" class="trash-badge">
+                      {{ trashCount > 0 ? t("settings.pathTrashCount", { n: trashCount }) : t("settings.pathTrashEmptyBadge") }}
                     </span>
                   </div>
                   <div class="row-meta">{{ t(p.hintKey) }}</div>
@@ -698,7 +832,7 @@ onBeforeUnmount(stopRecording);
                     type="button"
                     class="btn sm ghost"
                     :disabled="trashCount === 0 || emptyingTrash"
-                    @click="emptyTrash"
+                    @click="emptyConfirmOpen = true"
                   >
                     {{ t("settings.emptyTrash") }}
                   </button>
@@ -708,6 +842,119 @@ onBeforeUnmount(stopRecording);
                   </button>
                 </div>
               </div>
+            </div>
+          </div>
+
+          <div class="set-group">
+            <div class="insp-group-label">
+              <span>
+                {{ t("settings.trashItemsTitle") }} · {{ t("settings.pathTrashCount", { n: trashCount }) }}<template v-if="trashConflictCount > 0">（{{ t("settings.trashConflictCount", { n: trashConflictCount }) }}）</template>
+              </span>
+              <span v-if="trashCount > 0" class="trash-head-actions">
+                <button
+                  type="button"
+                  class="btn sm tint"
+                  :disabled="trashRestorableCount === 0 || restoringAll || restoringId !== null"
+                  @click="restoreAllEntries"
+                >
+                  {{ t("settings.trashRestoreAll") }}<template v-if="trashRestorableCount > 0 && trashRestorableCount < trashCount"> ({{ trashRestorableCount }})</template>
+                </button>
+                <button
+                  type="button"
+                  class="btn sm danger"
+                  :disabled="emptyingTrash || restoringAll"
+                  @click="emptyConfirmOpen = true"
+                >
+                  {{ t("settings.trashEmptyAll") }}
+                </button>
+              </span>
+            </div>
+
+            <div class="trash-callout">
+              {{ t("settings.trashCallout", { store: storeDirShown }) }}
+            </div>
+
+            <div class="inset-group">
+              <div v-if="trashLoading && trashCount === 0" class="trash-empty">
+                <div class="row-meta">{{ t("common.loading") }}</div>
+              </div>
+
+              <div v-else-if="trashCount === 0" class="trash-empty">
+                <AppIcon name="trash" :size="22" class="trash-empty-ic" />
+                <div class="trash-empty-title">{{ t("settings.trashEmptyTitle") }}</div>
+                <div class="row-meta">{{ t("settings.trashEmptyHint") }}</div>
+              </div>
+
+              <template v-else>
+                <div v-if="trashCount >= 4 || trashSearch" class="trash-search-bar">
+                  <input
+                    v-model="trashSearch"
+                    type="text"
+                    class="trash-search-input"
+                    :placeholder="t('settings.trashSearchPlaceholder')"
+                  />
+                  <button
+                    v-if="trashSearch"
+                    type="button"
+                    class="btn sm ghost"
+                    @click="trashSearch = ''"
+                  >
+                    {{ t("settings.trashSearchClear") }}
+                  </button>
+                </div>
+
+                <div v-if="filteredTrash.length === 0" class="trash-empty">
+                  <div class="trash-empty-title">{{ t("settings.trashFilterEmpty") }}</div>
+                  <button type="button" class="btn sm" @click="trashSearch = ''">
+                    {{ t("settings.trashFilterReset") }}
+                  </button>
+                </div>
+
+                <div v-for="entry in filteredTrash" :key="entry.id" class="inset-row">
+                  <div class="row-info">
+                    <div class="row-name">
+                      <span class="trash-slug">{{ entry.slug }}</span>
+                      <span v-if="entry.conflict" class="trash-conflict-pill">
+                        {{ t("settings.trashConflictBadge") }}
+                      </span>
+                    </div>
+                    <div v-if="entry.description" class="row-meta trash-desc" :title="entry.description">
+                      {{ entry.description }}
+                    </div>
+                    <div class="row-meta">
+                      <template v-if="entry.deletedAt">
+                        {{ t("settings.trashDeletedAt", { time: formatTrashTime(entry.deletedAt) }) }} ·
+                      </template>
+                      <span class="mono">{{ entry.id }}</span>
+                      <template v-if="entry.conflict">
+                        · <span class="warn-text">{{ t("settings.trashConflictHint") }}</span>
+                      </template>
+                    </div>
+                  </div>
+                  <div class="row-ctrl">
+                    <button
+                      type="button"
+                      class="btn sm tint"
+                      :disabled="entry.conflict || restoringId === entry.id || restoringAll"
+                      :title="entry.conflict ? t('settings.trashConflictDisabledTip') : undefined"
+                      @click="restoreEntry(entry)"
+                    >
+                      {{ t("settings.trashRestore") }}
+                    </button>
+                    <button type="button" class="btn sm" @click="openTrashPreview(entry)">
+                      {{ t("settings.trashPreview") }}
+                    </button>
+                    <button
+                      type="button"
+                      class="btn sm danger"
+                      :disabled="deletingId === entry.id || restoringId === entry.id || restoringAll"
+                      @click="deleteConfirmEntry = entry"
+                    >
+                      {{ t("settings.trashDelete") }}
+                    </button>
+                  </div>
+                </div>
+              </template>
             </div>
           </div>
         </template>
@@ -794,6 +1041,125 @@ onBeforeUnmount(stopRecording);
         </template>
       </div>
     </div>
+
+    <!-- Trash Entry Preview -->
+    <AppOverlay :open="previewEntry !== null" variant="dialog" wide @close="previewEntry = null">
+      <template v-if="previewEntry">
+        <div class="overlay-head">
+          <div>
+            <h3>{{ previewEntry.slug }}</h3>
+            <p>
+              <template v-if="previewEntry.deletedAt">
+                {{ t("settings.trashDeletedAt", { time: formatTrashTime(previewEntry.deletedAt) }) }} ·
+              </template>
+              {{ t("settings.trashPreviewDirLabel") }}
+            </p>
+          </div>
+          <button type="button" class="icon-btn" :aria-label="t('common.close')" @click="previewEntry = null">
+            <AppIcon name="close" :size="15" />
+          </button>
+        </div>
+
+        <div class="overlay-body">
+          <div class="mono trash-preview-path">
+            {{ store.home ? displayPath(previewEntry.path, store.home) : previewEntry.path }}
+          </div>
+          <div v-if="previewEntry.conflict" class="trash-conflict-banner">
+            {{ t("settings.trashConflictDisabledTip") }}
+          </div>
+          <div v-if="previewLoading" class="empty">{{ t("common.loading") }}</div>
+          <template v-else-if="previewData">
+            <p v-if="previewData.truncated" class="row-meta">{{ t("settings.trashPreviewTruncated") }}</p>
+            <pre v-if="previewData.content" class="pre trash-preview-code">{{ previewData.content }}</pre>
+            <div v-else class="empty">{{ t("settings.trashPreviewEmpty") }}</div>
+          </template>
+        </div>
+
+        <div class="overlay-foot">
+          <button type="button" class="btn" @click="openEntryDir(previewEntry)">
+            <AppIcon name="external" :size="12" />
+            <span>{{ t("settings.trashOpenDir") }}</span>
+          </button>
+          <div class="right">
+            <button type="button" class="btn" @click="previewEntry = null">{{ t("common.close") }}</button>
+            <button
+              v-if="!previewEntry.conflict"
+              type="button"
+              class="btn accent"
+              :disabled="restoringId === previewEntry.id"
+              @click="restoreFromPreview"
+            >
+              {{ t("settings.trashRestoreNow") }}
+            </button>
+          </div>
+        </div>
+      </template>
+    </AppOverlay>
+
+    <!-- Confirm Permanent Single Delete -->
+    <AppOverlay :open="deleteConfirmEntry !== null" variant="dialog" @close="deleteConfirmEntry = null">
+      <template v-if="deleteConfirmEntry">
+        <div class="overlay-head">
+          <div>
+            <h3>{{ t("settings.trashDeleteConfirmTitle") }}</h3>
+          </div>
+          <button type="button" class="icon-btn" :aria-label="t('common.close')" @click="deleteConfirmEntry = null">
+            <AppIcon name="close" :size="15" />
+          </button>
+        </div>
+        <div class="overlay-body">
+          <p class="trash-confirm-msg">
+            {{ t("settings.trashDeleteConfirmBody", { slug: deleteConfirmEntry.slug }) }}
+          </p>
+          <div class="mono trash-preview-path">
+            {{ store.home ? displayPath(deleteConfirmEntry.path, store.home) : deleteConfirmEntry.path }}
+          </div>
+        </div>
+        <div class="overlay-foot">
+          <div class="right">
+            <button type="button" class="btn" @click="deleteConfirmEntry = null">{{ t("common.cancel") }}</button>
+            <button
+              type="button"
+              class="btn danger"
+              :disabled="deletingId !== null"
+              @click="confirmDeleteEntry"
+            >
+              {{ t("settings.trashDelete") }}
+            </button>
+          </div>
+        </div>
+      </template>
+    </AppOverlay>
+
+    <!-- Confirm Empty Trash -->
+    <AppOverlay :open="emptyConfirmOpen" variant="dialog" @close="emptyConfirmOpen = false">
+      <div class="overlay-head">
+        <div>
+          <h3>{{ t("settings.trashEmptyConfirmTitle") }}</h3>
+        </div>
+        <button type="button" class="icon-btn" :aria-label="t('common.close')" @click="emptyConfirmOpen = false">
+          <AppIcon name="close" :size="15" />
+        </button>
+      </div>
+      <div class="overlay-body">
+        <p class="trash-confirm-msg">
+          {{ t("settings.trashEmptyConfirmBody", { n: trashCount }) }}
+        </p>
+      </div>
+      <div class="overlay-foot">
+        <div class="right">
+          <button type="button" class="btn" @click="emptyConfirmOpen = false">{{ t("common.cancel") }}</button>
+          <button
+            type="button"
+            class="btn danger"
+            :disabled="emptyingTrash"
+            @click="confirmEmptyTrash"
+          >
+            {{ t("settings.trashEmptyConfirmBtn", { n: trashCount }) }}
+          </button>
+        </div>
+      </div>
+    </AppOverlay>
   </section>
 </template>
 
@@ -1166,6 +1532,103 @@ onBeforeUnmount(stopRecording);
 .proxy-status.active { color: var(--good); font-weight: 500; }
 .proxy-status.inactive { color: var(--dim); }
 .dot-sep { opacity: 0.45; }
+
+/* Trash Management */
+.trash-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.trash-callout {
+  padding: 9px 12px;
+  border-radius: 8px;
+  background: var(--fill-quaternary);
+  border: 0.5px solid var(--line);
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--dim);
+}
+.trash-search-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 0.5px solid var(--line);
+  background: var(--fill-quaternary);
+}
+.trash-search-input {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 6px;
+  border: 0.5px solid var(--line-strong);
+  background: var(--bg);
+  font-size: 12px;
+  color: var(--text);
+}
+.trash-empty {
+  padding: 28px 16px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  text-align: center;
+  color: var(--faint);
+}
+.trash-empty-ic {
+  opacity: 0.6;
+}
+.trash-empty-title {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--dim);
+}
+.trash-slug {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.trash-desc {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.trash-conflict-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 7px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--warn) 16%, transparent);
+  color: var(--warn);
+  font-size: 11px;
+  font-weight: 500;
+  flex: none;
+}
+.trash-preview-path {
+  font-size: 12px;
+  color: var(--dim);
+  word-break: break-all;
+}
+.trash-conflict-banner {
+  padding: 9px 12px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--warn) 14%, transparent);
+  color: var(--warn);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.trash-preview-code {
+  max-height: 360px;
+  overflow: auto;
+}
+.trash-confirm-msg {
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--text);
+}
 
 @media (max-width: 820px) {
   .set-shell {

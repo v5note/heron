@@ -26,6 +26,7 @@ type FavFilter = "all" | "pending" | "repo" | "link" | "installed";
 const query = ref("");
 const filter = ref<FavFilter>("all");
 const busyKey = ref<string | null>(null);
+const busyMode = ref<"fetch" | "install" | null>(null);
 const favPreviews = reactive<Record<number, InstallPreview>>({});
 const favPicks = reactive<Record<number, string[]>>({});
 const openCandidateFavId = ref<number | null>(null);
@@ -124,6 +125,7 @@ async function triggerInstallOrDistribute(row: FavRow) {
     return;
   }
   busyKey.value = `fav:${fav.id}`;
+  busyMode.value = "fetch";
   try {
     const preview = (await api.install(fav.url, { dryRun: true })) as InstallPreview;
     favPreviews[fav.id] = preview;
@@ -150,6 +152,7 @@ async function triggerInstallOrDistribute(row: FavRow) {
     store.fail(e);
   } finally {
     busyKey.value = null;
+    busyMode.value = null;
   }
 }
 
@@ -167,19 +170,24 @@ async function installPickedCandidates(fav: FavoriteRow) {
   const paths = favPicks[fav.id] ?? [];
   if (!preview || !paths.length) return;
   busyKey.value = `fav:${fav.id}`;
+  busyMode.value = "install";
   let doneCount = 0;
-  for (const c of preview.candidates.filter((x) => paths.includes(x.path))) {
-    try {
-      await api.install(fav.url, { subpath: c.path, asSlug: c.slug || undefined, dryRun: false });
-      doneCount++;
-    } catch (e) {
-      store.fail(e);
+  try {
+    for (const c of preview.candidates.filter((x) => paths.includes(x.path))) {
+      try {
+        await api.install(fav.url, { subpath: c.path, asSlug: c.slug || undefined, dryRun: false });
+        doneCount++;
+      } catch (e) {
+        store.fail(e);
+      }
     }
+    openCandidateFavId.value = null;
+    await store.refreshAll();
+    if (doneCount) store.toast("ok", t("sources.pickDone", { n: doneCount }));
+  } finally {
+    busyKey.value = null;
+    busyMode.value = null;
   }
-  openCandidateFavId.value = null;
-  busyKey.value = null;
-  await store.refreshAll();
-  if (doneCount) store.toast("ok", t("sources.pickDone", { n: doneCount }));
 }
 
 async function removeFavorite(fav: FavoriteRow) {
@@ -342,17 +350,27 @@ watch(
           <button
             type="button"
             class="btn sm"
-            :class="row.parsed.kind === 'repo' ? (favInstalled(row.fav) ? 'tint' : 'accent') : ''"
+            :class="[
+              row.parsed.kind === 'repo' ? (favInstalled(row.fav) ? 'tint' : 'accent') : '',
+              { 'is-busy': busyKey === `fav:${row.fav.id}` },
+            ]"
             :disabled="busyKey === `fav:${row.fav.id}`"
+            :aria-busy="busyKey === `fav:${row.fav.id}`"
             @click="triggerInstallOrDistribute(row)"
           >
-            {{
-              row.parsed.kind !== "repo"
-                ? t("sourcesExtra.browseLink")
-                : favInstalled(row.fav)
-                  ? t("distribute.distributeNow")
-                  : t("favoritesExtra.installOne")
-            }}
+            <template v-if="busyKey === `fav:${row.fav.id}`">
+              <AppIcon name="refresh" :size="12" class="spin" />
+              {{ busyMode === "install" ? t("favoritesExtra.installing") : t("favoritesExtra.fetching") }}
+            </template>
+            <template v-else>
+              {{
+                row.parsed.kind !== "repo"
+                  ? t("sourcesExtra.browseLink")
+                  : favInstalled(row.fav)
+                    ? t("distribute.distributeNow")
+                    : t("favoritesExtra.installOne")
+              }}
+            </template>
           </button>
         </div>
 
@@ -375,10 +393,18 @@ watch(
           <button
             type="button"
             class="btn sm accent"
-            :disabled="!(favPicks[row.fav.id]?.length)"
+            :class="{ 'is-busy': busyKey === `fav:${row.fav.id}` }"
+            :disabled="!(favPicks[row.fav.id]?.length) || busyKey === `fav:${row.fav.id}`"
+            :aria-busy="busyKey === `fav:${row.fav.id}`"
             @click="installPickedCandidates(row.fav)"
           >
-            {{ t("favoritesExtra.installOne") }} ({{ favPicks[row.fav.id]?.length ?? 0 }})
+            <template v-if="busyKey === `fav:${row.fav.id}`">
+              <AppIcon name="refresh" :size="12" class="spin" />
+              {{ t("favoritesExtra.installing") }}
+            </template>
+            <template v-else>
+              {{ t("favoritesExtra.installOne") }} ({{ favPicks[row.fav.id]?.length ?? 0 }})
+            </template>
           </button>
         </div>
       </div>

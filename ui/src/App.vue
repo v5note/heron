@@ -200,10 +200,13 @@ onMounted(() => {
   // import time — so unlike the menu bar, it can be put up right away.
   setupTray();
   window.addEventListener("keydown", onKeydown);
+  window.addEventListener("resize", onWindowResize);
 });
 
 onBeforeUnmount(() => {
+  stopRailResize();
   window.removeEventListener("keydown", onKeydown);
+  window.removeEventListener("resize", onWindowResize);
   clearTimeout(bumpTimer);
 });
 
@@ -218,6 +221,112 @@ const sidebarCollapsed = ref(localStorage.getItem("heron.sidebarCollapsed") === 
 function toggleSidebar() {
   sidebarCollapsed.value = !sidebarCollapsed.value;
   localStorage.setItem("heron.sidebarCollapsed", sidebarCollapsed.value ? "1" : "0");
+}
+
+const RAIL_WIDTH_KEY = "heron.sidebarWidth";
+const RAIL_DEFAULT_WIDTH = 224;
+const RAIL_MIN_WIDTH = 196;
+const RAIL_MAX_WIDTH = 360;
+const MAIN_MIN_WIDTH = 540;
+
+function readSavedRailWidth(): number | null {
+  try {
+    const raw = localStorage.getItem(RAIL_WIDTH_KEY);
+    if (!raw) return null;
+    const parsed = Number(raw);
+    if (!Number.isFinite(parsed)) return null;
+    if (parsed < RAIL_MIN_WIDTH || parsed > RAIL_MAX_WIDTH) return null;
+    return Math.round(parsed);
+  } catch {
+    return null;
+  }
+}
+
+function persistRailWidth(width: number | null) {
+  try {
+    if (width === null) localStorage.removeItem(RAIL_WIDTH_KEY);
+    else localStorage.setItem(RAIL_WIDTH_KEY, String(width));
+  } catch {
+    /* ignore storage errors */
+  }
+}
+
+const windowWidth = ref(typeof window !== "undefined" ? window.innerWidth : 1180);
+const customRailWidth = ref<number | null>(readSavedRailWidth());
+const isResizingRail = ref(false);
+
+const railMaxWidth = computed(() =>
+  Math.max(RAIL_MIN_WIDTH, Math.min(RAIL_MAX_WIDTH, Math.floor(windowWidth.value - MAIN_MIN_WIDTH))),
+);
+
+const effectiveRailWidth = computed(() => {
+  const target = customRailWidth.value ?? RAIL_DEFAULT_WIDTH;
+  return Math.round(Math.min(railMaxWidth.value, Math.max(RAIL_MIN_WIDTH, target)));
+});
+
+const shellStyle = computed(() => ({
+  "--rail-w": `${effectiveRailWidth.value}px`,
+}));
+
+let railDragStartX = 0;
+let railDragStartWidth = RAIL_DEFAULT_WIDTH;
+
+function onWindowResize() {
+  windowWidth.value = window.innerWidth;
+}
+
+function onRailResizeMove(e: PointerEvent) {
+  if (!isResizingRail.value) return;
+  const next = Math.min(
+    railMaxWidth.value,
+    Math.max(RAIL_MIN_WIDTH, Math.round(railDragStartWidth + (e.clientX - railDragStartX))),
+  );
+  customRailWidth.value = next;
+}
+
+function stopRailResize() {
+  if (!isResizingRail.value) return;
+  isResizingRail.value = false;
+  window.removeEventListener("pointermove", onRailResizeMove);
+  window.removeEventListener("pointerup", stopRailResize);
+  window.removeEventListener("pointercancel", stopRailResize);
+  document.body.style.cursor = "";
+  document.body.style.userSelect = "";
+  persistRailWidth(customRailWidth.value);
+}
+
+function startRailResize(e: PointerEvent) {
+  if (e.button !== 0 || sidebarCollapsed.value) return;
+  e.preventDefault();
+  railDragStartX = e.clientX;
+  railDragStartWidth = effectiveRailWidth.value;
+  isResizingRail.value = true;
+  document.body.style.cursor = "col-resize";
+  document.body.style.userSelect = "none";
+  window.addEventListener("pointermove", onRailResizeMove);
+  window.addEventListener("pointerup", stopRailResize);
+  window.addEventListener("pointercancel", stopRailResize);
+}
+
+function resetRailWidth() {
+  customRailWidth.value = null;
+  persistRailWidth(null);
+}
+
+function onRailResizeKeydown(e: KeyboardEvent) {
+  if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+    e.preventDefault();
+    const delta = e.key === "ArrowRight" ? 16 : -16;
+    const next = Math.min(
+      railMaxWidth.value,
+      Math.max(RAIL_MIN_WIDTH, effectiveRailWidth.value + delta),
+    );
+    customRailWidth.value = next;
+    persistRailWidth(next);
+  } else if (e.key === "Home" || e.key === "Enter") {
+    e.preventDefault();
+    resetRailWidth();
+  }
 }
 
 function inTauri(): boolean {
@@ -238,7 +347,11 @@ async function winClose() {
 </script>
 
 <template>
-  <div class="shell" :class="{ 'is-collapsed': sidebarCollapsed }">
+  <div
+    class="shell"
+    :class="{ 'is-collapsed': sidebarCollapsed, 'is-resizing': isResizingRail }"
+    :style="shellStyle"
+  >
     <aside class="rail">
       <div class="rail-titlebar" data-tauri-drag-region>
         <span class="win-seal" aria-hidden="true">
@@ -346,6 +459,23 @@ async function winClose() {
       </div>
     </aside>
 
+    <div
+      v-if="!sidebarCollapsed"
+      class="rail-resizer"
+      :class="{ active: isResizingRail }"
+      role="separator"
+      aria-orientation="vertical"
+      :aria-label="t('shell.resizeSidebarHint')"
+      :aria-valuemin="RAIL_MIN_WIDTH"
+      :aria-valuemax="railMaxWidth"
+      :aria-valuenow="effectiveRailWidth"
+      :title="t('shell.resizeSidebarHint')"
+      tabindex="0"
+      @pointerdown="startRailResize"
+      @dblclick="resetRailWidth"
+      @keydown="onRailResizeKeydown"
+    />
+
     <div class="main">
       <header class="topbar" data-tauri-drag-region>
         <Transition name="rail-btn">
@@ -442,17 +572,46 @@ async function winClose() {
 
 <style scoped>
 .shell { display: flex; height: 100vh; overflow: hidden; }
+.shell.is-resizing { user-select: none; }
+.shell.is-resizing .rail { transition: none; }
 .main { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 
 /* rail */
 .rail {
-  width: 224px; flex: none; overflow: hidden;
+  width: var(--rail-w, 224px); flex: none; overflow: hidden;
   display: flex; flex-direction: column; min-height: 0;
   background: var(--sidebar-bg); border-right: 0.5px solid var(--line);
   padding: 0 10px 10px;
   transition: width 220ms var(--ease), padding-left 220ms var(--ease), padding-right 220ms var(--ease), opacity 160ms var(--ease), border-right-color 220ms var(--ease);
 }
-.rail > * { min-width: 204px; }
+.rail > * { min-width: calc(var(--rail-w, 224px) - 20px); }
+.rail-resizer {
+  width: 9px;
+  margin-left: -4px;
+  margin-right: -5px;
+  flex: none;
+  position: relative;
+  z-index: 25;
+  cursor: col-resize;
+  touch-action: none;
+  outline: none;
+}
+.rail-resizer::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 4px;
+  width: 2px;
+  border-radius: 99px;
+  background: transparent;
+  transition: background 140ms var(--ease);
+}
+.rail-resizer:hover::after,
+.rail-resizer:focus-visible::after,
+.rail-resizer.active::after {
+  background: var(--accent);
+}
 .shell.is-collapsed .rail {
   width: 0; padding-left: 0; padding-right: 0;
   opacity: 0; border-right-color: transparent; pointer-events: none;

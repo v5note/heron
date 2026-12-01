@@ -38,6 +38,21 @@ const dupCount = computed(() =>
   items.value.filter((item) => Boolean(dupMap.value[item.path])).length,
 );
 
+const allSelected = computed(
+  () => items.value.length > 0 && items.value.every((item) => selectedPaths.value.includes(item.path)),
+);
+const someSelected = computed(
+  () => !allSelected.value && items.value.some((item) => selectedPaths.value.includes(item.path)),
+);
+
+function toggleAll() {
+  if (allSelected.value) {
+    selectedPaths.value = [];
+  } else {
+    selectedPaths.value = items.value.map((item) => item.path);
+  }
+}
+
 watch(
   () => props.open,
   async (isOpen) => {
@@ -144,15 +159,28 @@ async function runAdopt() {
           </div>
         </div>
 
-        <p class="muted" style="font-size: 12px">
-          {{ t("batchAdopt.summaryReady", { total: items.length, dup: dupCount }) }}
-        </p>
+        <div class="summary-bar">
+          <p class="muted summary-text">
+            {{ t("batchAdopt.summaryReady", { total: items.length, dup: dupCount }) }}
+          </p>
+          <label class="select-all-toggle">
+            <input
+              type="checkbox"
+              :checked="allSelected"
+              :indeterminate="someSelected"
+              :disabled="executing"
+              @change="toggleAll"
+            />
+            <span>{{ t("batchAdopt.selectAll") }}</span>
+          </label>
+        </div>
 
         <div class="inset-group adopt-list">
           <label v-for="item in items" :key="item.path" class="inset-row adopt-item">
             <input
               type="checkbox"
               :checked="selectedPaths.includes(item.path)"
+              :disabled="executing"
               @change="togglePath(item.path)"
             />
             <div class="adopt-main">
@@ -208,6 +236,9 @@ async function runAdopt() {
   white-space: normal;
 }
 .adopt-list { max-height: 300px; overflow-y: auto; }
+.summary-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.summary-text { font-size: 12px; margin: 0; }
+.select-all-toggle { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--dim); cursor: pointer; user-select: none; flex: none; }
 .adopt-item { cursor: pointer; justify-content: flex-start; align-items: flex-start; }
 .adopt-main { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 3px; }
 .adopt-title-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }

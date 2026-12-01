@@ -426,4 +426,13 @@ export interface TrashEntry {
   id: string;
   slug: string;
   path: string;
+  description: string | null;
+  deletedAt: string | null;
+  conflict: boolean;
+}
+
+/** Preview payload for a parked trash entry's `SKILL.md`. */
+export interface TrashPreview {
+  content: string;
+  truncated: boolean;
 }

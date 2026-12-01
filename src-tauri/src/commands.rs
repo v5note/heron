@@ -679,3 +679,27 @@ pub(crate) fn trash_empty(state: State<'_, AppState>) -> Result<usize, Msg> {
     let mut ctx = state.ctx.lock().unwrap();
     heron_service::remove::empty_trash(&mut ctx).map_err(err)
 }
+
+#[tauri::command]
+pub(crate) fn trash_restore(
+    state: State<'_, AppState>,
+    trash_id: String,
+) -> Result<heron_store::models::SkillRow, Msg> {
+    let mut ctx = state.ctx.lock().unwrap();
+    heron_service::remove::restore(&mut ctx, &trash_id).map_err(err)
+}
+
+#[tauri::command]
+pub(crate) fn trash_delete(state: State<'_, AppState>, trash_id: String) -> Result<(), Msg> {
+    let mut ctx = state.ctx.lock().unwrap();
+    heron_service::remove::delete_trash_entry(&mut ctx, &trash_id).map_err(err)
+}
+
+#[tauri::command]
+pub(crate) fn trash_preview(
+    state: State<'_, AppState>,
+    trash_id: String,
+) -> Result<heron_service::remove::TrashPreview, Msg> {
+    let ctx = state.ctx.lock().unwrap();
+    heron_service::remove::read_trash_preview(&ctx, &trash_id).map_err(err)
+}

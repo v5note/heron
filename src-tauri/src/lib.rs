@@ -135,6 +135,9 @@ pub fn run() {
             open_dir,
             trash_list,
             trash_empty,
+            trash_restore,
+            trash_delete,
+            trash_preview,
             tray_install,
         ])
         .on_window_event(|window, event| {
