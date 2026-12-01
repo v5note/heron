@@ -21,10 +21,6 @@ fn builtin_matrix_parses_from_toml() {
     {
         assert!(c.rescan.is_none(), "{} must opt in explicitly", c.id);
     }
-    assert!(
-        !claude.native_scan.as_ref().unwrap().supported,
-        "D6: no injection until verified"
-    );
     for c in &matrix {
         assert!(c.link_modes.iter().any(|m| m == "symlink"));
         assert!(!c.priority.eq(&-1));

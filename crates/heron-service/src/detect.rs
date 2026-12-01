@@ -311,7 +311,6 @@ mod tests {
             link_modes: vec!["symlink".to_owned()],
             verified_at: None,
             verified_by: None,
-            native_scan: None,
             rescan: None,
             detect,
         }

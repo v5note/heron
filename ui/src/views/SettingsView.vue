@@ -1,24 +1,38 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
-import AppIcon from "../components/AppIcon.vue";
-import PageHeader from "../components/PageHeader.vue";
-import StateChip from "../components/StateChip.vue";
+import { openPath } from "@tauri-apps/plugin-opener";
+import AppIcon, { type IconName } from "../components/AppIcon.vue";
 import { api } from "../api";
-import type { NativeScanStatus, ProxyConfig } from "../api/types";
+import type { ProxyConfig } from "../api/types";
 import { checkForUpdate, installUpdate, type UpdateInfo } from "../api/updater";
-import { setLocale, type Locale } from "../i18n";
-import { useAppStore, type ProjectionMode, type ThemeId } from "../stores/app";
+import { setLocale } from "../i18n";
+import { useAppStore, type ThemeId } from "../stores/app";
 import { displayPath } from "../utils/paths";
 import {
   formatShortcut, keyFromEvent, SHORTCUT_IDS, shortcutFromEvent, type ShortcutId,
 } from "../utils/shortcuts";
-import { openPath } from "@tauri-apps/plugin-opener";
 import pkg from "../../package.json";
+
+type SettingsSection = "appearance" | "general" | "shortcuts" | "dataPaths" | "system";
 
 const store = useAppStore();
 const { t, locale } = useI18n();
-const clients = ref<NativeScanStatus[]>([]);
+const activeSection = ref<SettingsSection>("appearance");
+
+const navItems: { id: SettingsSection; icon: IconName; color: string; labelKey: string }[] = [
+  { id: "appearance", icon: "sparkles", color: "#5856d6", labelKey: "settings.appearance" },
+  { id: "general", icon: "settings", color: "#8e8e93", labelKey: "settings.general" },
+  { id: "shortcuts", icon: "bolt", color: "#af52de", labelKey: "settings.shortcuts" },
+  { id: "dataPaths", icon: "projects", color: "#ff9500", labelKey: "settings.dataPaths" },
+  { id: "system", icon: "globe", color: "#34c759", labelKey: "settings.system" },
+];
+
+function selectSection(id: SettingsSection) {
+  stopRecording();
+  activeSection.value = id;
+}
+
 const update = ref<UpdateInfo | null>(null);
 const checking = ref(false);
 const progress = ref<string | null>(null);
@@ -54,6 +68,7 @@ const proxyStatusText = computed(() => {
   }
   return t("settings.proxyStatusDirect");
 });
+
 // The running build's version, injected at build time from package.json (kept in step with
 // tauri.conf.json): "up to date" is only meaningful when it says up to date with what.
 const currentVersion = pkg.version;
@@ -201,7 +216,6 @@ onMounted(async () => {
   // whole store on each visit for nothing.
   if (!store.ready) await store.init();
   try {
-    clients.value = await api.nativeScanStatus();
     const cfg = await api.netGetProxy();
     proxyConfig.value = cfg;
     proxyInput.value = cfg.url ?? "";
@@ -209,14 +223,6 @@ onMounted(async () => {
     store.fail(e);
   }
 });
-
-function changeLocale(event: Event) {
-  setLocale((event.target as HTMLSelectElement).value as Locale);
-}
-
-function changeProjection(event: Event) {
-  store.setProjectionMode((event.target as HTMLSelectElement).value as ProjectionMode);
-}
 
 /* ---------- 快捷键设置 ---------- */
 const recordingId = ref<ShortcutId | null>(null);
@@ -302,465 +308,784 @@ onBeforeUnmount(stopRecording);
 </script>
 
 <template>
-  <section>
-    <PageHeader :title="t('settings.title')" :lead="t('settings.lead')">
-      <template #actions>
-        <span class="theme-chip">{{ themeLabel }}</span>
-      </template>
-    </PageHeader>
-
-    <div class="card grid-card">
-      <div class="card-head"><h3>{{ t("settings.appearance") }}</h3></div>
-      <div class="card-body">
-        <div class="row">
-          <span class="label">{{ t("settings.theme") }}</span>
-          <div class="palette-grid" role="group" :aria-label="t('settings.theme')">
-            <button
-              v-for="p in palettes"
-              :key="p.id"
-              type="button"
-              class="palette-card"
-              :class="{ on: store.theme === p.id }"
-              :aria-pressed="store.theme === p.id"
-              @click="store.setTheme(p.id)"
-            >
-              <span class="palette-preview" :style="previewStyle(p)">
-                <span class="pv-rail" />
-                <span class="pv-body">
-                  <span class="pv-bar b1" />
-                  <span class="pv-bar b2" />
-                  <span class="pv-bar b3" />
-                  <span class="pv-dot" />
-                </span>
-                <span class="pv-page" />
-              </span>
-              <span class="palette-text">
-                <span class="palette-name">{{ t(`settings.palette.${p.id}`) }}</span>
-                <span class="palette-desc">{{ t(`settings.paletteDesc.${p.id}`) }}</span>
-              </span>
-              <span v-if="store.theme === p.id" class="pv-check">✓</span>
-            </button>
-          </div>
-        </div>
-        <div class="row">
-          <span class="label">{{ t("settings.colorMode") }}</span>
-          <span class="mode-cell">
-            <div class="theme-switch" role="group" :aria-label="t('settings.colorMode')">
-              <button :class="{ on: store.colorMode === 'system' }" :aria-pressed="store.colorMode === 'system'" @click="store.setColorMode('system')">
-                <AppIcon name="auto" :size="14" />{{ t("settings.themeAuto") }}
-              </button>
-              <button :class="{ on: store.colorMode === 'light' }" :aria-pressed="store.colorMode === 'light'" @click="store.setColorMode('light')">
-                <AppIcon name="sun" :size="14" />{{ t("settings.themeLight") }}
-              </button>
-              <button :class="{ on: store.colorMode === 'dark' }" :aria-pressed="store.colorMode === 'dark'" @click="store.setColorMode('dark')">
-                <AppIcon name="moon" :size="14" />{{ t("settings.themeDark") }}
-              </button>
-            </div>
-            <small class="row-hint">{{ t("settings.colorModeHint") }}</small>
-          </span>
-        </div>
-        <div class="row">
-          <span class="label">{{ t("settings.language") }}</span>
-          <span class="select-wrap">
-            <select class="select" :value="locale" @change="changeLocale">
-              <option value="zh-CN">简体中文</option>
-              <option value="en-US">English</option>
-            </select>
-          </span>
-        </div>
+  <section class="set-page">
+    <header class="set-header">
+      <div class="set-title-block">
+        <h1>{{ t("settings.title") }}</h1>
+        <p class="set-lead">{{ t("settings.lead") }}</p>
       </div>
-    </div>
+      <span class="theme-chip">{{ themeLabel }}</span>
+    </header>
 
-    <div class="card grid-card">
-      <div class="card-head"><h3>{{ t("settings.general") }}</h3></div>
-      <div class="card-body">
-        <div class="row">
-          <span class="label">{{ t("settings.defaultProjection") }}</span>
-          <span class="select-wrap">
-            <select class="select" :value="store.projectionMode" @change="changeProjection">
-              <option value="symlink">{{ t("settings.projectionSymlink") }}</option>
-              <option value="copy">{{ t("settings.projectionCopy") }}</option>
-            </select>
-          </span>
-        </div>
-        <div class="row">
-          <span class="label">{{ t("settings.autoScan") }}</span>
-          <span class="switch-cell">
-            <small class="row-hint">{{ t("settings.autoScanHint") }}</small>
-            <button
-              type="button"
-              class="switch"
-              :class="{ on: store.autoScan }"
-              role="switch"
-              :aria-checked="store.autoScan"
-              :aria-label="t('settings.autoScan')"
-              @click="store.setAutoScan(!store.autoScan)"
-            />
-          </span>
-        </div>
-        <div class="row">
-          <span class="label">{{ t("settings.autoDoctor") }}</span>
-          <span class="switch-cell">
-            <small class="row-hint">{{ t("settings.autoDoctorHint") }}</small>
-            <button
-              type="button"
-              class="switch"
-              :class="{ on: store.autoDoctor }"
-              role="switch"
-              :aria-checked="store.autoDoctor"
-              :aria-label="t('settings.autoDoctor')"
-              @click="store.setAutoDoctor(!store.autoDoctor)"
-            />
-          </span>
-        </div>
-        <div class="row">
-          <span class="label">{{ t("settings.keepLocal") }}</span>
-          <span class="switch-cell">
-            <small class="row-hint">{{ t("settings.keepLocalHint") }}</small>
-            <button
-              type="button"
-              class="switch"
-              :class="{ on: store.keepLocal }"
-              role="switch"
-              :aria-checked="store.keepLocal"
-              :aria-label="t('settings.keepLocal')"
-              @click="store.setKeepLocal(!store.keepLocal)"
-            />
-          </span>
-        </div>
-        <div class="row">
-          <span class="label">{{ t("settings.autostart") }}</span>
-          <span class="switch-cell">
-            <small class="row-hint">{{ t("settings.autostartHint") }}</small>
-            <button
-              type="button"
-              class="switch"
-              :class="{ on: store.autostart }"
-              role="switch"
-              :aria-checked="store.autostart"
-              :aria-label="t('settings.autostart')"
-              @click="store.setAutostart(!store.autostart)"
-            />
-          </span>
-        </div>
-      </div>
-    </div>
-
-    <div class="card grid-card">
-      <div class="card-head">
-        <h3>{{ t("settings.shortcuts") }}</h3>
-        <span class="right">
-          <span class="shortcut-os mono">{{ shortcutPlatformLabel }}</span>
-          <button
-            type="button"
-            class="btn sm ghost"
-            :disabled="!store.hasCustomShortcuts"
-            @click="resetAllShortcuts"
+    <div class="set-shell">
+      <!-- Left System Settings Category Sidebar -->
+      <nav class="set-nav" :aria-label="t('settings.title')">
+        <button
+          v-for="item in navItems"
+          :key="item.id"
+          type="button"
+          class="set-nav-item"
+          :class="{ active: activeSection === item.id }"
+          :aria-current="activeSection === item.id ? 'page' : undefined"
+          @click="selectSection(item.id)"
+        >
+          <span
+            class="set-nav-ic"
+            :style="activeSection === item.id ? undefined : { background: item.color }"
           >
-            {{ t("settings.shortcutResetAll") }}
-          </button>
-        </span>
-      </div>
-      <div class="card-body">
-        <div v-for="id in SHORTCUT_IDS" :key="id" class="row">
-          <span class="label">{{ t(`settings.shortcutItems.${id}`) }}</span>
-          <span class="shortcut-cell">
-            <small class="row-hint">
-              {{ recordingId === id ? t("settings.shortcutRecordHint") : t(`settings.shortcutHints.${id}`) }}
-            </small>
-            <button
-              type="button"
-              class="shortcut-btn mono"
-              :class="{ recording: recordingId === id, unbound: !shortcutLabel(id) && recordingId !== id }"
-              :aria-pressed="recordingId === id"
-              @click="startRecording(id)"
-              @blur="recordingId === id && stopRecording()"
-            >
-              {{ recordingId === id ? t("settings.shortcutPress") : (shortcutLabel(id) || t("settings.shortcutUnbound")) }}
-            </button>
-            <button
-              v-if="isShortcutCustom(id)"
-              type="button"
-              class="btn sm ghost shortcut-reset"
-              :title="t('settings.shortcutReset')"
-              @click="store.resetShortcut(id)"
-            >
-              {{ t("settings.shortcutReset") }}
-            </button>
+            <AppIcon :name="item.icon" :size="13" />
           </span>
-        </div>
-      </div>
-    </div>
+          <span class="set-nav-lbl">{{ t(item.labelKey) }}</span>
+        </button>
+      </nav>
 
-    <div class="card grid-card">
-      <div class="card-head"><h3>{{ t("settings.dataPaths") }}</h3></div>
-      <div class="card-body">
-        <div v-for="p in dataPaths" :key="p.key" class="row">
-          <span class="label">{{ t(`settings.${p.key}`) }}</span>
-          <span class="path-cell">
-            <code class="mono">{{ p.shown }}</code>
-            <button type="button" class="btn sm" @click="openFolder(p.abs)">{{ t("settings.open") }}</button>
-          </span>
-        </div>
-      </div>
-    </div>
+      <!-- Right Focused Settings Pane -->
+      <div class="set-pane">
+        <!-- 1. Appearance & Language -->
+        <template v-if="activeSection === 'appearance'">
+          <div class="set-group">
+            <div class="insp-group-label">
+              <span>{{ t("settings.appearanceGroup") }}</span>
+            </div>
+            <div class="inset-group">
+              <div class="inset-row block">
+                <div class="row-info">
+                  <div class="row-name">{{ t("settings.theme") }}</div>
+                </div>
+                <div class="palette-grid" role="group" :aria-label="t('settings.theme')">
+                  <button
+                    v-for="p in palettes"
+                    :key="p.id"
+                    type="button"
+                    class="palette-card"
+                    :class="{ on: store.theme === p.id }"
+                    :aria-pressed="store.theme === p.id"
+                    @click="store.setTheme(p.id)"
+                  >
+                    <span class="palette-preview" :style="previewStyle(p)">
+                      <span class="pv-rail" />
+                      <span class="pv-body">
+                        <span class="pv-bar b1" />
+                        <span class="pv-bar b2" />
+                        <span class="pv-bar b3" />
+                        <span class="pv-dot" />
+                      </span>
+                      <span class="pv-page" />
+                    </span>
+                    <span class="palette-text">
+                      <span class="palette-name">{{ t(`settings.palette.${p.id}`) }}</span>
+                      <span class="palette-desc">{{ t(`settings.paletteDesc.${p.id}`) }}</span>
+                    </span>
+                    <span v-if="store.theme === p.id" class="pv-check">✓</span>
+                  </button>
+                </div>
+              </div>
 
-    <div class="card grid-card">
-      <div class="card-head"><h3>{{ t("settings.system") }}</h3></div>
-      <div class="card-body">
-        <div class="row">
-          <span class="label">{{ t("settings.git") }}</span>
-          <span :class="store.git ? '' : 'warn-text'">{{ store.git ? store.git.version : t("settings.gitMissing") }}</span>
-        </div>
-        <div class="row">
-          <span class="label">{{ t("settings.platform") }}</span>
-          <span class="mono">{{ store.platform || "—" }}</span>
-        </div>
-        <div class="row">
-          <span class="label">{{ t("settings.proxy") }}</span>
-          <span class="proxy-cell">
-            <span class="proxy-line">
-              <input
-                v-model="proxyInput"
-                class="mono"
-                type="text"
-                spellcheck="false"
-                :placeholder="t('settings.proxyAuto')"
-                :aria-label="t('settings.proxy')"
-                @keyup.enter="onProxyEnter"
-              />
-              <button class="btn sm" :disabled="proxySaving" @click="toggleProxy">
-                {{ proxyButtonLabel }}
-              </button>
-            </span>
-            <small class="row-hint">
-              <span class="proxy-status" :class="isUsingProxy ? 'active' : 'inactive'">{{ proxyStatusText }}</span>
-              <span class="dot-sep">·</span>
-              <span>{{ t("settings.proxyHint") }}</span>
-            </small>
-          </span>
-        </div>
-        <div class="row">
-          <span class="label">{{ t("settings.updates") }}</span>
-          <span class="update">
-            <span v-if="update">{{ t("settings.updateAvailable") }} {{ update.version }}</span>
-            <span v-else class="muted">{{ t("settings.upToVersion", { version: currentVersion }) }}</span>
-            <button v-if="!update" class="btn" :disabled="checking" @click="checkUpdate">{{ t("settings.checkUpdate") }}</button>
-            <button v-else class="btn primary" :disabled="!!progress" @click="applyUpdate">
-              {{ progress ?? t("settings.installUpdate") }}
-            </button>
-          </span>
-        </div>
-      </div>
-    </div>
+              <div class="inset-row">
+                <div class="row-info">
+                  <div class="row-name">{{ t("settings.colorMode") }}</div>
+                  <div class="row-meta">{{ t("settings.colorModeHint") }}</div>
+                </div>
+                <div class="seg-control" role="group" :aria-label="t('settings.colorMode')">
+                  <button
+                    type="button"
+                    :class="{ active: store.colorMode === 'system' }"
+                    :aria-pressed="store.colorMode === 'system'"
+                    @click="store.setColorMode('system')"
+                  >
+                    <AppIcon name="auto" :size="12" />
+                    <span>{{ t("settings.themeAuto") }}</span>
+                  </button>
+                  <button
+                    type="button"
+                    :class="{ active: store.colorMode === 'light' }"
+                    :aria-pressed="store.colorMode === 'light'"
+                    @click="store.setColorMode('light')"
+                  >
+                    <AppIcon name="sun" :size="12" />
+                    <span>{{ t("settings.themeLight") }}</span>
+                  </button>
+                  <button
+                    type="button"
+                    :class="{ active: store.colorMode === 'dark' }"
+                    :aria-pressed="store.colorMode === 'dark'"
+                    @click="store.setColorMode('dark')"
+                  >
+                    <AppIcon name="moon" :size="12" />
+                    <span>{{ t("settings.themeDark") }}</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
 
-    <div class="card">
-      <div class="card-head">
-        <h3>{{ t("settings.nativeScan") }}</h3>
-        <span class="right">{{ t("settings.nativeScanOff") }}</span>
-      </div>
-      <div class="table-wrap">
-        <table class="table">
-          <thead>
-            <tr>
-              <th>{{ t("discover.client") }}</th>
-              <th>{{ t("settings.capability") }}</th>
-              <th>{{ t("settings.evidence") }}</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="client in clients" :key="client.client">
-              <td><b>{{ client.display_name }}</b></td>
-              <td><StateChip :state="client.supported ? 'supported' : 'unsupported'" labels="settings.capabilityState" /></td>
-              <td class="muted">{{ client.evidence }}</td>
-            </tr>
-            <tr v-if="!clients.length"><td colspan="3" class="empty">{{ t("common.empty") }}</td></tr>
-          </tbody>
-        </table>
+          <div class="set-group">
+            <div class="insp-group-label">
+              <span>{{ t("settings.languageGroup") }}</span>
+            </div>
+            <div class="inset-group">
+              <div class="inset-row">
+                <div class="row-info">
+                  <div class="row-name">{{ t("settings.language") }}</div>
+                </div>
+                <div class="seg-control" role="group" :aria-label="t('settings.language')">
+                  <button
+                    type="button"
+                    :class="{ active: locale === 'zh-CN' }"
+                    :aria-pressed="locale === 'zh-CN'"
+                    @click="setLocale('zh-CN')"
+                  >
+                    简体中文
+                  </button>
+                  <button
+                    type="button"
+                    :class="{ active: locale === 'en-US' }"
+                    :aria-pressed="locale === 'en-US'"
+                    @click="setLocale('en-US')"
+                  >
+                    English
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </template>
+
+        <!-- 2. General -->
+        <template v-else-if="activeSection === 'general'">
+          <div class="set-group">
+            <div class="insp-group-label">
+              <span>{{ t("settings.projectionGroup") }}</span>
+            </div>
+            <div class="inset-group">
+              <div class="inset-row">
+                <div class="row-info">
+                  <div class="row-name">{{ t("settings.defaultProjection") }}</div>
+                </div>
+                <div class="seg-control" role="group" :aria-label="t('settings.defaultProjection')">
+                  <button
+                    type="button"
+                    :class="{ active: store.projectionMode === 'symlink' }"
+                    :aria-pressed="store.projectionMode === 'symlink'"
+                    @click="store.setProjectionMode('symlink')"
+                  >
+                    {{ t("settings.projectionSymlink") }}
+                  </button>
+                  <button
+                    type="button"
+                    :class="{ active: store.projectionMode === 'copy' }"
+                    :aria-pressed="store.projectionMode === 'copy'"
+                    @click="store.setProjectionMode('copy')"
+                  >
+                    {{ t("settings.projectionCopy") }}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="set-group">
+            <div class="insp-group-label">
+              <span>{{ t("settings.automationGroup") }}</span>
+            </div>
+            <div class="inset-group">
+              <div class="inset-row">
+                <div class="row-info">
+                  <div class="row-name">{{ t("settings.autoScan") }}</div>
+                  <div class="row-meta">{{ t("settings.autoScanHint") }}</div>
+                </div>
+                <button
+                  type="button"
+                  class="native-switch"
+                  :class="{ on: store.autoScan }"
+                  role="switch"
+                  :aria-checked="store.autoScan"
+                  :aria-label="t('settings.autoScan')"
+                  @click="store.setAutoScan(!store.autoScan)"
+                />
+              </div>
+
+              <div class="inset-row">
+                <div class="row-info">
+                  <div class="row-name">{{ t("settings.autoDoctor") }}</div>
+                  <div class="row-meta">{{ t("settings.autoDoctorHint") }}</div>
+                </div>
+                <button
+                  type="button"
+                  class="native-switch"
+                  :class="{ on: store.autoDoctor }"
+                  role="switch"
+                  :aria-checked="store.autoDoctor"
+                  :aria-label="t('settings.autoDoctor')"
+                  @click="store.setAutoDoctor(!store.autoDoctor)"
+                />
+              </div>
+
+              <div class="inset-row">
+                <div class="row-info">
+                  <div class="row-name">{{ t("settings.keepLocal") }}</div>
+                  <div class="row-meta">{{ t("settings.keepLocalHint") }}</div>
+                </div>
+                <button
+                  type="button"
+                  class="native-switch"
+                  :class="{ on: store.keepLocal }"
+                  role="switch"
+                  :aria-checked="store.keepLocal"
+                  :aria-label="t('settings.keepLocal')"
+                  @click="store.setKeepLocal(!store.keepLocal)"
+                />
+              </div>
+
+              <div class="inset-row">
+                <div class="row-info">
+                  <div class="row-name">{{ t("settings.autostart") }}</div>
+                  <div class="row-meta">{{ t("settings.autostartHint") }}</div>
+                </div>
+                <button
+                  type="button"
+                  class="native-switch"
+                  :class="{ on: store.autostart }"
+                  role="switch"
+                  :aria-checked="store.autostart"
+                  :aria-label="t('settings.autostart')"
+                  @click="store.setAutostart(!store.autostart)"
+                />
+              </div>
+            </div>
+          </div>
+        </template>
+
+        <!-- 3. Keyboard Shortcuts -->
+        <template v-else-if="activeSection === 'shortcuts'">
+          <div class="set-group">
+            <div class="insp-group-label">
+              <span>{{ t("settings.shortcuts") }}</span>
+              <span class="group-actions">
+                <span class="platform-pill mono">{{ shortcutPlatformLabel }}</span>
+                <button
+                  type="button"
+                  class="btn sm ghost"
+                  :disabled="!store.hasCustomShortcuts"
+                  @click="resetAllShortcuts"
+                >
+                  {{ t("settings.shortcutResetAll") }}
+                </button>
+              </span>
+            </div>
+            <div class="inset-group">
+              <div v-for="id in SHORTCUT_IDS" :key="id" class="inset-row">
+                <div class="row-info">
+                  <div class="row-name">{{ t(`settings.shortcutItems.${id}`) }}</div>
+                  <div class="row-meta">
+                    {{ recordingId === id ? t("settings.shortcutRecordHint") : t(`settings.shortcutHints.${id}`) }}
+                  </div>
+                </div>
+                <div class="row-ctrl">
+                  <button
+                    type="button"
+                    class="shortcut-btn mono"
+                    :class="{ recording: recordingId === id, unbound: !shortcutLabel(id) && recordingId !== id }"
+                    :aria-pressed="recordingId === id"
+                    @click="startRecording(id)"
+                    @blur="recordingId === id && stopRecording()"
+                  >
+                    {{ recordingId === id ? t("settings.shortcutPress") : (shortcutLabel(id) || t("settings.shortcutUnbound")) }}
+                  </button>
+                  <button
+                    v-if="isShortcutCustom(id)"
+                    type="button"
+                    class="btn sm ghost"
+                    :title="t('settings.shortcutReset')"
+                    @click="store.resetShortcut(id)"
+                  >
+                    {{ t("settings.shortcutReset") }}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </template>
+
+        <!-- 4. Data & Paths -->
+        <template v-else-if="activeSection === 'dataPaths'">
+          <div class="set-group">
+            <div class="insp-group-label">
+              <span>{{ t("settings.dataPaths") }}</span>
+            </div>
+            <div class="inset-group">
+              <div v-for="p in dataPaths" :key="p.key" class="inset-row">
+                <div class="row-info">
+                  <div class="row-name">{{ t(`settings.${p.key}`) }}</div>
+                  <div class="row-meta mono" :title="p.abs">{{ p.shown }}</div>
+                </div>
+                <button type="button" class="btn sm" @click="openFolder(p.abs)">
+                  <AppIcon name="external" :size="12" />
+                  <span>{{ t("settings.open") }}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </template>
+
+        <!-- 5. System & Network -->
+        <template v-else-if="activeSection === 'system'">
+          <div class="set-group">
+            <div class="insp-group-label">
+              <span>{{ t("settings.envGroup") }}</span>
+            </div>
+            <div class="inset-group">
+              <div class="inset-row">
+                <div class="row-info with-dot">
+                  <span class="status-dot" :class="store.git ? 'good' : 'bad'" />
+                  <div>
+                    <div class="row-name">{{ t("settings.git") }}</div>
+                  </div>
+                </div>
+                <span class="mono" :class="store.git ? 'muted' : 'warn-text'">
+                  {{ store.git ? store.git.version : t("settings.gitMissing") }}
+                </span>
+              </div>
+
+              <div class="inset-row">
+                <div class="row-info">
+                  <div class="row-name">{{ t("settings.platform") }}</div>
+                </div>
+                <span class="mono muted">{{ store.platform || "—" }}</span>
+              </div>
+
+              <div class="inset-row">
+                <div class="row-info">
+                  <div class="row-name">{{ t("settings.updates") }}</div>
+                  <div class="row-meta">
+                    <span v-if="update">{{ t("settings.updateAvailable") }} {{ update.version }}</span>
+                    <span v-else>{{ t("settings.upToVersion", { version: currentVersion }) }}</span>
+                  </div>
+                </div>
+                <div class="row-ctrl">
+                  <button v-if="!update" type="button" class="btn sm" :disabled="checking" @click="checkUpdate">
+                    {{ t("settings.checkUpdate") }}
+                  </button>
+                  <button v-else type="button" class="btn sm accent" :disabled="!!progress" @click="applyUpdate">
+                    {{ progress ?? t("settings.installUpdate") }}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="set-group">
+            <div class="insp-group-label">
+              <span>{{ t("settings.networkGroup") }}</span>
+            </div>
+            <div class="inset-group">
+              <div class="inset-row block">
+                <div class="row-info">
+                  <div class="row-name">{{ t("settings.proxy") }}</div>
+                </div>
+                <div class="proxy-line">
+                  <input
+                    v-model="proxyInput"
+                    class="mono"
+                    type="text"
+                    spellcheck="false"
+                    :placeholder="t('settings.proxyAuto')"
+                    :aria-label="t('settings.proxy')"
+                    @keyup.enter="onProxyEnter"
+                  />
+                  <button type="button" class="btn sm" :disabled="proxySaving" @click="toggleProxy">
+                    {{ proxyButtonLabel }}
+                  </button>
+                </div>
+                <div class="proxy-foot">
+                  <span class="status-dot" :class="isUsingProxy ? 'good' : 'idle'" />
+                  <span class="proxy-status" :class="isUsingProxy ? 'active' : 'inactive'">{{ proxyStatusText }}</span>
+                  <span class="dot-sep">·</span>
+                  <span class="muted">{{ t("settings.proxyHint") }}</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </template>
       </div>
     </div>
   </section>
 </template>
 
 <style scoped>
-/* Settings is a full-width page like every other view: the cards span the content column, so their
-   right edge lines up with the toolbar's buttons instead of stopping at an arbitrary 820px. */
+.set-page {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  max-width: 960px;
+  width: 100%;
+  margin: 0 auto;
+  min-width: 0;
+}
 
-/* A quiet status pill: it repeats what the toggle below already says, so it must not read as a
-   second, competing control. Ink on --line with no border, which keeps it legible on the panel in
-   both themes (dark: light ink; light: dark ink) while staying below the buttons' contrast. */
+.set-header {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.set-title-block { min-width: 0; }
+.set-title-block h1 {
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+}
+.set-lead {
+  margin-top: 4px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--dim);
+}
 .theme-chip {
-  display: inline-flex; align-items: center; height: 22px; padding: 0 9px;
-  border-radius: 999px; background: var(--line);
-  color: var(--text); font-size: 11.5px; font-weight: 500; white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 10px;
+  border-radius: 999px;
+  background: var(--fill-tertiary);
+  color: var(--dim);
+  font-size: 11.5px;
+  font-weight: 500;
+  white-space: nowrap;
 }
 
-.card { margin-bottom: 16px; }
-
-/* One grid for every label/value pair in every card: the label keeps a fixed 140px gutter, the
-   value takes the rest and is anchored to the card's right edge — controls sit where the eye
-   already looks for them after reading the label, not floating in the middle of a 1fr column.
-   The gutter is the same in every row and every card, so "Git", "平台" and "应用更新" start on one
-   rule. Each .row is its own grid rather than display:contents rows placed by the card's grid: the
-   row markup stays intact, and no engine can drop a value into the label column.
-
-   140px is sized to the widest label on the page: the 9-character "更新时保留本地改动" and
-   "扫描完成后自动体检" measure 114.8px of text at 12.5px, plus the label's own 15px inset = 129.8px.
-   The ~10px left over is the slack that keeps them off a second line when the font family or weight
-   changes; a narrower gutter (the old 100px) broke every label of 7 characters or more.
-
-   The divider belongs to the row, not to the two cells: drawn per cell it stopped at the label's
-   edge and read as a scratch on the card. Now it spans the whole card exactly like .card-head's
-   line. The label's 15px inset lives in the gutter (140 + 15) and the value's 15px sits at the
-   card's edge, so both columns line up with the section titles above them. */
-.grid-card .card-body { padding: 2px 0; }
-.grid-card .row {
-  display: grid; grid-template-columns: 140px minmax(0, 1fr);
-  column-gap: 24px; align-items: center;
-  border-top: 1px solid var(--line);
-}
-.grid-card .row:first-child { border-top: 0; }
-.grid-card .label { padding: 11px 0 11px 15px; color: var(--dim); font-size: 12.5px; line-height: 1.5; }
-.grid-card .row > :last-child {
-  /* Values live on the right edge, in one column; wrapping keeps narrow windows usable. */
-  display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 10px;
-  justify-self: stretch; align-self: center;
-  min-width: 0; padding: 11px 15px; line-height: 1.5; text-align: right;
+.set-shell {
+  display: grid;
+  grid-template-columns: 204px minmax(0, 1fr);
+  gap: 24px;
+  align-items: start;
 }
 
-/* A borderless segmented control: the two options read as a pair of labels, and the selected one is
-   the only thing with a surface. Selection is carried by the plate plus the ink (--on-text on the
-   filled plate, the theme's own ink on the bare option), not by a second outline on each segment.
-   Text weight stays put so the two halves never change width when the choice moves. */
-.theme-switch { display: inline-flex; align-items: center; gap: 2px; }
-.theme-switch button {
-  display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 14px;
-  border-radius: 8px; font-size: 13px; color: var(--dim);
-  transition: background-color 120ms ease, color 120ms ease;
+/* macOS System Settings Sidebar */
+.set-nav {
+  position: sticky;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px;
+  border-radius: var(--radius);
+  background: var(--panel);
+  border: 0.5px solid var(--line);
 }
-/* Only the chosen option gets a surface. A resting outline on the others would make an unselected
-   option (and a button in Settings) look like a focused or active one. */
-.theme-switch button { border: 0; }
-.theme-switch button:hover { background: var(--raised); color: var(--text); }
-.theme-switch button.on,
-.theme-switch button.on:hover { background: var(--text); color: var(--on-text); }
-.theme-switch button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.theme-switch :deep(svg) { stroke: currentColor; fill: none; stroke-width: 1.6; }
+.set-nav-item {
+  width: 100%;
+  height: 32px;
+  padding: 0 8px;
+  border-radius: 7px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text);
+  text-align: left;
+  transition: background-color 120ms var(--ease), color 120ms var(--ease);
+}
+.set-nav-item:hover {
+  background: var(--fill-quaternary);
+}
+.set-nav-item.active {
+  background: var(--accent);
+  color: #ffffff;
+  font-weight: 600;
+}
+.set-nav-item:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.set-nav-ic {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  display: grid;
+  place-items: center;
+  flex: none;
+  color: #ffffff;
+}
+.set-nav-item.active .set-nav-ic {
+  background: rgba(255, 255, 255, 0.22);
+}
+.set-nav-lbl {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 
-/* 主题色板与色模式。
-   色板卡是一张纯 CSS 画的迷你界面：颜色取自该色板在当前明暗下的 --pv-* 内联变量（见 previewStyle），
-   所以切换 浅色/深色 时四张卡会一起变；选中卡描强调色边框并在右上角盖一枚对勾。
-   两个选择器都写到 .grid-card .row > … 的强度，才能覆盖通用的右对齐值列布局。 */
-.grid-card .row > .palette-grid {
-  display: grid; grid-template-columns: 1fr 1fr; gap: 10px; text-align: left;
+/* Right Content Pane */
+.set-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  width: 100%;
+  min-width: 0;
+}
+.set-nav-ic :deep(svg),
+.seg-control :deep(svg) {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.set-group {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.insp-group-label {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--faint);
+  padding: 0 4px;
+}
+.group-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.platform-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 99px;
+  background: var(--fill-tertiary);
+  color: var(--dim);
+  font-size: 10.5px;
+}
+
+.inset-row {
+  padding: 11px 14px;
+  gap: 16px;
+}
+.inset-row.block {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+}
+.row-info {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.row-info.with-dot {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+}
+.row-name {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text);
+}
+.row-meta {
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--faint);
+  overflow-wrap: anywhere;
+}
+.row-ctrl {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
+.seg-control button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+/* Theme Palette Cards */
+.palette-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
 }
 .palette-card {
-  position: relative; display: flex; align-items: center; gap: 12px; min-width: 0;
-  padding: 10px; text-align: left;
-  border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel);
-  cursor: pointer; transition: border-color 120ms ease, background-color 120ms ease;
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-width: 0;
+  padding: 10px;
+  text-align: left;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  transition: border-color 140ms var(--ease), box-shadow 140ms var(--ease);
 }
-.palette-card:hover { border-color: var(--line-strong); }
-.palette-card.on { border-color: var(--accent); }
-.palette-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.palette-card:hover {
+  border-color: var(--line-strong);
+}
+.palette-card.on {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+.palette-card:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
 .palette-preview {
-  display: flex; gap: 6px; flex: none; width: 96px; height: 58px; padding: 5px;
-  border-radius: var(--radius-sm); background: var(--pv-bg);
+  display: flex;
+  gap: 5px;
+  flex: none;
+  width: 82px;
+  height: 52px;
+  padding: 5px;
+  border-radius: var(--radius-sm);
+  background: var(--pv-bg);
+  border: 0.5px solid var(--line);
 }
-.pv-rail { width: 8px; border-radius: 3px; background: var(--pv-surface); }
-.pv-body { display: flex; flex-direction: column; gap: 4px; flex: 1; min-width: 0; }
-.pv-bar { height: 5px; border-radius: 3px; }
-.pv-bar.b1 { width: 42%; background: var(--pv-accent); }
-.pv-bar.b2 { width: 55%; background: var(--pv-line); }
-.pv-bar.b3 { width: 33%; background: var(--pv-line); }
-.pv-dot { width: 23px; height: 4px; margin-top: auto; border-radius: 2px; background: var(--pv-accent); }
+.pv-rail { width: 7px; border-radius: 3px; background: var(--pv-surface); }
+.pv-body { display: flex; flex-direction: column; gap: 3px; flex: 1; min-width: 0; }
+.pv-bar { height: 4px; border-radius: 2px; }
+.pv-bar.b1 { width: 45%; background: var(--pv-accent); }
+.pv-bar.b2 { width: 65%; background: var(--pv-line); }
+.pv-bar.b3 { width: 38%; background: var(--pv-line); }
+.pv-dot { width: 20px; height: 4px; margin-top: auto; border-radius: 2px; background: var(--pv-accent); }
 .pv-page {
-  width: 26px; align-self: stretch; margin-block: 2px; border-radius: 3px;
+  width: 22px;
+  align-self: stretch;
+  margin-block: 1px;
+  border-radius: 3px;
   background:
-    linear-gradient(var(--pv-line), var(--pv-line)) 4px 7px / 18px 2px no-repeat,
-    linear-gradient(var(--pv-line), var(--pv-line)) 4px 13px / 12px 2px no-repeat,
+    linear-gradient(var(--pv-line), var(--pv-line)) 3px 6px / 15px 2px no-repeat,
+    linear-gradient(var(--pv-line), var(--pv-line)) 3px 11px / 10px 2px no-repeat,
     var(--pv-panel);
 }
-.palette-text { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
-.palette-name { font-size: 12.5px; font-weight: 600; color: var(--text); }
-.palette-desc { font-size: 11px; line-height: 1.45; color: var(--faint); }
+.palette-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.palette-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+.palette-desc {
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--faint);
+}
 .pv-check {
-  position: absolute; top: 8px; right: 8px; display: grid; place-items: center;
-  width: 16px; height: 16px; border-radius: 50%;
-  background: var(--accent); color: var(--on-text); font-size: 10px;
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: #ffffff;
+  font-size: 10px;
 }
-.grid-card .row > .mode-cell {
-  display: flex; flex-direction: column; align-items: flex-end; gap: 4px;
-}
-.row-hint { font-size: 11px; color: var(--faint); text-align: right; }
 
-/* 代理：一行放「输入框 + 启用/停用按钮」，说明文字沿用其它设置行的右对齐 hint 贴在下方。 */
-.proxy-cell { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; width: 100%; }
-.proxy-line { display: flex; align-items: center; gap: 8px; width: 100%; }
-.proxy-line input { flex: 1; min-width: 0; height: 30px; padding: 0 8px; font-size: 12.5px; }
-.proxy-status.active { color: var(--good); font-weight: 500; }
-.proxy-status.inactive { color: var(--dim); }
-.dot-sep { margin: 0 4px; opacity: 0.5; }
-
-/* A native <select> keeps its own 32px box; 30px matches the 30px buttons beside it so both centre
-   on one line. Its text is drawn by the engine at the control's own height, so the control must not
-   be a stretched grid/flex item: the wrapper is the item and the select sits at its natural size. */
-.select-wrap { display: inline-flex; align-items: center; }
-.select { width: 132px; height: 30px; padding: 0 8px 0 10px; font-size: 12.5px; }
-
-/* 通用 toggles. A bare track with a knob, no border: the filled state is carried by --accent, the
-   off state by the same --line-strong the inputs already use, so it matches the rest of the page.
-   The hint shares the value column and sits left of the switch, both right-anchored by the row. */
-.switch-cell { gap: 12px !important; }
-.switch {
-  position: relative; flex: none; width: 36px; height: 21px; padding: 0; border: 0;
-  border-radius: 999px; background: var(--line-strong); cursor: pointer;
-  transition: background-color 150ms ease;
-}
-.switch::after {
-  content: ""; position: absolute; top: 2.5px; left: 2.5px; width: 16px; height: 16px;
-  border-radius: 50%; background: var(--panel); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
-  transition: left 150ms ease;
-}
-.switch.on { background: var(--accent); }
-.switch.on::after { left: 17.5px; }
-.switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-
-/* 快捷键：右对齐「说明 + 按键录屏胶囊 + 单项恢复按钮」，录入态用强调色框高亮。 */
-.shortcut-os { font-size: 11px; color: var(--faint); }
-.shortcut-cell { gap: 10px !important; }
+/* Shortcut Keycaps */
 .shortcut-btn {
-  display: inline-flex; align-items: center; justify-content: center;
-  min-width: 84px; height: 28px; padding: 0 10px;
-  border-radius: var(--radius-sm); border: 1px solid var(--line-strong);
-  background: var(--raised); color: var(--text); font-size: 12px;
-  transition: border-color 120ms ease, background-color 120ms ease, color 120ms ease;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 82px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 6px;
+  border: 1px solid var(--line-strong);
+  background: var(--fill-quaternary);
+  box-shadow: 0 1px 0 var(--line);
+  color: var(--text);
+  font-size: 12px;
+  transition: border-color 120ms var(--ease), background-color 120ms var(--ease), color 120ms var(--ease);
 }
-.shortcut-btn:hover { border-color: var(--text); }
-.shortcut-btn.unbound { color: var(--faint); font-family: var(--font-sans); }
-.shortcut-btn.recording {
-  border-color: var(--accent); background: var(--accent-weak); color: var(--accent);
+.shortcut-btn:hover {
+  border-color: var(--text);
+}
+.shortcut-btn.unbound {
+  color: var(--faint);
   font-family: var(--font-sans);
 }
-.shortcut-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.shortcut-reset { flex: none; }
+.shortcut-btn.recording {
+  border-color: var(--accent);
+  background: var(--accent-weak);
+  color: var(--accent);
+  font-family: var(--font-sans);
+}
+.shortcut-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
 
-/* 数据与路径: the mono path takes the line, the open button hugs the card's right edge. */
-.path-cell { gap: 12px !important; }
-.path-cell code { color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-
-.update { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+/* Status Dots & Proxy */
+.status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+}
+.status-dot.good { background: var(--good-fill); }
+.status-dot.bad { background: var(--bad-fill); }
+.status-dot.idle { background: var(--faint); }
 .warn-text { color: var(--warn); }
 
-/* The table brings its own 12px column gutter; 4px here aligns its first column with the card
-   title's 15px inset, and the bottom pad keeps the last row clear of the card's border. */
-.table-wrap { padding: 4px 4px; }
-.table-wrap .table td { white-space: normal; overflow-wrap: anywhere; }
+.proxy-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+.proxy-line input {
+  flex: 1;
+  min-width: 0;
+  height: 30px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+.proxy-foot {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 11px;
+  line-height: 1.5;
+}
+.proxy-status.active { color: var(--good); font-weight: 500; }
+.proxy-status.inactive { color: var(--dim); }
+.dot-sep { opacity: 0.45; }
 
-@media (max-width: 640px) {
-  /* Too narrow for a gutter: each label sits above its own value under the same full-width rule. */
-  .grid-card .row { grid-template-columns: minmax(0, 1fr); column-gap: 0; }
-  .grid-card .label { padding: 12px 15px 2px; }
-  .grid-card .row > :last-child { padding: 2px 15px 12px; }
+@media (max-width: 820px) {
+  .set-shell {
+    grid-template-columns: 1fr;
+    gap: 14px;
+  }
+  .set-nav {
+    position: static;
+    flex-direction: row;
+    overflow-x: auto;
+    padding: 4px;
+  }
+  .set-nav-item {
+    width: auto;
+    flex: none;
+    padding: 0 10px;
+  }
+  .palette-grid {
+    grid-template-columns: 1fr;
+  }
 }
 </style>

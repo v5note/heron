@@ -13,7 +13,6 @@ pub struct ClientRow {
     pub global_commands: Vec<String>,
     pub project_commands: Vec<String>,
     pub priority: i64,
-    pub native_scan: Option<String>,
     pub verified_at: Option<String>,
     pub verified_by: Option<String>,
     /// Tri-state presence verdict from the last scan: `None` = never detected, `Some(0)` = not on

@@ -40,7 +40,6 @@ fn seed_client(tx: &heron_store::WriteTx<'_>, id: &str) -> heron_core::Result<()
             global_commands: vec![],
             project_commands: vec![],
             priority: 0,
-            native_scan: None,
             verified_at: None,
             verified_by: None,
             detected: None,
@@ -90,7 +89,6 @@ fn client_presence_writes_have_their_own_path() {
         global_commands: vec![],
         project_commands: vec![],
         priority: 10,
-        native_scan: None,
         verified_at: None,
         verified_by: None,
         // A catalogue write carrying a verdict must not persist it.

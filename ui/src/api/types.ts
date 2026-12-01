@@ -202,7 +202,6 @@ export interface ClientRow {
   global_commands: string[];
   project_commands: string[];
   priority: number;
-  native_scan: string | null;
   verified_at: string | null;
   verified_by: string | null;
   /** `null` = never probed, `0` = probed and not on this machine, `1` = detected. */
@@ -372,15 +371,6 @@ export interface ConflictPayload {
   base_commit: string;
   upstream_commit: string;
   files: FileDiff[];
-}
-
-export interface NativeScanStatus {
-  client: string;
-  display_name: string;
-  supported: boolean;
-  evidence: string;
-  config_path: string | null;
-  state: string;
 }
 
 /** What removing a skill would do, computed before anything moves. */

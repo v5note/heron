@@ -921,6 +921,116 @@ button { background: none; border: 0; padding: 0; cursor: pointer; }
   display: none;
 }
 .toast.show { display: block; }
+
+/* ==========================================================================
+ * Projects (Read-only Master-Detail) & Settings (macOS System Settings)
+ * ========================================================================== */
+.page-hdr-row {
+  display: flex; align-items: flex-end; justify-content: space-between;
+  gap: 16px; margin-bottom: 18px; flex-wrap: wrap;
+}
+.page-hdr-title { display: flex; align-items: center; gap: 10px; }
+.page-hdr-title h1 { margin: 0; font-size: 20px; font-weight: 700; letter-spacing: -0.015em; }
+.page-hdr-lead { margin: 4px 0 0; font-size: 12.5px; line-height: 1.5; color: var(--label-2); max-width: 72ch; }
+.readonly-pill {
+  display: inline-flex; align-items: center; height: 20px; padding: 0 8px;
+  border-radius: 99px; font-size: 11px; font-weight: 500;
+  color: var(--label-2); background: var(--fill-tertiary);
+}
+
+.proj-shell {
+  display: grid; grid-template-columns: 296px minmax(0, 1fr); gap: 20px; align-items: start;
+}
+.proj-sidebar, .proj-detail { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.proj-sidebar { position: sticky; top: 0; }
+.proj-item {
+  width: 100%; justify-content: flex-start; align-items: flex-start;
+  gap: 10px; padding: 10px 12px; text-align: left;
+  transition: background 120ms var(--ease);
+}
+.proj-item:hover { background: var(--fill-quaternary); }
+.proj-item.on { background: var(--blue-soft); box-shadow: inset 2.5px 0 0 var(--blue); }
+.proj-folder-ic {
+  width: 28px; height: 28px; border-radius: 7px;
+  display: grid; place-items: center; flex: none; margin-top: 1px;
+}
+.proj-item-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.proj-item-name { font-size: 13px; font-weight: 600; color: var(--label); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.proj-item.on .proj-item-name { color: var(--blue); }
+.proj-item-parent { font-size: 11px; color: var(--label-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.proj-clients { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.proj-client-tag { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; color: var(--label-2); }
+.client-dot { width: 6px; height: 6px; border-radius: 50%; flex: none; }
+
+.proj-detail-head { padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; }
+.proj-summary-top { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.proj-summary-ic { width: 36px; height: 36px; border-radius: 9px; display: grid; place-items: center; flex: none; }
+.proj-summary-meta { min-width: 0; flex: 1; }
+.proj-summary-title { display: flex; align-items: center; gap: 8px; }
+.proj-summary-title strong { font-size: 14.5px; font-weight: 600; }
+.proj-summary-path { margin-top: 2px; font-size: 11.5px; color: var(--label-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.proj-filter-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding-top: 10px; border-top: 0.5px solid var(--hairline); }
+
+.proj-skill-row { align-items: flex-start; justify-content: flex-start; gap: 12px; padding: 12px 14px; }
+.skill-avatar-30 { width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center; font-size: 13px; font-weight: 700; flex: none; margin-top: 1px; }
+.proj-skill-main { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 5px; }
+.proj-skill-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.proj-client-pill {
+  margin-left: auto; display: inline-flex; align-items: center; gap: 5px; height: 20px; padding: 0 8px;
+  border-radius: 99px; background: var(--fill-quaternary); border: 0.5px solid var(--hairline);
+  font-size: 11px; color: var(--label-2);
+}
+.proj-skill-desc { margin: 0; font-size: 12px; line-height: 17px; color: var(--label-2); }
+.proj-skill-desc.clamped { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.proj-desc-btn { font-size: 11.5px; font-weight: 500; color: var(--blue); align-self: flex-start; }
+.proj-skill-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 2px; }
+.proj-open-hover { opacity: 0; transition: opacity 140ms var(--ease); }
+.proj-skill-row:hover .proj-open-hover { opacity: 1; }
+
+.set-shell { display: grid; grid-template-columns: 204px minmax(0, 1fr); gap: 24px; align-items: start; }
+.set-nav {
+  position: sticky; top: 0; display: flex; flex-direction: column; gap: 2px;
+  padding: 6px; border-radius: 10px; background: var(--panel, var(--inspector-bg)); border: 0.5px solid var(--hairline);
+}
+.set-nav-item {
+  width: 100%; height: 32px; padding: 0 8px; border-radius: 7px;
+  display: flex; align-items: center; gap: 9px; font-size: 13px; font-weight: 500;
+  color: var(--label); text-align: left; transition: background 120ms var(--ease), color 120ms var(--ease);
+}
+.set-nav-item:hover { background: var(--fill-quaternary); }
+.set-nav-item.active { background: var(--blue); color: #ffffff; font-weight: 600; }
+.set-nav-ic {
+  width: 22px; height: 22px; border-radius: 6px; display: grid; place-items: center;
+  flex: none; color: #ffffff;
+}
+.set-nav-item.active .set-nav-ic { background: rgba(255, 255, 255, 0.22) !important; }
+.set-pane { display: flex; flex-direction: column; gap: 20px; width: 100%; min-width: 0; }
+.set-group { display: flex; flex-direction: column; gap: 7px; }
+.set-row { padding: 11px 14px; gap: 16px; }
+.set-row.block { flex-direction: column; align-items: stretch; gap: 10px; }
+.set-row-info { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 2px; }
+.set-row-meta { font-size: 11.5px; line-height: 16px; color: var(--label-3); }
+.palette-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.palette-card {
+  position: relative; display: flex; align-items: center; gap: 11px; padding: 10px; text-align: left;
+  border: 1px solid var(--hairline); border-radius: 10px; background: var(--inspector-bg);
+}
+.palette-card.on { border-color: var(--blue); box-shadow: 0 0 0 1px var(--blue); }
+.palette-pv { display: flex; gap: 4px; width: 76px; height: 48px; padding: 5px; border-radius: 6px; flex: none; border: 0.5px solid var(--hairline); }
+.pv-check { position: absolute; top: 7px; right: 7px; width: 16px; height: 16px; border-radius: 50%; background: var(--blue); color: #fff; display: grid; place-items: center; font-size: 10px; }
+.kbd-cap {
+  display: inline-flex; align-items: center; justify-content: center; min-width: 78px; height: 28px; padding: 0 10px;
+  border-radius: 6px; border: 1px solid var(--hairline-strong); background: var(--fill-quaternary);
+  box-shadow: 0 1px 0 var(--hairline); font-family: var(--font-mono); font-size: 12px;
+}
+.set-callout {
+  display: flex; align-items: center; gap: 8px; padding: 9px 12px; border-radius: 8px;
+  background: var(--fill-quaternary); border: 0.5px solid var(--hairline); font-size: 12px; color: var(--label-2);
+}
+.proxy-input {
+  flex: 1; min-width: 0; height: 30px; padding: 0 10px; border-radius: 6px;
+  border: 1px solid var(--hairline-strong); background: var(--group-bg); font-family: var(--font-mono); font-size: 12px;
+}
 </style>
 </head>
 <body>
@@ -1018,6 +1128,35 @@ const state = {
   gitVersion: "2.50.1",
   appVersion: "v0.1.0",
   defaultLinkMode: "link",
+  selectedProjectId: "p1",
+  projectSearch: "",
+  projectSkillSearch: "",
+  projectClientFilter: "all",
+  expandedProjSkills: {},
+  settingsTab: "appearance",
+  settingsPalette: "default",
+  settingsColorMode: "system",
+  settingsLanguage: "zh-CN",
+  settingsAutoScan: true,
+  settingsAutoDoctor: false,
+  settingsKeepLocal: true,
+  settingsAutostart: false,
+  settingsProxyUrl: "",
+  settingsProxyEnabled: true,
+  settingsShortcuts: [
+    { id: "search", label: "全局搜索", hint: "任意页面呼出全局搜索面板", mac: "⌘K", win: "Ctrl+K" },
+    { id: "rescan", label: "扫描本机", hint: "从任意页面触发全机扫描", mac: "⌥⌘R", win: "Ctrl+Shift+R" },
+    { id: "theme", label: "切换深浅色", hint: "在浅色与深色模式间切换", mac: "⌥⌘T", win: "Ctrl+Shift+T" },
+    { id: "settings", label: "打开设置", hint: "快速跳转到设置页面", mac: "⌘,", win: "Ctrl+," }
+  ],
+  nativeScanClients: [
+    { id: "agents", name: "Agents (.agents)", supported: false, evidence: "no documented extra-skill-dir setting as of 2026-11-19" },
+    { id: "claude", name: "Claude Code", supported: false, evidence: "no documented extra-skill-dir setting as of 2026-11-19" },
+    { id: "codex", name: "Codex", supported: false, evidence: "no documented extra-skill-dir setting as of 2026-11-19" },
+    { id: "cursor", name: "Cursor", supported: false, evidence: "no documented extra-skill-dir setting as of 2026-11-19" },
+    { id: "grok", name: "Grok Build", supported: false, evidence: "documented [skills] paths in ~/.grok/config.toml, but writing that file is unverified" },
+    { id: "antigravity", name: "Antigravity", supported: false, evidence: "extra roots are documented for the CLI only, not for the IDE" }
+  ],
 
   upgrades: [
     { id: "up1", slug: "huashu-design", current: "v3.0.0", latest: "v3.1.0", market: "GitHub", notes: "新增 macOS 原生底部维护坞站模板与暗色高对比微调" },
@@ -1027,19 +1166,35 @@ const state = {
   projects: [
     {
       id: "p1",
-      name: "heron",
-      macPath: "~/javaspace/REA/heron",
-      winPath: "%USERPROFILE%\\javaspace\\REA\\heron",
-      skills: ["huashu-design", "ai-code-review", "diagnosing-bugs"],
-      updatedAt: "今天 19:40"
+      name: "baize",
+      macPath: "~/javaspace/baize",
+      winPath: "%USERPROFILE%\\javaspace\\baize",
+      clients: ["agents", "claude"],
+      skills: [
+        { slug: "animate", name: "animate", client: "agents", relMac: ".agents/skills/animate", relWin: ".agents\\skills\\animate", desc: "Build an animation from scratch, making the decisions in the order that determines whether it feels right — should it animate at all, what purpose, which tool, which properties, which curve and duration." },
+        { slug: "apple-design", name: "apple-design", client: "agents", relMac: ".agents/skills/apple-design", relWin: ".agents\\skills\\apple-design", desc: "Apple's approach to interface design and fluid, physical motion, translated for the web. Use when building or reviewing gesture-driven UI, spring animations, drag/swipe/sheet interactions, and reduced-motion foundations." },
+        { slug: "ask-sonner", name: "ask-sonner", client: "claude", relMac: ".claude/skills/ask-sonner", relWin: ".claude\\skills\\ask-sonner", desc: "Guide to Sonner, the React toast library — install and wire up the Toaster, pick the right toast() call, promise and loading toasts, styling, theming and icons." }
+      ]
     },
     {
       id: "p2",
-      name: "nebula-api",
-      macPath: "~/workspace/nebula-api",
-      winPath: "%USERPROFILE%\\workspace\\nebula-api",
-      skills: ["ai-code-review"],
-      updatedAt: "3 天前"
+      name: "RuoYi-Vue-Plus-6.X",
+      macPath: "~/javaspace/ruoyi/RuoYi-Vue-Plus-6.X",
+      winPath: "%USERPROFILE%\\javaspace\\ruoyi\\RuoYi-Vue-Plus-6.X",
+      clients: ["codex"],
+      skills: [
+        { slug: "spring-mybatis-conventions", name: "spring-mybatis-conventions", client: "codex", relMac: ".codex/skills/spring-mybatis-conventions", relWin: ".codex\\skills\\spring-mybatis-conventions", desc: "RuoYi-Vue-Plus 多租户分页查询、Sa-Token 注解鉴权与 MapStruct DTO 映射规范。" }
+      ]
+    },
+    {
+      id: "p3",
+      name: "claude-howto",
+      macPath: "~/webspace/claude-howto",
+      winPath: "%USERPROFILE%\\webspace\\claude-howto",
+      clients: ["claude"],
+      skills: [
+        { slug: "prompt-eval-harness", name: "prompt-eval-harness", client: "claude", relMac: ".claude/skills/prompt-eval-harness", relWin: ".claude\\skills\\prompt-eval-harness", desc: "离线提示词回归评测集构建、盲评对照与结构化断言校验流水线。" }
+      ]
     }
   ],
 
@@ -2482,199 +2637,462 @@ function renderDoctorView(area) {
   }));
 }
 
+const PROJ_CLIENT_META = {
+  agents: { label: "通用", tint: "#007aff" },
+  claude: { label: "Claude", tint: "#d97757" },
+  codex: { label: "Codex", tint: "#34c759" },
+  cursor: { label: "Cursor", tint: "#af52de" }
+};
+
+function projParent(pPath) {
+  const sep = pPath.includes("\\") ? "\\" : "/";
+  const idx = pPath.lastIndexOf(sep);
+  return idx > 0 ? pPath.slice(0, idx) : pPath;
+}
+
 function renderProjectsView(area) {
+  const pq = state.projectSearch.trim().toLowerCase();
+  const filteredProjs = state.projects.filter(p => {
+    const pPath = state.os === "windows" ? p.winPath : p.macPath;
+    return !pq || p.name.toLowerCase().includes(pq) || pPath.toLowerCase().includes(pq);
+  });
+  const activeProj = state.projects.find(p => p.id === state.selectedProjectId) || filteredProjs[0] || null;
+  if (activeProj) state.selectedProjectId = activeProj.id;
+
+  const activePath = activeProj ? (state.os === "windows" ? activeProj.winPath : activeProj.macPath) : "";
+  const availableClients = activeProj ? [...new Set(activeProj.skills.map(s => s.client))] : [];
+  const sq = state.projectSkillSearch.trim().toLowerCase();
+  const filteredSkills = activeProj ? activeProj.skills.filter(s => {
+    if (state.projectClientFilter !== "all" && s.client !== state.projectClientFilter) return false;
+    return !sq || `${s.name} ${s.slug} ${s.desc}`.toLowerCase().includes(sq);
+  }) : [];
+
   area.innerHTML = `
     <div class="center-scroll">
       <div class="wide-wrap">
-        <div class="gallery-toolbar">
+        <div class="page-hdr-row">
           <div>
-            <div style="font-size:15px;font-weight:600;">项目级 Skill 绑定</div>
-            <div style="font-size:12px;color:var(--label-3);margin-top:2px;">为特定代码仓库单独启用或隔离公共库 Skill（写入项目内 <span class="mono">.agents/skills</span>）。</div>
+            <div class="page-hdr-title">
+              <h1>项目</h1>
+              <span class="readonly-pill">只读浏览</span>
+            </div>
+            <p class="page-hdr-lead">项目自带的 Skill 写在仓库里、跟着项目走：这里只列出都有哪些项目级 Skill，Heron 不接管、不投影，也不改动任何文件。</p>
           </div>
-          <div class="spacer"></div>
-          <button class="mac-btn blue" id="btnAddSampleProj">+ 添加本地项目</button>
+          <button class="mac-btn" id="btnProjRediscover">重新发现</button>
         </div>
 
-        <div class="cards-grid">
-          ${state.projects.map(p => {
-            const pPath = state.os === "windows" ? p.winPath : p.macPath;
-            return `
-              <div class="app-card">
-                <div class="app-card-top">
-                  <div class="app-icon-lg" style="background:var(--blue-soft);color:var(--blue);">
+        <div class="proj-shell">
+          <aside class="proj-sidebar">
+            <div class="insp-group-label"><span>项目</span><span>${filteredProjs.length}</span></div>
+            <div class="inset-group" style="overflow:hidden;">
+              ${filteredProjs.map(p => {
+                const pPath = state.os === "windows" ? p.winPath : p.macPath;
+                const c0 = PROJ_CLIENT_META[p.clients[0]] || PROJ_CLIENT_META.agents;
+                const on = activeProj && p.id === activeProj.id;
+                return `
+                  <button class="inset-row proj-item ${on ? "on" : ""}" data-proj-id="${esc(p.id)}">
+                    <span class="proj-folder-ic" style="background:${c0.tint}1f;color:${c0.tint};">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/></svg>
+                    </span>
+                    <span class="proj-item-main">
+                      <span class="proj-item-name">${esc(p.name)}</span>
+                      <span class="proj-item-parent mono">${esc(projParent(pPath))}</span>
+                      <span class="proj-clients">
+                        ${p.clients.map(cid => {
+                          const cm = PROJ_CLIENT_META[cid] || { label: cid, tint: "#86868b" };
+                          return `<span class="proj-client-tag"><i class="client-dot" style="background:${cm.tint};"></i>${esc(cm.label)}</span>`;
+                        }).join("")}
+                      </span>
+                    </span>
+                  </button>
+                `;
+              }).join("")}
+            </div>
+          </aside>
+
+          <div class="proj-detail">
+            <div class="insp-group-label"><span>项目级 Skill</span><span>${filteredSkills.length}</span></div>
+            ${activeProj ? `
+              <div class="inset-group proj-detail-head">
+                <div class="proj-summary-top">
+                  <span class="proj-summary-ic" style="background:${(PROJ_CLIENT_META[activeProj.clients[0]] || PROJ_CLIENT_META.agents).tint}1f;color:${(PROJ_CLIENT_META[activeProj.clients[0]] || PROJ_CLIENT_META.agents).tint};">
                     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/></svg>
+                  </span>
+                  <div class="proj-summary-meta">
+                    <div class="proj-summary-title">
+                      <strong>${esc(activeProj.name)}</strong>
+                      <span class="readonly-pill">${activeProj.skills.length} 项 Skill</span>
+                    </div>
+                    <div class="proj-summary-path mono">${esc(activePath)}</div>
                   </div>
-                  <div style="min-width:0;flex:1;">
-                    <div style="font-size:14px;font-weight:600;">${esc(p.name)}</div>
-                    <div class="mono" style="color:var(--label-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px;">${esc(pPath)}</div>
+                  <button class="mac-btn sm" data-proj-open="${esc(activePath)}">打开目录</button>
+                </div>
+                <div class="proj-filter-bar">
+                  <div class="search-field" style="flex:1;min-width:160px;">
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+                    <input id="projSkillSearch" value="${esc(state.projectSkillSearch)}" placeholder="搜索项目内 Skill…" />
                   </div>
-                  <span class="node-pill">${p.skills.length} Skill</span>
-                </div>
-
-                <div class="inset-group">
-                  ${state.skills.slice(0, 4).map(sk => {
-                    const bound = p.skills.includes(sk.slug);
-                    return `
-                      <div class="inset-row">
-                        <div class="row-left">
-                          <span style="width:7px;height:7px;border-radius:50%;background:${sk.tint || "#007aff"};flex:none;"></span>
-                          <span class="row-name">${esc(sk.slug)}</span>
-                        </div>
-                        <button class="apple-switch ${bound ? "on" : ""}" data-proj-sw="${esc(p.id)}:${esc(sk.slug)}" aria-label="切换项目绑定"></button>
-                      </div>
-                    `;
-                  }).join("")}
-                </div>
-
-                <div class="app-card-foot">
-                  <span style="font-size:11px;color:var(--label-3);">最近同步：${esc(p.updatedAt)}</span>
-                  <button class="mac-btn sm" data-proj-open="${esc(p.name)}">在终端打开</button>
+                  ${availableClients.length > 1 ? `
+                    <div class="cat-pills">
+                      <button class="cat-pill ${state.projectClientFilter === "all" ? "active" : ""}" data-proj-client="all">全部</button>
+                      ${availableClients.map(cid => `
+                        <button class="cat-pill ${state.projectClientFilter === cid ? "active" : ""}" data-proj-client="${esc(cid)}">${esc((PROJ_CLIENT_META[cid] || { label: cid }).label)}</button>
+                      `).join("")}
+                    </div>
+                  ` : ""}
                 </div>
               </div>
-            `;
-          }).join("")}
+
+              <div class="inset-group" style="overflow:hidden;">
+                ${filteredSkills.map(sk => {
+                  const cm = PROJ_CLIENT_META[sk.client] || { label: sk.client, tint: "#86868b" };
+                  const rel = state.os === "windows" ? sk.relWin : sk.relMac;
+                  const exp = !!state.expandedProjSkills[sk.slug];
+                  return `
+                    <div class="inset-row proj-skill-row">
+                      <span class="skill-avatar-30" style="background:${cm.tint}1f;color:${cm.tint};">${esc(sk.name.slice(0, 1).toUpperCase())}</span>
+                      <div class="proj-skill-main">
+                        <div class="proj-skill-top">
+                          <strong style="font-size:13.5px;">${esc(sk.name)}</strong>
+                          <span class="proj-client-pill"><i class="client-dot" style="background:${cm.tint};"></i>${esc(cm.label)}</span>
+                        </div>
+                        <p class="proj-skill-desc ${exp ? "" : "clamped"}">${esc(sk.desc)}</p>
+                        ${sk.desc.length > 100 ? `<button class="proj-desc-btn" data-proj-exp="${esc(sk.slug)}">${exp ? "收起" : "展开"}</button>` : ""}
+                        <div class="proj-skill-foot">
+                          <span class="mono" style="color:var(--label-3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(rel)}</span>
+                          <button class="mac-btn sm proj-open-hover" data-proj-open="${esc(rel)}">打开目录</button>
+                        </div>
+                      </div>
+                    </div>
+                  `;
+                }).join("") || `<div style="padding:28px;text-align:center;color:var(--label-3);">没有匹配当前筛选条件的 Skill</div>`}
+              </div>
+            ` : `<div class="inset-group" style="padding:28px;text-align:center;color:var(--label-3);">从左侧选一个项目，看它自带哪些 Skill。</div>`}
+          </div>
         </div>
       </div>
     </div>
   `;
 
-  area.querySelectorAll("[data-proj-sw]").forEach(b => b.addEventListener("click", () => {
-    const [pid, slug] = b.dataset.projSw.split(":");
-    const proj = state.projects.find(x => x.id === pid);
-    if (!proj) return;
-    const idx = proj.skills.indexOf(slug);
-    if (idx >= 0) {
-      proj.skills.splice(idx, 1);
-      showToast(`已从 ${proj.name} 解绑 ${slug}`);
-    } else {
-      proj.skills.push(slug);
-      showToast(`已将 ${slug} 绑定至 ${proj.name}`);
-    }
-    proj.updatedAt = "刚刚";
+  area.querySelectorAll("[data-proj-id]").forEach(b => b.addEventListener("click", () => {
+    state.selectedProjectId = b.dataset.projId;
+    state.projectSkillSearch = "";
+    state.projectClientFilter = "all";
+    renderProjectsView(area);
+  }));
+  area.querySelectorAll("[data-proj-client]").forEach(b => b.addEventListener("click", () => {
+    state.projectClientFilter = b.dataset.projClient;
+    renderProjectsView(area);
+  }));
+  area.querySelectorAll("[data-proj-exp]").forEach(b => b.addEventListener("click", () => {
+    const slug = b.dataset.projExp;
+    state.expandedProjSkills[slug] = !state.expandedProjSkills[slug];
     renderProjectsView(area);
   }));
   area.querySelectorAll("[data-proj-open]").forEach(b => b.addEventListener("click", () => {
-    showToast(`已在项目 ${b.dataset.projOpen} 打开目录`);
+    showToast(`已在文件管理器打开 ${b.dataset.projOpen}`);
   }));
-  document.getElementById("btnAddSampleProj")?.addEventListener("click", () => {
-    const idx = state.projects.length + 1;
-    const name = `demo-service-${idx}`;
-    state.projects.push({
-      id: "p_" + Date.now(),
-      name,
-      macPath: `~/workspace/${name}`,
-      winPath: `%USERPROFILE%\\workspace\\${name}`,
-      skills: ["huashu-design"],
-      updatedAt: "刚刚"
-    });
-    showToast(`已添加项目 ${name}`);
+  document.getElementById("btnProjRediscover")?.addEventListener("click", () => {
+    showToast(`已只读刷新 ${state.projects.length} 个候选项目目录`);
+  });
+  document.getElementById("projSkillSearch")?.addEventListener("input", e => {
+    state.projectSkillSearch = e.target.value;
     renderProjectsView(area);
+    const inp = document.getElementById("projSkillSearch");
+    if (inp) { inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); }
   });
 }
 
 function renderSettingsView(area) {
+  const navs = [
+    { id: "appearance", label: "外观与语言", color: "#5856d6", svg: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m12 3 1.9 4.5L18.5 9l-4.6 1.5L12 15l-1.9-4.5L5.5 9l4.6-1.5L12 3z"/></svg>' },
+    { id: "general", label: "通用", color: "#8e8e93", svg: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3"/></svg>' },
+    { id: "shortcuts", label: "快捷键", color: "#af52de", svg: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M13 3 6 14h6l-1 7 7-11h-6z"/></svg>' },
+    { id: "dataPaths", label: "数据与路径", color: "#ff9500", svg: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/></svg>' },
+    { id: "system", label: "系统", color: "#34c759", svg: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>' },
+    { id: "nativeScan", label: "客户端原生扫描", color: "#007aff", svg: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m5 7 5 5-5 5M12 17h7"/></svg>' }
+  ];
+
+  const palettes = [
+    { id: "default", name: "默认", desc: "节气暖纸底 + 墨绿强调", bg: "#f3efe4", panel: "#fbf7ee", accent: "#2f5b48" },
+    { id: "dusk", name: "暮色", desc: "暖褐纸底 + 赭棕强调", bg: "#ece7df", panel: "#f7f3ec", accent: "#5c4a32" },
+    { id: "forest-ink", name: "林墨", desc: "冷绿纸底 + 墨绿强调", bg: "#e8f0ea", panel: "#f7fbf8", accent: "#3d6b54" },
+    { id: "wanqing", name: "晚晴", desc: "暖纸底 + 靛蓝强调", bg: "#f6f1e7", panel: "#fffcf5", accent: "#4a5a86" }
+  ];
+
+  const paletteName = (palettes.find(p => p.id === state.settingsPalette) || palettes[0]).name;
+  const modeLabel = state.appearance === "dark" ? "深色" : "浅色";
+
+  let paneHtml = "";
+  if (state.settingsTab === "appearance") {
+    paneHtml = `
+      <div class="set-group">
+        <div class="insp-group-label"><span>外观</span></div>
+        <div class="inset-group">
+          <div class="inset-row set-row block">
+            <div class="row-name">主题</div>
+            <div class="palette-grid">
+              ${palettes.map(p => `
+                <button class="palette-card ${state.settingsPalette === p.id ? "on" : ""}" data-set-pal="${p.id}">
+                  <span class="palette-pv" style="background:${p.bg};">
+                    <span style="width:7px;border-radius:3px;background:rgba(0,0,0,0.08);"></span>
+                    <span style="flex:1;display:flex;flex-direction:column;gap:3px;">
+                      <span style="height:4px;width:48%;border-radius:2px;background:${p.accent};"></span>
+                      <span style="height:4px;width:72%;border-radius:2px;background:rgba(0,0,0,0.10);"></span>
+                    </span>
+                    <span style="width:20px;border-radius:3px;background:${p.panel};"></span>
+                  </span>
+                  <span style="min-width:0;">
+                    <div style="font-size:12.5px;font-weight:600;">${p.name}</div>
+                    <div style="font-size:11px;color:var(--label-3);margin-top:2px;">${p.desc}</div>
+                  </span>
+                  ${state.settingsPalette === p.id ? `<span class="pv-check">✓</span>` : ""}
+                </button>
+              `).join("")}
+            </div>
+          </div>
+          <div class="inset-row set-row">
+            <div class="set-row-info">
+              <div class="row-name">色模式</div>
+              <div class="set-row-meta">跟随系统，或固定浅色 / 深色。</div>
+            </div>
+            <div class="mac-seg">
+              <button class="${state.settingsColorMode === "system" ? "active" : ""}" data-set-cm="system">自动</button>
+              <button class="${state.settingsColorMode === "light" ? "active" : ""}" data-set-cm="light">浅色</button>
+              <button class="${state.settingsColorMode === "dark" ? "active" : ""}" data-set-cm="dark">深色</button>
+            </div>
+          </div>
+          <div class="inset-row set-row">
+            <div class="set-row-info">
+              <div class="row-name">系统平台外观</div>
+              <div class="set-row-meta">预览 macOS 交通灯 / Windows 窗口控制与路径格式</div>
+            </div>
+            <div class="mac-seg">
+              <button class="${state.os === "mac" ? "active" : ""}" data-set-os="mac">macOS</button>
+              <button class="${state.os === "windows" ? "active" : ""}" data-set-os="windows">Windows</button>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="set-group">
+        <div class="insp-group-label"><span>语言</span></div>
+        <div class="inset-group">
+          <div class="inset-row set-row">
+            <div class="set-row-info"><div class="row-name">语言</div></div>
+            <div class="mac-seg">
+              <button class="${state.settingsLanguage === "zh-CN" ? "active" : ""}" data-set-lang="zh-CN">简体中文</button>
+              <button class="${state.settingsLanguage === "en-US" ? "active" : ""}" data-set-lang="en-US">English</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+  } else if (state.settingsTab === "general") {
+    const toggles = [
+      { k: "settingsAutoScan", name: "打开时自动扫描", hint: "启动后自动更新落点状态" },
+      { k: "settingsAutoDoctor", name: "扫描完成后自动体检", hint: "每次扫描结束后自动运行只读体检" },
+      { k: "settingsKeepLocal", name: "更新时保留本地改动", hint: "升级时三方合并，保留你的本地修改" },
+      { k: "settingsAutostart", name: "开机启动", hint: "登录系统后自动运行 Heron" }
+    ];
+    paneHtml = `
+      <div class="set-group">
+        <div class="insp-group-label"><span>分发策略</span></div>
+        <div class="inset-group">
+          <div class="inset-row set-row">
+            <div class="set-row-info"><div class="row-name">默认投影模式</div></div>
+            <div class="mac-seg">
+              <button class="${state.defaultLinkMode === "link" ? "active" : ""}" data-set-mode="link">${linkWord()} (${linkTech()})</button>
+              <button class="${state.defaultLinkMode === "copy" ? "active" : ""}" data-set-mode="copy">独立副本</button>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="set-group">
+        <div class="insp-group-label"><span>自动化与启动</span></div>
+        <div class="inset-group">
+          ${toggles.map(tg => `
+            <div class="inset-row set-row">
+              <div class="set-row-info">
+                <div class="row-name">${tg.name}</div>
+                <div class="set-row-meta">${tg.hint}</div>
+              </div>
+              <button class="apple-switch ${state[tg.k] ? "on" : ""}" data-set-sw="${tg.k}"></button>
+            </div>
+          `).join("")}
+        </div>
+      </div>
+    `;
+  } else if (state.settingsTab === "shortcuts") {
+    paneHtml = `
+      <div class="set-group">
+        <div class="insp-group-label">
+          <span>快捷键</span>
+          <span class="readonly-pill mono">${state.os === "windows" ? "Windows" : "macOS"}</span>
+        </div>
+        <div class="inset-group">
+          ${state.settingsShortcuts.map(sc => `
+            <div class="inset-row set-row">
+              <div class="set-row-info">
+                <div class="row-name">${sc.label}</div>
+                <div class="set-row-meta">${sc.hint}</div>
+              </div>
+              <button class="kbd-cap" data-set-kbd="${sc.label}">${state.os === "windows" ? sc.win : sc.mac}</button>
+            </div>
+          `).join("")}
+        </div>
+      </div>
+    `;
+  } else if (state.settingsTab === "dataPaths") {
+    const paths = [
+      { name: "数据根目录", path: state.os === "windows" ? "%USERPROFILE%\\.heron" : "~/.heron" },
+      { name: "市场缓存", path: state.os === "windows" ? "%LOCALAPPDATA%\\heron\\market" : "~/.cache/heron/market" },
+      { name: "日志目录", path: state.os === "windows" ? "%USERPROFILE%\\.heron\\logs" : "~/.heron/logs" }
+    ];
+    paneHtml = `
+      <div class="set-group">
+        <div class="insp-group-label"><span>数据与路径</span></div>
+        <div class="inset-group">
+          ${paths.map(p => `
+            <div class="inset-row set-row">
+              <div class="set-row-info">
+                <div class="row-name">${p.name}</div>
+                <div class="set-row-meta mono">${esc(p.path)}</div>
+              </div>
+              <button class="mac-btn sm" data-set-open="${esc(p.path)}">打开</button>
+            </div>
+          `).join("")}
+        </div>
+      </div>
+    `;
+  } else if (state.settingsTab === "system") {
+    paneHtml = `
+      <div class="set-group">
+        <div class="insp-group-label"><span>运行环境与更新</span></div>
+        <div class="inset-group">
+          <div class="inset-row set-row">
+            <div class="set-row-info" style="flex-direction:row;align-items:center;gap:8px;">
+              <span class="sb-health-dot ${state.gitVersion ? "" : "bad"}"></span>
+              <span class="row-name">Git</span>
+            </div>
+            <span class="mono" style="color:var(--label-2);">${esc(state.gitVersion)}</span>
+          </div>
+          <div class="inset-row set-row">
+            <div class="set-row-info"><div class="row-name">平台</div></div>
+            <span class="mono" style="color:var(--label-2);">${state.os === "windows" ? "windows" : "macos"}</span>
+          </div>
+          <div class="inset-row set-row">
+            <div class="set-row-info">
+              <div class="row-name">应用更新</div>
+              <div class="set-row-meta">已是最新版本 (${esc(state.appVersion)})</div>
+            </div>
+            <button class="mac-btn sm" id="btnCheckUpd">检查更新</button>
+          </div>
+        </div>
+      </div>
+      <div class="set-group">
+        <div class="insp-group-label"><span>网络代理</span></div>
+        <div class="inset-group">
+          <div class="inset-row set-row block">
+            <div class="row-name">代理</div>
+            <div style="display:flex;gap:8px;">
+              <input class="proxy-input" id="proxyField" value="${esc(state.settingsProxyUrl)}" placeholder="留空自动探测（环境变量 / git / 系统代理）" />
+              <button class="mac-btn sm" id="btnProxyToggle">${state.settingsProxyEnabled ? "停用" : "启用"}</button>
+            </div>
+            <div class="set-row-meta">${state.settingsProxyEnabled ? "代理已启用（自动探测 / 直连）" : "代理已停用（直连网络）"} · 支持 http:// 或 socks5://</div>
+          </div>
+        </div>
+      </div>
+    `;
+  } else {
+    paneHtml = `
+      <div class="set-group">
+        <div class="insp-group-label"><span>客户端原生扫描</span><span>暂无支持</span></div>
+        <div class="set-callout">默认不启用，未经验证的客户端不会被写入任何配置</div>
+        <div class="inset-group">
+          ${state.nativeScanClients.map(c => `
+            <div class="inset-row set-row">
+              <div class="set-row-info">
+                <div class="row-name">${esc(c.name)}</div>
+                <div class="set-row-meta">${esc(c.evidence)}</div>
+              </div>
+              <span class="readonly-pill">${c.supported ? "支持" : "不支持"}</span>
+            </div>
+          `).join("")}
+        </div>
+      </div>
+    `;
+  }
+
   area.innerHTML = `
     <div class="center-scroll">
-      <div class="wide-wrap" style="max-width:740px;">
-        <div>
-          <div class="insp-group-label"><span>存储与分发偏好</span></div>
-          <div class="inset-group">
-            <div class="inset-row">
-              <div class="row-left">
-                <div>
-                  <div class="row-name">公共库根目录</div>
-                  <div class="row-meta mono">${esc(storePath())}</div>
-                </div>
-              </div>
-              <button class="mac-btn sm" id="btnSetCopyStore">复制路径</button>
-            </div>
-            <div class="inset-row">
-              <div class="row-left">
-                <div>
-                  <div class="row-name">默认分发方式</div>
-                  <div class="row-meta">将 Skill 连接到本机 Agent 时的默认策略</div>
-                </div>
-              </div>
-              <div class="mac-seg">
-                <button class="${state.defaultLinkMode === "link" ? "active" : ""}" data-set-mode="link">${linkWord()} (${linkTech()})</button>
-                <button class="${state.defaultLinkMode === "copy" ? "active" : ""}" data-set-mode="copy">独立副本</button>
-              </div>
-            </div>
+      <div class="wide-wrap" style="max-width:960px;">
+        <div class="page-hdr-row">
+          <div>
+            <h1 style="margin:0;font-size:20px;font-weight:700;">设置</h1>
+            <p class="page-hdr-lead">主题、语言、应用更新与客户端能力，改动立即生效。</p>
           </div>
+          <span class="readonly-pill">${esc(paletteName)} · ${esc(modeLabel)}</span>
         </div>
-
-        <div>
-          <div class="insp-group-label"><span>外观与系统仿真</span></div>
-          <div class="inset-group">
-            <div class="inset-row">
-              <div class="row-left">
-                <div>
-                  <div class="row-name">界面主题</div>
-                  <div class="row-meta">与左下角快速切换按钮保持同步</div>
-                </div>
-              </div>
-              <div class="mac-seg">
-                <button class="${state.appearance === "light" ? "active" : ""}" data-set-theme="light">浅色</button>
-                <button class="${state.appearance === "dark" ? "active" : ""}" data-set-theme="dark">深色</button>
-              </div>
-            </div>
-            <div class="inset-row">
-              <div class="row-left">
-                <div>
-                  <div class="row-name">系统平台外观</div>
-                  <div class="row-meta">预览 macOS 交通灯 / Windows 窗口控制与路径格式</div>
-                </div>
-              </div>
-              <div class="mac-seg">
-                <button class="${state.os === "mac" ? "active" : ""}" data-set-os="mac">macOS</button>
-                <button class="${state.os === "windows" ? "active" : ""}" data-set-os="windows">Windows</button>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <div>
-          <div class="insp-group-label"><span>运行环境与版本</span></div>
-          <div class="inset-group">
-            <div class="inset-row">
-              <div class="row-left">
-                <span class="sb-health-dot ${state.gitVersion ? "" : "bad"}"></span>
-                <div>
-                  <div class="row-name">Git CLI</div>
-                  <div class="row-meta">用于拉取 GitHub / ModelScope 仓库与版本对比</div>
-                </div>
-              </div>
-              <span class="mono" style="color:var(--label-2);">${state.gitVersion ? `git version ${esc(state.gitVersion)}` : "未安装"}</span>
-            </div>
-            <div class="inset-row">
-              <div class="row-left">
-                <div>
-                  <div class="row-name">Heron 苍鹭桌面端</div>
-                  <div class="row-meta">macOS Native Prototype · Sidebar Bottom Utility Dock</div>
-                </div>
-              </div>
-              <span class="mono" style="color:var(--label-2);">${esc(state.appVersion)}</span>
-            </div>
-          </div>
+        <div class="set-shell">
+          <nav class="set-nav">
+            ${navs.map(n => `
+              <button class="set-nav-item ${state.settingsTab === n.id ? "active" : ""}" data-set-tab="${n.id}">
+                <span class="set-nav-ic" style="background:${n.color};">${n.svg}</span>
+                <span>${n.label}</span>
+              </button>
+            `).join("")}
+          </nav>
+          <div class="set-pane">${paneHtml}</div>
         </div>
       </div>
     </div>
   `;
 
-  document.getElementById("btnSetCopyStore")?.addEventListener("click", () => showToast(`已复制 ${storePath()}`));
-  area.querySelectorAll("[data-set-mode]").forEach(b => b.addEventListener("click", () => {
-    state.defaultLinkMode = b.dataset.setMode;
-    showToast(`默认分发方式已切换为：${state.defaultLinkMode === "link" ? linkWord() : "独立副本"}`);
+  area.querySelectorAll("[data-set-tab]").forEach(b => b.addEventListener("click", () => {
+    state.settingsTab = b.dataset.setTab;
+    renderSettingsView(area);
+  }));
+  area.querySelectorAll("[data-set-pal]").forEach(b => b.addEventListener("click", () => {
+    state.settingsPalette = b.dataset.setPal;
+    renderSettingsView(area);
+  }));
+  area.querySelectorAll("[data-set-cm]").forEach(b => b.addEventListener("click", () => {
+    state.settingsColorMode = b.dataset.setCm;
+    if (state.settingsColorMode === "dark") state.appearance = "dark";
+    else if (state.settingsColorMode === "light") state.appearance = "light";
     renderAll();
   }));
-  area.querySelectorAll("[data-set-theme]").forEach(b => b.addEventListener("click", () => {
-    state.appearance = b.dataset.setTheme;
-    renderAll();
+  area.querySelectorAll("[data-set-lang]").forEach(b => b.addEventListener("click", () => {
+    state.settingsLanguage = b.dataset.setLang;
+    renderSettingsView(area);
+  }));
+  area.querySelectorAll("[data-set-mode]").forEach(b => b.addEventListener("click", () => {
+    state.defaultLinkMode = b.dataset.setMode;
+    showToast(`默认投影模式已切换为：${state.defaultLinkMode === "link" ? linkWord() : "独立副本"}`);
+    renderSettingsView(area);
   }));
   area.querySelectorAll("[data-set-os]").forEach(b => b.addEventListener("click", () => {
     state.os = b.dataset.setOs;
     renderAll();
   }));
+  area.querySelectorAll("[data-set-sw]").forEach(b => b.addEventListener("click", () => {
+    const k = b.dataset.setSw;
+    state[k] = !state[k];
+    renderSettingsView(area);
+  }));
+  area.querySelectorAll("[data-set-open]").forEach(b => b.addEventListener("click", () => {
+    showToast(`已在文件管理器打开 ${b.dataset.setOpen}`);
+  }));
+  area.querySelectorAll("[data-set-kbd]").forEach(b => b.addEventListener("click", () => {
+    showToast(`请按下「${b.dataset.setKbd}」的新快捷键（原型演示）`);
+  }));
+  document.getElementById("btnCheckUpd")?.addEventListener("click", () => showToast("已是最新版本"));
+  document.getElementById("btnProxyToggle")?.addEventListener("click", () => {
+    state.settingsProxyUrl = document.getElementById("proxyField")?.value || "";
+    state.settingsProxyEnabled = !state.settingsProxyEnabled;
+    showToast(state.settingsProxyEnabled ? "代理已启用" : "代理已停用");
+    renderSettingsView(area);
+  });
 }
 
 // ==========================================================================

@@ -429,21 +429,6 @@ pub(crate) fn resolve_conflict(
 }
 
 #[tauri::command]
-pub(crate) fn native_scan_status() -> Result<Vec<heron_service::native_scan::NativeScanStatus>, Msg>
-{
-    heron_service::native_scan::status().map_err(err)
-}
-
-#[tauri::command]
-pub(crate) fn native_scan_plan(
-    state: State<'_, AppState>,
-    client: String,
-) -> Result<heron_service::native_scan::InjectPlan, Msg> {
-    let ctx = state.ctx.lock().unwrap();
-    heron_service::native_scan::plan(&ctx, &state.home, &client).map_err(err)
-}
-
-#[tauri::command]
 pub(crate) fn lock_export(
     state: State<'_, AppState>,
     dir: String,

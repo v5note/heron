@@ -367,46 +367,50 @@ async function winClose() {
         <span class="spacer" data-tauri-drag-region />
         <!-- The walk owns its own state: `busy` only locks request-shaped commands, so 校验 stays
              clickable while a scan runs. -->
-        <ScanPill :label="t('shell.scan')" />
-        <ActionPill
-          :label="t('common.verify')"
-          :running-label="t('verify.running')"
-          :cancel-label="t('verify.cancelHint')"
-          :canceling-label="t('verify.canceling')"
-          :result-text="verifyResult"
-          :result-kind="store.verifyRun.flash?.kind ?? 'done'"
-          :findings-label="t('verify.findings', { n: store.verifyRun.findings })"
-          :done="store.verifyRun.done"
-          :total="store.verifyRun.total"
-          :percent="store.verifyRun.percent"
-          :running="store.verifyRun.running"
-          :cancel-requested="store.verifyRun.cancelRequested"
-          :failed="store.verifyRun.failed"
-          icon="check"
-          primary
-          :min-width="210"
-          @run="store.verify()"
-          @cancel="store.cancelVerify()"
-        />
-        <button
-          v-if="doctorElsewhere"
-          type="button"
-          class="btn sm follow"
-          :title="t('doctor.follow')"
-          @click="go('/doctor')"
-        >
-          <AppIcon name="refresh" :size="13" class="spin" />
-          <span>{{ t("doctor.running") }}</span>
-          <span v-if="store.doctorRun.total" class="mono">{{ store.doctorRun.done }}/{{ store.doctorRun.total }}</span>
-        </button>
-        <button
-          v-if="store.unmanaged.length > 0"
-          type="button"
-          class="btn sm accent"
-          @click="store.batchAdoptModalOpen = true"
-        >
-          {{ t("shell.consolidateBtn", { n: store.unmanaged.length }) }}
-        </button>
+        <div class="tb-actions">
+          <ScanPill :label="t('shell.scan')" sm />
+          <ActionPill
+            :label="t('common.verify')"
+            :running-label="t('verify.running')"
+            :cancel-label="t('verify.cancelHint')"
+            :canceling-label="t('verify.canceling')"
+            :result-text="verifyResult"
+            :result-kind="store.verifyRun.flash?.kind ?? 'done'"
+            :findings-label="t('verify.findings', { n: store.verifyRun.findings })"
+            :done="store.verifyRun.done"
+            :total="store.verifyRun.total"
+            :percent="store.verifyRun.percent"
+            :running="store.verifyRun.running"
+            :cancel-requested="store.verifyRun.cancelRequested"
+            :failed="store.verifyRun.failed"
+            icon="check"
+            sm
+            :min-width="180"
+            @run="store.verify()"
+            @cancel="store.cancelVerify()"
+          />
+          <button
+            v-if="doctorElsewhere"
+            type="button"
+            class="btn sm follow"
+            :title="t('doctor.follow')"
+            @click="go('/doctor')"
+          >
+            <AppIcon name="refresh" :size="13" class="spin" />
+            <span>{{ t("doctor.running") }}</span>
+            <span v-if="store.doctorRun.total" class="mono">{{ store.doctorRun.done }}/{{ store.doctorRun.total }}</span>
+          </button>
+          <span v-if="store.unmanaged.length > 0" class="tb-sep" aria-hidden="true" />
+          <button
+            v-if="store.unmanaged.length > 0"
+            type="button"
+            class="btn-adopt"
+            @click="store.batchAdoptModalOpen = true"
+          >
+            <AppIcon name="discover" :size="13" />
+            <span>{{ t("shell.consolidateBtn", { n: store.unmanaged.length }) }}</span>
+          </button>
+        </div>
         <div v-if="isWinPlatform" class="win-controls">
           <button type="button" class="win-cap-btn" aria-label="Minimize" @click="winMinimize">
             <svg width="10" height="10" viewBox="0 0 10 10"><path d="M1 5h8" stroke="currentColor" stroke-width="1.1"/></svg>
@@ -460,7 +464,7 @@ async function winClose() {
   -webkit-app-region: drag;
 }
 :root[data-platform="windows"] .rail-titlebar {
-  height: 50px; margin: 0; padding: 0 2px 0 6px;
+  height: 48px; margin: 0; padding: 0 2px 0 6px;
 }
 .win-seal {
   display: block; width: 18px; height: 18px; border-radius: 4.5px; flex: none;
@@ -632,19 +636,24 @@ async function winClose() {
 
 /* topbar + content */
 .topbar {
-  position: relative; display: flex; align-items: center; gap: 10px; height: 50px;
-  padding: 0 18px; border-bottom: 0.5px solid var(--line); flex: none;
-  background: var(--bg);
+  position: relative; display: flex; align-items: center; gap: 8px; height: 48px;
+  padding: 0 18px; border-bottom: 1px solid var(--line); flex: none;
+  background: color-mix(in srgb, var(--bg) 92%, var(--panel));
   -webkit-app-region: drag;
-  transition: padding-left 220ms var(--ease), height 220ms var(--ease), padding-top 220ms var(--ease), padding-bottom 220ms var(--ease);
+  transition: padding-left 220ms var(--ease);
 }
 .shell.is-collapsed .topbar {
-  height: 40px;
-  padding: 2px 18px 8px 86px;
+  height: 48px;
+  padding: 0 18px 0 84px;
 }
 :root[data-platform="windows"] .shell.is-collapsed .topbar {
-  height: 50px;
+  height: 48px;
   padding: 0 18px 0 14px;
+}
+.topbar .rail-toggle-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-sm);
 }
 .rail-btn-enter-active, .rail-btn-leave-active {
   transition: opacity 180ms var(--ease), transform 180ms var(--ease);
@@ -654,9 +663,20 @@ async function winClose() {
   transform: translateX(-6px);
 }
 .topbar :deep(button), .topbar button { -webkit-app-region: no-drag; }
-.tb-heading { display: flex; align-items: baseline; gap: 8px; white-space: nowrap; overflow: hidden; }
-.tb-title { font-family: var(--font-serif); font-size: 15px; font-weight: 600; letter-spacing: -0.01em; color: var(--text); }
-.tb-sub { font-family: var(--font-mono); font-size: 11px; color: var(--faint); }
+.tb-heading { display: flex; align-items: center; gap: 8px; white-space: nowrap; overflow: hidden; }
+.tb-title { font-family: var(--font-serif); font-size: 14.5px; font-weight: 600; letter-spacing: -0.015em; color: var(--text); }
+.tb-sub {
+  padding: 2px 7px; border-radius: 5px;
+  background: var(--fill-quaternary); border: 0.5px solid var(--line);
+  font-family: var(--font-mono); font-size: 11px; color: var(--faint);
+}
+.tb-actions {
+  display: inline-flex; align-items: center; gap: 6px; flex: none;
+  -webkit-app-region: no-drag;
+}
+.tb-sep {
+  width: 1px; height: 16px; background: var(--line); margin: 0 2px; flex: none;
+}
 .win-controls { display: inline-flex; align-items: stretch; height: 100%; margin-right: -18px; margin-left: 4px; -webkit-app-region: no-drag; }
 .win-cap-btn { width: 44px; height: 100%; display: grid; place-items: center; color: var(--dim); transition: background 120ms, color 120ms; }
 .win-cap-btn:hover { background: var(--fill-tertiary); color: var(--text); }
@@ -665,8 +685,29 @@ async function winClose() {
    because it appears only while something else already has the user's attention. The spinner is the
    shared `.spin` on a `refresh` glyph — the same idiom as the scan pill — so reduced-motion tames it
    globally and the count keeps saying the job is alive. */
-.follow { border-color: var(--line); color: var(--dim); }
+.follow { height: 28px; border-color: var(--line); color: var(--dim); }
 .follow:hover { border-color: var(--line-strong); color: var(--text); }
+.btn-adopt {
+  display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 12px;
+  border-radius: var(--radius-sm); font-size: 12px; font-weight: 500;
+  font-variant-numeric: tabular-nums; white-space: nowrap;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 92%, #ffffff), var(--accent));
+  border: 1px solid color-mix(in srgb, var(--accent) 85%, #000000);
+  color: #ffffff;
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--accent) 28%, transparent), inset 0 1px 0 rgba(255, 255, 255, 0.18);
+  transition: filter 140ms var(--ease), box-shadow 140ms var(--ease), transform 90ms var(--ease);
+}
+.btn-adopt:hover {
+  filter: brightness(1.06);
+  box-shadow: 0 2px 6px color-mix(in srgb, var(--accent) 34%, transparent), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+}
+.btn-adopt:active {
+  transform: scale(0.98);
+  filter: brightness(0.97);
+}
+.btn-adopt svg {
+  width: 13px; height: 13px; stroke: currentColor; fill: none; stroke-width: 1.7; flex: none;
+}
 /* The only progress meter in the app: 2px on the topbar's lower edge, spanning the full width, so
    it reads as furniture of the toolbar rather than a widget bolted under it. It lives here, not on
    the overview page, because the walk keeps going after you leave that page.

@@ -120,8 +120,6 @@ pub fn run() {
             conflict_payload_cmd,
             diff_skill_cmd,
             resolve_conflict,
-            native_scan_status,
-            native_scan_plan,
             star_get,
             star_now,
             star_snooze,

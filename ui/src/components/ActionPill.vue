@@ -139,7 +139,7 @@ function click() {
     type="button"
     class="btn action-pill"
     :class="[{ primary, sm }, stateClass]"
-    :style="{ minWidth: `${minWidth}px` }"
+    :style="running ? { minWidth: `${minWidth}px` } : undefined"
     :disabled="disabled"
     :aria-busy="running"
     :aria-label="name"
@@ -147,17 +147,17 @@ function click() {
     @click="click"
   >
     <span v-if="resultText" class="sp">
-      <AppIcon :name="failed || resultKind === 'canceled' ? 'close' : 'check'" :size="14" />
+      <AppIcon :name="failed || resultKind === 'canceled' ? 'close' : 'check'" :size="sm ? 13 : 14" />
       <span>{{ resultText }}</span>
     </span>
     <template v-else-if="running">
       <span class="swap" aria-hidden="true">
         <span class="sp sp-run">
-          <AppIcon :name="runningIcon" :size="14" :class="showSpinner ? 'spin' : 'hold'" />
+          <AppIcon :name="runningIcon" :size="sm ? 13 : 14" :class="showSpinner ? 'spin' : 'hold'" />
           <span>{{ runningLabel }}{{ suffix }}</span>
         </span>
         <span class="sp sp-cancel">
-          <AppIcon name="alert" :size="14" />
+          <AppIcon name="alert" :size="sm ? 13 : 14" />
           <span>
             {{ stopLabel }}
             <template v-if="counting"> · {{ done }}/{{ total }}</template>
@@ -167,7 +167,7 @@ function click() {
       <span v-if="longRun && findingsLabel" class="findings" aria-hidden="true">{{ findingsLabel }}</span>
     </template>
     <template v-else>
-      <AppIcon :name="icon" :size="14" />
+      <AppIcon :name="icon" :size="sm ? 13 : 14" />
       <span>{{ label }}</span>
     </template>
     <span v-if="running" class="pbar" aria-hidden="true">
@@ -179,12 +179,36 @@ function click() {
 </template>
 
 <style scoped>
-/* The lock is the whole trick: `min-width` holds the widest state in every language, so the swap,
-   the count and the findings tail never move the toolbar. */
+/* Idle uses natural compact width; while running, inline minWidth holds the widest state so the
+   swap, the count and the findings tail never move the toolbar. */
 .action-pill {
   position: relative;
   justify-content: center;
-  transition: border-color 0.15s, color 0.15s, background 0.15s;
+  transition: border-color 140ms var(--ease), color 140ms var(--ease), background 140ms var(--ease),
+    box-shadow 140ms var(--ease), transform 90ms var(--ease);
+}
+.action-pill.sm {
+  height: 28px;
+  padding: 0 11px;
+  font-size: 12px;
+  gap: 5px;
+}
+.action-pill.sm :deep(svg) {
+  width: 13px;
+  height: 13px;
+}
+.action-pill:not(.primary) {
+  background: var(--raised);
+  border-color: var(--line);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+  color: var(--text);
+}
+.action-pill:not(.primary):not(.running):not(.done):not(.canceled):not(.failed):hover {
+  background: var(--panel);
+  border-color: var(--line-strong);
+}
+.action-pill:active {
+  transform: scale(0.98);
 }
 .sp {
   display: inline-flex;

@@ -20,7 +20,6 @@ pub mod favorites;
 pub mod install;
 pub mod lockfile;
 pub mod markets;
-pub mod native_scan;
 pub mod net;
 pub mod npx_lock;
 pub mod project;

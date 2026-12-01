@@ -87,8 +87,6 @@ pub struct ClientToml {
     pub verified_at: Option<String>,
     #[serde(default)]
     pub verified_by: Option<String>,
-    #[serde(default)]
-    pub native_scan: Option<NativeScanToml>,
     /// When the client notices new files in its skill dirs: `"session"` = it only rescans when a
     /// new session opens (so a fresh projection needs a restart); unset = treated as hot-reloading
     /// and never produces `restart_required`. Marked per client only with real evidence.
@@ -146,14 +144,6 @@ pub struct CommandProbeToml {
     /// Defaults to [`crate::detect::DEFAULT_COMMAND_TIMEOUT_MS`].
     #[serde(default)]
     pub timeout_ms: Option<u64>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-pub struct NativeScanToml {
-    #[serde(default)]
-    pub supported: bool,
-    #[serde(default)]
-    pub evidence: String,
 }
 
 /// The built-in matrix, parsed once and cached for the lifetime of the process.
@@ -229,9 +219,6 @@ fn catalog_row(c: &ClientToml, home: &Path) -> ClientRow {
             .map(|p| vec![p.clone()])
             .unwrap_or_default(),
         priority: c.priority,
-        native_scan: c.native_scan.as_ref().map(|n| {
-            serde_json::json!({ "supported": n.supported, "evidence": n.evidence }).to_string()
-        }),
         verified_at: c.verified_at.clone(),
         verified_by: c.verified_by.clone(),
         // Presence is not a catalogue field; it has its own write path ([`apply_presence`]).
@@ -655,7 +642,6 @@ pub fn add_custom_client(db: &mut Db, home: &Path, input: CustomClientInput) -> 
         global_commands: vec![],
         project_commands: vec![],
         priority: 200,
-        native_scan: None,
         verified_at: None,
         verified_by: Some("custom".to_owned()),
         detected: Some(1),

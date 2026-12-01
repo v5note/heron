@@ -15,10 +15,6 @@ link_modes = ["symlink", "junction", "copy"]
 verified_at = "2026-11-23"
 verified_by = "doc"
 
-[native_scan]
-supported = false
-evidence = "extra roots are documented for the CLI only, not for the IDE"
-
 [detect]
 dirs = ["~/.gemini"]
 

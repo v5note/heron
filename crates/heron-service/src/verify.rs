@@ -297,7 +297,6 @@ fn scan_paths_for_client(client: Option<&ClientRow>, project: Option<&str>) -> V
 
 /// Names already claimed by higher-priority sources (plugins) for that client.
 fn occupied_names(_kind: &str, _project: Option<&str>) -> Vec<String> {
-    // Plugin detection lands with the native-scan work (M3); until then nothing is shadowed.
     Vec::new()
 }
 
@@ -365,7 +364,6 @@ mod tests {
                             global_commands: vec![],
                             project_commands: vec![],
                             priority: 10,
-                            native_scan: None,
                             verified_at: None,
                             verified_by: None,
                             detected: Some(1),

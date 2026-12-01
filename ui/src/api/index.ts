@@ -8,7 +8,7 @@ import { listen } from "@tauri-apps/api/event";
 import type {
   AdoptPlan, ClientRow, ConflictPayload, CustomClientInput, DetectedMeta, DetectedPreview,
   DetectedRow, DiffReport, DiscoveredProject, Drift, FavoriteRow, InstallPlan, InstallPreview,
-  LockFile, MarketInfo, MarketItem, NativeScanStatus, ProjectSkill, ProxyConfig,
+  LockFile, MarketInfo, MarketItem, ProjectSkill, ProxyConfig,
   RemoveDetectedOutcome, RemoveOutcome, RemovePlan, ScanReport, SkillRow, StarPrompt,
   TargetRow, UnknownAgentCandidate, UpgradeCandidate, UpgradeOutcome, VisibilityReport,
 } from "./types";
@@ -185,8 +185,6 @@ export const api = {
   conflict: (slug: string) => call<ConflictPayload>("conflict_payload_cmd", { slug }),
   resolve: (slug: string, resolutions: [string, string][]) =>
     call<UpgradeOutcome>("resolve_conflict", { slug, resolutions }),
-  nativeScanStatus: () => call<NativeScanStatus[]>("native_scan_status"),
-  nativeScanPlan: (client: string) => call<{ client: string; config_path: string; diff: string }>("native_scan_plan", { client }),
   /**
    * GitHub star prompt: the state (`gh` credential usability + last answer) is one read per boot.
    * Starring goes through the backend, which rides the user's own `gh` CLI login — the same

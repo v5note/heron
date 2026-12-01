@@ -13,10 +13,6 @@ link_modes = ["symlink", "junction", "copy"]
 verified_at = "2026-11-23"
 verified_by = "doc"
 
-[native_scan]
-supported = false
-evidence = "VS Code has chat.agentSkillsLocations, but writing editor settings is unverified"
-
 [detect]
 dirs = ["~/.copilot"]
 dirs_macos = [
