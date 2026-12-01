@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRoute, useRouter } from "vue-router";
 import AppIcon from "../components/AppIcon.vue";
@@ -21,6 +21,7 @@ const filter = ref<"all" | "issues">("all");
 const view = ref<"grid" | "list">(localStorage.getItem("heron.libraryView") === "list" ? "list" : "grid");
 const selectedSlug = ref<string | null>(null);
 const busy = ref(false);
+const togglingKeys = reactive<Record<string, boolean>>({});
 
 const removeDialog = ref(false);
 const removePlan = ref<RemovePlan | null>(null);
@@ -130,21 +131,23 @@ function connectedTargetCount(slug: string): number {
 }
 
 async function toggleProject(skill: SkillRow, target: TargetRow) {
-  if (busy.value) return;
-  busy.value = true;
+  const key = `${skill.slug}:${target.id}`;
+  if (togglingKeys[key]) return;
+  togglingKeys[key] = true;
   const enabled = !isProjectedOn(skill.slug, target);
   try {
     if (enabled) {
-      await api.project(skill.slug, target.id, store.projectionMode, false);
+      const outcome = await api.project(skill.slug, target.id, store.projectionMode, false);
+      store.patchProjection(skill.slug, target.id, outcome);
     } else {
       await api.unproject(skill.slug, target.id);
+      store.patchProjection(skill.slug, target.id, null);
     }
-    await Promise.all([store.verify(), store.loadDetected()]);
     store.toast("ok", t(enabled ? "common.enabled" : "common.disabled"));
   } catch (e) {
     store.fail(e);
   } finally {
-    busy.value = false;
+    delete togglingKeys[key];
   }
 }
 
@@ -342,7 +345,7 @@ onMounted(async () => {
               type="button"
               class="native-switch"
               :class="{ on: isProjectedOn(selectedSkill.slug, tgt) }"
-              :disabled="busy"
+              :disabled="busy || Boolean(togglingKeys[`${selectedSkill.slug}:${tgt.id}`])"
               @click="toggleProject(selectedSkill, tgt)"
             />
           </div>

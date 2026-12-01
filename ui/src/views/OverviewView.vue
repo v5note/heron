@@ -22,7 +22,7 @@ const skillSearch = ref("");
 const connectedOnly = ref(false);
 const focusOnly = ref(false);
 const showAbsent = ref(false);
-const busyKey = ref<string | null>(null);
+const busyKeys = reactive<Record<string, boolean>>({});
 
 // Preferred projection mode per Agent when enabling new skills from Inspector.
 const agentModes = reactive<Record<string, "symlink" | "copy">>({});
@@ -155,27 +155,73 @@ const connections = computed<ConnectionInfo[]>(() => {
   return list;
 });
 
+const skillConnCounts = computed(() => {
+  const counts = new Map<string, number>();
+  for (const c of connections.value) {
+    counts.set(c.slug, (counts.get(c.slug) ?? 0) + 1);
+  }
+  return counts;
+});
+
+const agentConnCounts = computed(() => {
+  const counts = new Map<string, number>();
+  for (const c of connections.value) {
+    counts.set(c.clientId, (counts.get(c.clientId) ?? 0) + 1);
+  }
+  return counts;
+});
+
+const agentUnmanagedMap = computed(() => {
+  const map = new Map<string, DetectedRow[]>();
+  for (const row of store.unmanaged) {
+    if (!row.client_id) continue;
+    let list = map.get(row.client_id);
+    if (!list) {
+      list = [];
+      map.set(row.client_id, list);
+    }
+    list.push(row);
+  }
+  return map;
+});
+
+const focusedSkillSlugs = computed(() => {
+  const agentId = selectedAgent.value?.id;
+  const set = new Set<string>();
+  if (!agentId) return set;
+  for (const c of connections.value) {
+    if (c.clientId === agentId) set.add(c.slug);
+  }
+  return set;
+});
+
+const focusedAgentIds = computed(() => {
+  const slug = selectedSkill.value?.slug;
+  const set = new Set<string>();
+  if (!slug) return set;
+  for (const c of connections.value) {
+    if (c.slug === slug) set.add(c.clientId);
+  }
+  return set;
+});
+
 function skillConnectionCount(slug: string): number {
-  return connections.value.filter((c) => c.slug === slug).length;
+  return skillConnCounts.value.get(slug) ?? 0;
 }
 
 function agentConnectionCount(clientId: string): number {
-  return connections.value.filter((c) => c.clientId === clientId).length;
+  return agentConnCounts.value.get(clientId) ?? 0;
 }
 
 function agentUnmanaged(clientId: string): DetectedRow[] {
-  return store.unmanaged.filter((d) => d.client_id === clientId);
+  return agentUnmanagedMap.value.get(clientId) ?? [];
 }
 
 // Smart pinning: connected skills move to the top when an agent is selected.
 const visibleSkills = computed(() => {
   const q = skillSearch.value.trim().toLowerCase();
   const focusAgentId = selectedAgent.value?.id ?? null;
-  const connectedToFocus = new Set(
-    focusAgentId
-      ? connections.value.filter((c) => c.clientId === focusAgentId).map((c) => c.slug)
-      : [],
-  );
+  const connectedToFocus = focusedSkillSlugs.value;
   const filtered = store.skills.filter((s) => {
     if (connectedOnly.value && skillConnectionCount(s.slug) === 0) return false;
     if (!q) return true;
@@ -195,9 +241,7 @@ const visibleSkills = computed(() => {
 const sortedActiveAgents = computed(() => {
   const focusSlug = selectedSkill.value?.slug ?? null;
   if (!focusSlug) return activeAgents.value;
-  const linked = new Set(
-    connections.value.filter((c) => c.slug === focusSlug).map((c) => c.clientId),
-  );
+  const linked = focusedAgentIds.value;
   return [...activeAgents.value].sort((a, b) => {
     const al = linked.has(a.id) ? 0 : 1;
     const bl = linked.has(b.id) ? 0 : 1;
@@ -248,17 +292,13 @@ function skillAvatarBg(slug: string): string {
 function isSkillDimmed(slug: string): boolean {
   if (!store.selectedGraphNode) return false;
   if (store.selectedGraphNode.type === "skill") return store.selectedGraphNode.id !== slug;
-  return !connections.value.some(
-    (c) => c.slug === slug && c.clientId === store.selectedGraphNode!.id,
-  );
+  return !focusedSkillSlugs.value.has(slug);
 }
 
 function isAgentDimmed(clientId: string): boolean {
   if (!store.selectedGraphNode) return false;
   if (store.selectedGraphNode.type === "agent") return store.selectedGraphNode.id !== clientId;
-  return !connections.value.some(
-    (c) => c.clientId === clientId && c.slug === store.selectedGraphNode!.id,
-  );
+  return !focusedAgentIds.value.has(clientId);
 }
 
 function scheduleDrawEdges() {
@@ -279,6 +319,18 @@ function computeEdges() {
   const lRect = leftScrollRef.value?.getBoundingClientRect();
   const rRect = rightScrollRef.value?.getBoundingClientRect();
 
+  // Batch-read node geometry once instead of querying the DOM per connection.
+  const skillRects = new Map<string, DOMRect>();
+  for (const el of board.querySelectorAll<HTMLElement>("[data-skill-node]")) {
+    const slug = el.dataset.skillNode;
+    if (slug) skillRects.set(slug, el.getBoundingClientRect());
+  }
+  const agentRects = new Map<string, DOMRect>();
+  for (const el of board.querySelectorAll<HTMLElement>("[data-agent-node]")) {
+    const clientId = el.dataset.agentNode;
+    if (clientId) agentRects.set(clientId, el.getBoundingClientRect());
+  }
+
   let lUp = 0;
   let lDown = 0;
   let rUp = 0;
@@ -293,12 +345,9 @@ function computeEdges() {
       (focus.type === "agent" && focus.id === conn.clientId);
     if (focusOnly.value && (!focus || !active)) continue;
 
-    const sEl = board.querySelector(`[data-skill-node="${CSS.escape(conn.slug)}"]`) as HTMLElement | null;
-    const aEl = board.querySelector(`[data-agent-node="${CSS.escape(conn.clientId)}"]`) as HTMLElement | null;
-    if (!sEl || !aEl) continue;
-
-    const sr = sEl.getBoundingClientRect();
-    const ar = aEl.getBoundingClientRect();
+    const sr = skillRects.get(conn.slug);
+    const ar = agentRects.get(conn.clientId);
+    if (!sr || !ar) continue;
 
     let y1 = sr.top + sr.height / 2;
     let y2 = ar.top + ar.height / 2;
@@ -351,13 +400,14 @@ async function toggleConnection(slug: string, clientId: string, enable: boolean,
   const target = globalTargetFor(clientId);
   if (!target) return;
   const key = `${slug}:${target.id}`;
-  if (busyKey.value === key) return;
-  busyKey.value = key;
+  if (busyKeys[key]) return;
+  busyKeys[key] = true;
   try {
     if (enable) {
       const client = store.clientById[clientId];
       const mode = modeOverride ?? (client ? currentAgentMode(client) : store.projectionMode);
-      await api.project(slug, target.id, mode, false);
+      const outcome = await api.project(slug, target.id, mode, false);
+      store.patchProjection(slug, target.id, outcome);
       store.toast(
         "ok",
         messageFor("graph.toastProjected", {
@@ -367,6 +417,7 @@ async function toggleConnection(slug: string, clientId: string, enable: boolean,
       );
     } else {
       await api.unproject(slug, target.id);
+      store.patchProjection(slug, target.id, null);
       store.toast(
         "ok",
         messageFor("graph.toastUnprojected", {
@@ -375,11 +426,10 @@ async function toggleConnection(slug: string, clientId: string, enable: boolean,
         }),
       );
     }
-    await Promise.all([store.verify(), store.loadDetected()]);
   } catch (e) {
     store.fail(e);
   } finally {
-    busyKey.value = null;
+    delete busyKeys[key];
     await nextTick(scheduleDrawEdges);
   }
 }
@@ -762,7 +812,7 @@ onBeforeUnmount(() => {
               <button
                 type="button"
                 class="native-switch on"
-                :disabled="busyKey === `${item.slug}:${item.targetId}`"
+                :disabled="Boolean(busyKeys[`${item.slug}:${item.targetId}`])"
                 @click="toggleConnection(item.slug, selectedAgent.id, false)"
               />
             </div>
@@ -825,7 +875,7 @@ onBeforeUnmount(() => {
               <button
                 type="button"
                 class="native-switch"
-                :disabled="!globalTargetFor(selectedAgent.id) || busyKey === `${s.slug}:${globalTargetFor(selectedAgent.id)?.id}`"
+                :disabled="!globalTargetFor(selectedAgent.id) || Boolean(busyKeys[`${s.slug}:${globalTargetFor(selectedAgent.id)?.id}`])"
                 @click="toggleConnection(s.slug, selectedAgent.id, true)"
               />
             </div>
@@ -883,14 +933,14 @@ onBeforeUnmount(() => {
                 type="button"
                 class="native-switch"
                 :class="{
-                  on: connections.some((c) => c.slug === selectedSkill!.slug && c.clientId === ag.id),
+                  on: focusedAgentIds.has(ag.id),
                 }"
-                :disabled="!globalTargetFor(ag.id)"
+                :disabled="!globalTargetFor(ag.id) || Boolean(busyKeys[`${selectedSkill.slug}:${globalTargetFor(ag.id)?.id}`])"
                 @click="
                   toggleConnection(
                     selectedSkill.slug,
                     ag.id,
-                    !connections.some((c) => c.slug === selectedSkill!.slug && c.clientId === ag.id),
+                    !focusedAgentIds.has(ag.id),
                   )
                 "
               />

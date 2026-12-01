@@ -10,7 +10,7 @@ import type {
   DetectedRow, DiffReport, DiscoveredProject, Drift, FavoriteRow, InstallPlan, InstallPreview,
   LockFile, MarketInfo, MarketItem, NativeScanStatus, ProjectSkill, ProxyConfig,
   RemoveDetectedOutcome, RemoveOutcome, RemovePlan, ScanReport, SkillRow, StarPrompt,
-  TargetRow, UnknownAgentCandidate, UpgradeCandidate, UpgradeOutcome,
+  TargetRow, UnknownAgentCandidate, UpgradeCandidate, UpgradeOutcome, VisibilityReport,
 } from "./types";
 
 export interface AppError {
@@ -127,6 +127,8 @@ export const api = {
   verifyStart: () => call<StartAck>("verify_start"),
   /** Asks for that check to stop; as with `scanCancel`, the run ends on its terminal event. */
   verifyCancel: () => call<CancelAck>("verify_cancel"),
+  /** Last cached visibility verdicts from SQLite, returned immediately without disk probing. */
+  visibilityCached: () => call<VisibilityReport[]>("visibility_cached"),
   outdated: () => call<UpgradeCandidate[]>("outdated_list"),
   upgrade: (slugs: string[], dryRun: boolean, keepLocal: boolean) =>
     call<UpgradeOutcome[]>("upgrade_skills", { slugs, dryRun, keepLocal }),

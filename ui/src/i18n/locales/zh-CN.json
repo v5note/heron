@@ -35,6 +35,14 @@
       "agents": "本机 Agent",
       "pipeline": "收集 · 分发",
       "maintain": "维护"
+    },
+    "dock": {
+      "discover": "收拢",
+      "upgrades": "更新",
+      "doctor": "体检",
+      "projects": "项目",
+      "settings": "设置",
+      "healthy": "健康"
     }
   },
   "common": {
@@ -718,7 +726,7 @@
     "expandSidebar": "展开侧边栏"
   },
   "star": {
-    "title": "入门流程已完成！",
+    "title": "觉得 Heron 还不错？",
     "intro": "如果你目前喜欢 Heron，给 {repo} 点一个 Star 可以帮助其他开发者发现它",
     "action": "在 GitHub 上点 Star",
     "working": "正在点 Star…",

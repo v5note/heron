@@ -498,16 +498,23 @@ const IGNORED_DOT_DIRS: &[&str] = &[
     ".docker",
 ];
 
-/// Heuristically discover `~/.* /skills` and `~/.config/*/skills` directories not yet registered
-/// by any built-in or custom client (and never `~/.heron/skills`).
-pub fn discover_unknown_agents(db: &Db, home: &Path) -> Result<Vec<UnknownAgentCandidate>> {
+/// Read all registered client global skill directories plus `~/.heron/skills`.
+pub fn known_global_paths(db: &Db, home: &Path) -> Result<Vec<PathBuf>> {
     let clients = client::list(db.conn())?;
     let mut known_paths: Vec<PathBuf> = clients
         .iter()
         .flat_map(|c| c.global_paths.iter().map(PathBuf::from))
         .collect();
     known_paths.push(home.join(".heron").join("skills"));
+    Ok(known_paths)
+}
 
+/// Heuristically discover `~/.* /skills` and `~/.config/*/skills` directories not yet registered
+/// in `known_paths`. Intended to run off-lock after [`known_global_paths`].
+pub fn discover_unknown_agents_with_known(
+    mut known_paths: Vec<PathBuf>,
+    home: &Path,
+) -> Vec<UnknownAgentCandidate> {
     let mut search_bases: Vec<PathBuf> = Vec::new();
     if let Ok(entries) = std::fs::read_dir(home) {
         for entry in entries.flatten() {
@@ -570,7 +577,14 @@ pub fn discover_unknown_agents(db: &Db, home: &Path) -> Result<Vec<UnknownAgentC
         });
     }
     out.sort_by(|a, b| a.display_name.cmp(&b.display_name));
-    Ok(out)
+    out
+}
+
+/// Heuristically discover `~/.* /skills` and `~/.config/*/skills` directories not yet registered
+/// by any built-in or custom client (and never `~/.heron/skills`).
+pub fn discover_unknown_agents(db: &Db, home: &Path) -> Result<Vec<UnknownAgentCandidate>> {
+    let known_paths = known_global_paths(db, home)?;
+    Ok(discover_unknown_agents_with_known(known_paths, home))
 }
 
 fn count_skills_in_dir(dir: &Path) -> usize {

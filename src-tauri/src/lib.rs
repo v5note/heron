@@ -96,6 +96,7 @@ pub fn run() {
             skill_remove,
             verify_start,
             verify_cancel,
+            visibility_cached,
             outdated_list,
             upgrade_skills,
             rollback_skill,

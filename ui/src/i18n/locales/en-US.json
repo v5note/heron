@@ -35,6 +35,14 @@
       "agents": "Local Agents",
       "pipeline": "Collect · Distribute",
       "maintain": "Maintain"
+    },
+    "dock": {
+      "discover": "Inbox",
+      "upgrades": "Updates",
+      "doctor": "Health",
+      "projects": "Projects",
+      "settings": "Settings",
+      "healthy": "Healthy"
     }
   },
   "common": {
@@ -718,7 +726,7 @@
     "expandSidebar": "Expand sidebar"
   },
   "star": {
-    "title": "Getting started complete!",
+    "title": "Enjoying Heron?",
     "intro": "If you like Heron, starring {repo} helps other developers discover it",
     "action": "Star on GitHub",
     "working": "Starring…",

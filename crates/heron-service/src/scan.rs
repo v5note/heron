@@ -136,7 +136,11 @@ pub fn prepare_with_detection(
         .into_iter()
         .map(|row| PathBuf::from(row.path))
         .collect();
-    let store_hashes = collect_store_hashes(ctx);
+    let skill_dirs: Vec<PathBuf> = heron_store::repos::skill::list(ctx.db.conn(), false)?
+        .into_iter()
+        .map(|s| ctx.skill_dir(&s))
+        .collect();
+    let store_hashes = collect_store_hashes(&ctx.store_root(), &skill_dirs);
     let classifier = Classifier::new(specs, projects)
         .with_projections(projected)
         .with_store_root(ctx.store_root())
@@ -163,6 +167,117 @@ pub fn walk(plan: &ScanPlan, monitor: &mut ScanMonitor<'_>) -> Result<ScanResult
     scan_monitored(&plan.classifier, &plan.options, monitor)
 }
 
+/// Database snapshot needed to filter out Heron-owned projection outputs without holding `Ctx`.
+#[derive(Debug, Clone)]
+pub struct DetectedFilterSnapshot {
+    pub rows: Vec<DetectedRow>,
+    pub store_root: PathBuf,
+    pub projected_paths: Vec<PathBuf>,
+    pub store_skill_dirs: Vec<PathBuf>,
+    pub filter_outputs: bool,
+}
+
+fn snapshot_for_rows(
+    ctx: &Ctx,
+    rows: Vec<DetectedRow>,
+    filter_outputs: bool,
+) -> Result<DetectedFilterSnapshot> {
+    if !filter_outputs {
+        return Ok(DetectedFilterSnapshot {
+            rows,
+            store_root: ctx.store_root(),
+            projected_paths: Vec::new(),
+            store_skill_dirs: Vec::new(),
+            filter_outputs: false,
+        });
+    }
+    let projected_paths = projection::list_all(ctx.db.conn())?
+        .into_iter()
+        .map(|p| PathBuf::from(p.path))
+        .collect();
+    let store_skill_dirs = heron_store::repos::skill::list(ctx.db.conn(), false)?
+        .into_iter()
+        .map(|s| ctx.skill_dir(&s))
+        .collect();
+    Ok(DetectedFilterSnapshot {
+        rows,
+        store_root: ctx.store_root(),
+        projected_paths,
+        store_skill_dirs,
+        filter_outputs: true,
+    })
+}
+
+/// Stage 1: snapshot detected rows and projection metadata under a short `Ctx` lock.
+pub fn snapshot_detected(ctx: &Ctx, state_filter: Option<&str>) -> Result<DetectedFilterSnapshot> {
+    let wanted = state_filter.unwrap_or("candidate");
+    if wanted == "all" {
+        let rows = detected::list_all(ctx.db.conn())?;
+        snapshot_for_rows(ctx, rows, false)
+    } else {
+        let rows = detected::list_by_state(ctx.db.conn(), wanted)?;
+        snapshot_for_rows(ctx, rows, true)
+    }
+}
+
+/// Stage 2: drop projection outputs from a [`DetectedFilterSnapshot`] without touching the DB.
+pub fn filter_detected_snapshot(snap: DetectedFilterSnapshot) -> Vec<DetectedRow> {
+    if !snap.filter_outputs {
+        return snap.rows;
+    }
+    let store = std::fs::canonicalize(&snap.store_root).unwrap_or_else(|_| snap.store_root.clone());
+    let store = heron_platform::paths::normalize(&store);
+
+    let mut survivors: Vec<(DetectedRow, Option<PathBuf>)> = Vec::with_capacity(snap.rows.len());
+    for row in snap.rows {
+        let Some(dir) = std::path::Path::new(&row.path).parent() else {
+            survivors.push((row, None));
+            continue;
+        };
+        let dir = heron_platform::paths::normalize(dir);
+        if heron_platform::paths::is_same_or_inside(&store, &dir) {
+            continue;
+        }
+        if snap
+            .projected_paths
+            .iter()
+            .any(|p| heron_platform::paths::same_path_ci(p, &dir))
+        {
+            continue;
+        }
+        if Classifier::has_projection_marker(&dir) {
+            continue;
+        }
+        survivors.push((row, Some(dir)));
+    }
+
+    let needs_hash_check = survivors
+        .iter()
+        .any(|(row, dir)| dir.is_some() && row.kind == HitKind::Skill.as_str());
+    let store_hashes = if needs_hash_check {
+        collect_store_hashes(&snap.store_root, &snap.store_skill_dirs)
+    } else {
+        HashSet::new()
+    };
+
+    survivors
+        .into_iter()
+        .filter(|(row, dir)| {
+            if let (false, Some(dir)) = (store_hashes.is_empty(), dir.as_ref()) {
+                if row.kind == HitKind::Skill.as_str() {
+                    if let Ok(hash) = heron_scan::fingerprint::fingerprint_default(dir) {
+                        if store_hashes.contains(hash.as_str()) {
+                            return false;
+                        }
+                    }
+                }
+            }
+            true
+        })
+        .map(|(row, _)| row)
+        .collect()
+}
+
 /// Drop the rows a scan indexed for content Heron owns itself.
 ///
 /// A scan no longer reports those, but the index can still hold rows written before the projection
@@ -171,58 +286,32 @@ pub fn walk(plan: &ScanPlan, monitor: &mut ScanMonitor<'_>) -> Result<ScanResult
 /// names a directory inside the store: it is the library's own copy, reached through a user-made
 /// link that resolved into it.
 pub fn without_projection_outputs(ctx: &Ctx, rows: Vec<DetectedRow>) -> Result<Vec<DetectedRow>> {
-    let store = std::fs::canonicalize(ctx.store_root()).unwrap_or(ctx.store_root());
-    let store = heron_platform::paths::normalize(&store);
-    let projected = projection::list_all(ctx.db.conn())?;
-    let store_hashes = collect_store_hashes(ctx);
-    Ok(rows
-        .into_iter()
-        .filter(|row| {
-            let Some(dir) = std::path::Path::new(&row.path).parent() else {
-                return true;
-            };
-            let dir = heron_platform::paths::normalize(dir);
-            if heron_platform::paths::is_same_or_inside(&store, &dir) {
-                return false;
-            }
-            if Classifier::has_projection_marker(&dir) {
-                return false;
-            }
-            if !store_hashes.is_empty() && row.kind == HitKind::Skill.as_str() {
-                if let Ok(hash) = heron_scan::fingerprint::fingerprint_default(&dir) {
-                    if store_hashes.contains(hash.as_str()) {
-                        return false;
-                    }
-                }
-            }
-            !projected
-                .iter()
-                .any(|p| heron_platform::paths::same_path_ci(std::path::Path::new(&p.path), &dir))
-        })
-        .collect())
+    let snap = snapshot_for_rows(ctx, rows, true)?;
+    Ok(filter_detected_snapshot(snap))
 }
 
 /// Compute normalized Blake3 fingerprints for all skills currently stored under `~/.heron/skills`
 /// or externally live-bound (`storage_path`), so copied projections are recognized even without
 /// projection DB rows or `.heron-projection.json`.
-fn collect_store_hashes(ctx: &Ctx) -> HashSet<String> {
+fn collect_store_hashes(store_root: &std::path::Path, skill_dirs: &[PathBuf]) -> HashSet<String> {
     let mut hashes = HashSet::new();
+    let mut seen_dirs: HashSet<PathBuf> = HashSet::new();
     let mut candidate_dirs: Vec<PathBuf> = Vec::new();
-    if let Ok(entries) = std::fs::read_dir(ctx.store_root()) {
-        for entry in entries.flatten() {
-            let p = entry.path();
-            if p.is_dir() && p.join("SKILL.md").is_file() {
+    let mut push_if_new = |p: PathBuf| {
+        if p.is_dir() && p.join("SKILL.md").is_file() {
+            let norm = heron_platform::paths::normalize(&p);
+            if seen_dirs.insert(norm) {
                 candidate_dirs.push(p);
             }
+        }
+    };
+    if let Ok(entries) = std::fs::read_dir(store_root) {
+        for entry in entries.flatten() {
+            push_if_new(entry.path());
         }
     }
-    if let Ok(skills) = heron_store::repos::skill::list(ctx.db.conn(), false) {
-        for s in skills {
-            let p = ctx.skill_dir(&s);
-            if p.is_dir() && p.join("SKILL.md").is_file() {
-                candidate_dirs.push(p);
-            }
-        }
+    for dir in skill_dirs {
+        push_if_new(dir.clone());
     }
     for dir in candidate_dirs {
         if let Ok(hash) = heron_scan::fingerprint::fingerprint_default(&dir) {
@@ -352,13 +441,10 @@ fn read_frontmatter_head(path: &str) -> Option<Vec<u8>> {
 /// List detected entries filtered by state (`"all"` returns every row; any other state excludes
 /// paths that Heron itself projected into a client directory).
 pub fn list_detected(ctx: &Ctx, state_filter: Option<&str>) -> Result<Vec<DetectedRow>> {
-    let wanted = state_filter.unwrap_or("candidate");
-    if wanted == "all" {
-        detected::list_all(ctx.db.conn())
-    } else {
-        let rows = detected::list_by_state(ctx.db.conn(), wanted)?;
-        without_projection_outputs(ctx, rows)
-    }
+    Ok(filter_detected_snapshot(snapshot_detected(
+        ctx,
+        state_filter,
+    )?))
 }
 
 #[cfg(test)]

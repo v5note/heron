@@ -67,11 +67,8 @@ function focusSidebarAgent(clientId: string) {
   if (route.path !== "/") void router.push("/");
 }
 
-const pending = computed(() => store.unmanaged.length + store.upgradable.length + store.brokenLinks);
-
 /** The health strip is a fact, not a decoration: it only claims what the backend reported. */
 const gitState = computed(() => (store.git ? "good" : "bad"));
-const scanState = computed(() => (store.brokenLinks > 0 ? "bad" : pending.value > 0 ? "warn" : "good"));
 // Two versions share this corner and must not be confused: the build (this app) and Git (the
 // dependency that reads skill sources). Both are labelled — a bare "2.50.1" next to a bare
 // "v0.1.0" read as two versions of the same thing.
@@ -79,22 +76,25 @@ const appVersion = pkg.version;
 const gitLabel = computed(() =>
   store.git ? t("shell.gitVersion", { version: store.git.version }) : t("settings.gitMissing"),
 );
-const pendingTone = computed(() => (scanState.value === "good" ? "" : scanState.value));
-const pendingHint = computed(() =>
-  scanState.value === "good"
-    ? t("shell.pendingNone")
-    : t("shell.pendingHint", { n: pending.value }),
+const doctorHealthy = computed(
+  () => store.issueCount === 0 || (store.issueCount === null && store.brokenLinks === 0),
 );
+
+function formatBadge(n: number): string {
+  return n > 99 ? "99+" : String(n);
+}
+
+function maintainTitle(item: NavItem): string {
+  const label = t(`nav.${item.key}`);
+  if (item.count !== undefined && item.count > 0) return `${label} (${item.count})`;
+  if (item.to === "/doctor" && doctorHealthy.value) return `${label} (${t("nav.dock.healthy")})`;
+  return label;
+}
 
 function openGitSettings() {
   // Git is only used to fetch and diff skill sources; the Settings page is where it is reported,
   // so a click on a missing Git lands where the problem is explained.
   void router.push(store.git ? "/sources" : "/settings");
-}
-
-function openPending() {
-  // 「体检」菜单有数据时优先跳转到体检页，否则跳转到「发现」页。
-  void router.push((store.issueCount ?? 0) > 0 ? "/doctor" : "/discover");
 }
 
 /* ---------- the walk, at the shell layer ---------- *
@@ -196,7 +196,6 @@ watch(() => store.platform, (os) => {
 
 onMounted(() => {
   void store.init();
-  void store.watchScan();
   // The tray needs no OS detail and its labels only need the locale, which `i18n` settled at
   // import time — so unlike the menu bar, it can be put up right away.
   setupTray();
@@ -298,47 +297,52 @@ async function winClose() {
           <AppIcon name="plus" :size="13" class="rail-icon" />
           <span>{{ t("shell.addCustomAgent") }}</span>
         </button>
-
-        <div class="rail-group">{{ t("nav.group.maintain") }}</div>
-        <button
-          v-for="item in maintainItems"
-          :key="item.to"
-          class="rail-item"
-          :class="{ 'is-active': route.path === item.to }"
-          @click="go(item.to)"
-        >
-          <AppIcon :name="item.icon" :size="15" class="rail-icon" />
-          <span>{{ t(`nav.${item.key}`) }}</span>
-          <span
-            v-if="item.count !== undefined && item.count > 0"
-            class="rail-count"
-            :class="[item.tone, { 'count-bump': item.to === '/discover' && discoverBump }]"
-          >{{ item.count }}</span>
-        </button>
       </nav>
 
-      <div class="rail-foot">
-        <div class="foot-row">
-          <button type="button" class="foot-status" :title="pendingHint" @click="openPending()">
-            <span class="health-dot" :class="scanState" />
-            <span :class="pendingTone ? `tone-${pendingTone}` : ''">{{ t("shell.pending", { n: pending }) }}</span>
-          </button>
+      <div class="rail-bottom">
+        <div class="rail-maint-dock" role="navigation" :aria-label="t('nav.group.maintain')">
           <button
+            v-for="item in maintainItems"
+            :key="item.to"
             type="button"
-            class="theme-toggle"
-            :title="store.mode === 'dark' ? t('settings.themeLight') : t('settings.themeDark')"
-            @click="store.toggleTheme()"
+            class="rail-maint-btn"
+            :class="{ 'is-active': route.path === item.to }"
+            :title="maintainTitle(item)"
+            :aria-label="maintainTitle(item)"
+            @click="go(item.to)"
           >
-            <AppIcon :name="store.mode === 'dark' ? 'sun' : 'moon'" :size="12" class="rail-icon" />
-            {{ store.mode === 'dark' ? t("settings.themeLight") : t("settings.themeDark") }}
+            <span
+              v-if="item.count !== undefined && item.count > 0"
+              class="rail-maint-badge"
+              :class="[item.tone, { 'count-bump': item.to === '/discover' && discoverBump }]"
+            >{{ formatBadge(item.count) }}</span>
+            <span v-else-if="item.to === '/doctor' && doctorHealthy" class="rail-maint-ok" />
+            <AppIcon :name="item.icon" :size="15" class="rail-icon" />
+            <span class="rail-maint-lbl">{{ t(`nav.dock.${item.key}`) }}</span>
           </button>
         </div>
-        <button type="button" class="foot-row foot-status foot-status-full" :title="store.git ? t('shell.gitHint') : t('shell.gitMissingHint')" @click="openGitSettings()">
-          <span class="health-dot" :class="gitState" />
-          <span :class="gitState === 'bad' ? 'tone-bad' : ''">{{ gitLabel }}</span>
-          <span class="spacer" />
-          <span class="foot-meta">{{ t("shell.appVersion", { version: appVersion }) }}</span>
-        </button>
+
+        <div class="rail-status-bar">
+          <button
+            type="button"
+            class="rail-status-btn"
+            :title="store.git ? t('shell.gitHint') : t('shell.gitMissingHint')"
+            @click="openGitSettings()"
+          >
+            <span class="health-dot" :class="gitState" />
+            <span :class="gitState === 'bad' ? 'tone-bad' : ''">{{ gitLabel }}</span>
+          </button>
+          <span class="rail-ver" :title="t('shell.appVersion', { version: appVersion })">v{{ appVersion }}</span>
+          <button
+            type="button"
+            class="rail-theme-btn"
+            :title="store.mode === 'dark' ? t('settings.themeLight') : t('settings.themeDark')"
+            :aria-label="store.mode === 'dark' ? t('settings.themeLight') : t('settings.themeDark')"
+            @click="store.toggleTheme()"
+          >
+            <AppIcon :name="store.mode === 'dark' ? 'sun' : 'moon'" :size="13" class="rail-icon" />
+          </button>
+        </div>
       </div>
     </aside>
 
@@ -438,13 +442,13 @@ async function winClose() {
 
 /* rail */
 .rail {
-  width: 212px; flex: none; overflow: hidden;
+  width: 224px; flex: none; overflow: hidden;
   display: flex; flex-direction: column; min-height: 0;
   background: var(--sidebar-bg); border-right: 0.5px solid var(--line);
   padding: 0 10px 10px;
   transition: width 220ms var(--ease), padding-left 220ms var(--ease), padding-right 220ms var(--ease), opacity 160ms var(--ease), border-right-color 220ms var(--ease);
 }
-.rail > * { min-width: 192px; }
+.rail > * { min-width: 204px; }
 .shell.is-collapsed .rail {
   width: 0; padding-left: 0; padding-right: 0;
   opacity: 0; border-right-color: transparent; pointer-events: none;
@@ -502,43 +506,129 @@ async function winClose() {
 .rail-count { margin-left: auto; font-family: var(--font-mono); font-size: 11.5px; color: var(--dim); min-width: 16px; text-align: right; }
 .rail-count.warn { color: var(--warn); }
 .rail-count.bad { color: var(--bad); }
-/* The footer is three quiet rows, not two strips of loose text: each fact gets its own line, the
-   whole row is clickable and lands where that fact is explained (doctor, sources/settings), and
-   the one control (theme) sits on its own line so it never competes with a status for space. */
-.rail-foot {
-  display: flex; flex-direction: column; gap: 2px; padding: 8px 0 2px;
-  border-top: 1px solid var(--line);
+/* Pinned Bottom Maintenance Utility Dock & Status Bar */
+.rail-bottom {
+  flex: none;
+  padding-top: 8px;
+  border-top: 0.5px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
 }
-.foot-row { display: flex; align-items: center; gap: 4px; height: 28px; }
-/* The status half of a row is what navigates; the control beside it is its own target, so the row
-   never swallows a theme click into a page change. */
-.foot-status {
-  display: flex; align-items: center; gap: 7px;
-  height: 26px; padding: 0 6px; border-radius: 6px;
-  font-size: 12px; color: var(--dim); text-align: left;
+.rail-maint-dock {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 2px;
 }
-.foot-status:hover { background: var(--raised); color: var(--text); }
-.foot-status-full { width: 100%; }
-/* One fact is the row's job; the build label is metadata and stays quieter, so Git (what the app
-   runs on) and this app (what you are running) never read as the same number twice. */
-.foot-meta { margin-left: auto; font-size: 11px; color: var(--faint); white-space: nowrap; }
-.foot-row:hover .foot-meta { color: var(--dim); }
+.rail-maint-btn {
+  position: relative;
+  height: 44px;
+  border-radius: 7px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  color: var(--dim);
+  transition: background 140ms var(--ease), color 140ms var(--ease);
+}
+.rail-maint-btn:hover { background: var(--fill-quaternary, var(--raised)); color: var(--text); }
+.rail-maint-btn.is-active { background: var(--fill-tertiary, var(--raised)); color: var(--accent); }
+:root[data-platform="windows"] .rail-maint-btn { border-radius: 5px; }
+:root[data-platform="windows"] .rail-maint-btn.is-active::after {
+  content: "";
+  position: absolute;
+  bottom: 2px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 16px;
+  height: 2.5px;
+  border-radius: 99px;
+  background: var(--accent);
+}
+.rail-maint-lbl {
+  font-size: 10px;
+  line-height: 12px;
+  color: var(--faint);
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rail-maint-btn.is-active .rail-maint-lbl { color: var(--text); font-weight: 600; }
+.rail-maint-badge {
+  position: absolute;
+  top: 3px;
+  right: 2px;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3.5px;
+  border-radius: 99px;
+  font-size: 9.5px;
+  line-height: 14px;
+  font-weight: 600;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  background: var(--faint);
+  color: #ffffff;
+}
+.rail-maint-badge.warn { background: var(--warn-fill, var(--warn)); color: #ffffff; }
+.rail-maint-badge.bad { background: var(--bad-fill, var(--bad)); color: #ffffff; }
+.rail-maint-ok {
+  position: absolute;
+  top: 6px;
+  right: 7px;
+  width: 5.5px;
+  height: 5.5px;
+  border-radius: 50%;
+  background: var(--good-fill, var(--good));
+}
+.rail-status-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 2px 0;
+  border-top: 0.5px solid var(--line);
+  font-size: 11px;
+  color: var(--faint);
+}
+.rail-status-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 5px;
+  border-radius: 5px;
+  font-size: 11px;
+  color: var(--dim);
+  transition: background 140ms var(--ease), color 140ms var(--ease);
+}
+.rail-status-btn:hover { background: var(--fill-quaternary, var(--raised)); color: var(--text); }
+.rail-ver {
+  margin-left: auto;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--faint);
+  white-space: nowrap;
+}
+.rail-theme-btn {
+  width: 22px;
+  height: 22px;
+  border-radius: 5px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  color: var(--dim);
+  transition: background 140ms var(--ease), color 140ms var(--ease);
+}
+.rail-theme-btn:hover { background: var(--fill-quaternary, var(--raised)); color: var(--text); }
 .health-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--faint); flex: none; }
 .health-dot.good { background: var(--good); }
 .health-dot.warn { background: var(--warn); }
 .health-dot.bad { background: var(--bad); }
-.tone-warn { color: var(--warn); }
 .tone-bad { color: var(--bad); }
 .spacer { flex: 1; }
-/* Pushed to the row's right edge, so it lines up with the rail's right margin instead of trailing
-   the status text wherever that happens to end. */
-.theme-toggle {
-  display: inline-flex; align-items: center; gap: 4px; flex: none; margin-left: auto;
-  height: 26px; padding: 0 7px; border-radius: 6px;
-  font-size: 11.5px; color: var(--dim); white-space: nowrap;
-}
-.theme-toggle:hover { background: var(--raised); color: var(--text); }
-.theme-toggle svg { stroke: currentColor; fill: none; stroke-width: 1.6; }
 
 /* topbar + content */
 .topbar {
@@ -621,7 +711,7 @@ async function winClose() {
   100% { transform: translateY(0); }
 }
 @media (prefers-reduced-motion: reduce) {
-  .rail, .topbar, .rail-btn-enter-active, .rail-btn-leave-active { transition: none; }
+  .rail, .topbar, .rail-btn-enter-active, .rail-btn-leave-active, .rail-maint-btn { transition: none; }
   .scan-rail i { transition: none; }
   .scan-rail i::after { animation: none; opacity: 0; }
   .scan-rail.flash i { animation: none; }

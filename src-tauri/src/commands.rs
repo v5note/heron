@@ -18,22 +18,35 @@ struct GitInfoDto {
 
 /// Environment probe run once on UI boot: git availability, platform, and user home directory.
 #[tauri::command]
-pub(crate) fn preflight(state: State<'_, AppState>) -> serde_json::Value {
-    let pre = heron_platform::probe::preflight();
-    serde_json::json!({
-        "git": pre.git.map(|g| GitInfoDto { version: g.version }),
-        "platform": heron_core::PlatformKind::current(),
-        "home": state.home.to_string_lossy(),
+pub(crate) async fn preflight(app: tauri::AppHandle) -> Result<serde_json::Value, Msg> {
+    let home = app.state::<AppState>().home.to_string_lossy().into_owned();
+    tauri::async_runtime::spawn_blocking(move || {
+        let pre = heron_platform::probe::preflight();
+        serde_json::json!({
+            "git": pre.git.map(|g| GitInfoDto { version: g.version }),
+            "platform": heron_core::PlatformKind::current(),
+            "home": home,
+        })
     })
+    .await
+    .map_err(|e| Msg::new("E_INTERNAL").with("detail", e.to_string()))
 }
 
 #[tauri::command]
-pub(crate) fn detected_list(
-    state: State<'_, AppState>,
+pub(crate) async fn detected_list(
+    app: tauri::AppHandle,
     state_filter: Option<String>,
 ) -> Result<Vec<heron_store::models::DetectedRow>, Msg> {
-    let ctx = state.ctx.lock().unwrap();
-    heron_service::scan::list_detected(&ctx, state_filter.as_deref()).map_err(err)
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let snap = {
+            let ctx = state.ctx.lock().unwrap();
+            heron_service::scan::snapshot_detected(&ctx, state_filter.as_deref()).map_err(err)?
+        };
+        Ok(heron_service::scan::filter_detected_snapshot(snap))
+    })
+    .await
+    .map_err(|e| Msg::new("E_INTERNAL").with("detail", e.to_string()))?
 }
 
 #[tauri::command]
@@ -86,79 +99,107 @@ pub(crate) async fn skills_list(
 }
 
 #[tauri::command]
-pub(crate) fn targets_list(
-    state: State<'_, AppState>,
+pub(crate) async fn targets_list(
+    app: tauri::AppHandle,
 ) -> Result<Vec<heron_store::models::TargetRow>, Msg> {
-    let ctx = state.ctx.lock().unwrap();
-    heron_service::clients::list_targets(&ctx.db).map_err(err)
+    with_ctx(app, |ctx| heron_service::clients::list_targets(&ctx.db)).await
 }
 
 #[tauri::command]
-pub(crate) fn clients_list(
-    state: State<'_, AppState>,
+pub(crate) async fn clients_list(
+    app: tauri::AppHandle,
 ) -> Result<Vec<heron_store::models::ClientRow>, Msg> {
-    let ctx = state.ctx.lock().unwrap();
-    heron_service::clients::list_clients(&ctx.db).map_err(err)
+    with_ctx(app, |ctx| heron_service::clients::list_clients(&ctx.db)).await
 }
 
 #[tauri::command]
-pub(crate) fn project_skill(
-    state: State<'_, AppState>,
+pub(crate) async fn visibility_cached(
+    app: tauri::AppHandle,
+) -> Result<Vec<heron_service::verify::VerifyReport>, Msg> {
+    with_ctx(app, |ctx| heron_service::verify::cached(ctx)).await
+}
+
+/// Run a blocking mutable `Ctx` operation on Tauri's blocking pool so the UI thread never stalls.
+async fn with_ctx_mut<T, F>(app: tauri::AppHandle, f: F) -> Result<T, Msg>
+where
+    T: Send + 'static,
+    F: FnOnce(&mut heron_service::Ctx) -> heron_service::Result<T> + Send + 'static,
+{
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let mut ctx = state.ctx.lock().unwrap();
+        f(&mut ctx).map_err(err)
+    })
+    .await
+    .map_err(|e| Msg::new("E_INTERNAL").with("detail", e.to_string()))?
+}
+
+#[tauri::command]
+pub(crate) async fn project_skill(
+    app: tauri::AppHandle,
     slug: String,
     target_id: String,
     mode: Option<String>,
     dry_run: bool,
 ) -> Result<serde_json::Value, Msg> {
-    let mut ctx = state.ctx.lock().unwrap();
-    let mode = match mode.as_deref() {
-        Some("copy") => Some(heron_core::ProjectionMode::Copy),
-        Some("symlink") => Some(heron_core::ProjectionMode::Symlink),
-        Some("junction") => Some(heron_core::ProjectionMode::Junction),
-        Some("pointer") => Some(heron_core::ProjectionMode::Pointer),
-        _ => None,
-    };
-    let request = ProjectRequest {
-        slug,
-        target_id,
-        mode,
-        link_name: None,
-    };
-    let (plan, projection) = heron_service::project::plan(&ctx, &request).map_err(err)?;
-    if dry_run {
-        return Ok(serde_json::json!({ "plan": plan }));
-    }
-    let outcome =
-        heron_service::project::apply(&mut ctx, &request, &plan, &projection).map_err(err)?;
-    serde_json::to_value(&outcome).map_err(|e| Msg::new("E_INTERNAL").with("detail", e.to_string()))
+    with_ctx_mut(app, move |ctx| {
+        let mode = match mode.as_deref() {
+            Some("copy") => Some(heron_core::ProjectionMode::Copy),
+            Some("symlink") => Some(heron_core::ProjectionMode::Symlink),
+            Some("junction") => Some(heron_core::ProjectionMode::Junction),
+            Some("pointer") => Some(heron_core::ProjectionMode::Pointer),
+            _ => None,
+        };
+        let request = ProjectRequest {
+            slug,
+            target_id,
+            mode,
+            link_name: None,
+        };
+        let (plan, projection) = heron_service::project::plan(ctx, &request)?;
+        if dry_run {
+            return Ok(serde_json::json!({ "plan": plan }));
+        }
+        let outcome = heron_service::project::apply(ctx, &request, &plan, &projection)?;
+        serde_json::to_value(&outcome)
+            .map_err(|e| heron_core::HeronError::from(Msg::new("E_INTERNAL").with("detail", e.to_string())))
+    })
+    .await
 }
 
 #[tauri::command]
-pub(crate) fn unproject_skill(
-    state: State<'_, AppState>,
+pub(crate) async fn unproject_skill(
+    app: tauri::AppHandle,
     slug: String,
     target_id: String,
 ) -> Result<(), Msg> {
-    let mut ctx = state.ctx.lock().unwrap();
-    heron_service::project::unproject(&mut ctx, &slug, &target_id).map_err(err)
+    with_ctx_mut(app, move |ctx| {
+        heron_service::project::unproject(ctx, &slug, &target_id)
+    })
+    .await
 }
 
 #[tauri::command]
-pub(crate) fn target_unproject_all(
-    state: State<'_, AppState>,
+pub(crate) async fn target_unproject_all(
+    app: tauri::AppHandle,
     target_id: String,
 ) -> Result<Vec<String>, Msg> {
-    let mut ctx = state.ctx.lock().unwrap();
-    heron_service::project::unproject_target(&mut ctx, &target_id).map_err(err)
+    with_ctx_mut(app, move |ctx| {
+        heron_service::project::unproject_target(ctx, &target_id)
+    })
+    .await
 }
 
 #[tauri::command]
-pub(crate) fn target_set_enabled(
-    state: State<'_, AppState>,
+pub(crate) async fn target_set_enabled(
+    app: tauri::AppHandle,
     target_id: String,
     enabled: bool,
 ) -> Result<(), Msg> {
-    let mut ctx = state.ctx.lock().unwrap();
-    heron_service::clients::set_target_enabled(&mut ctx.db, &target_id, enabled).map_err(err)
+    with_ctx_mut(app, move |ctx| {
+        heron_service::clients::set_target_enabled(&mut ctx.db, &target_id, enabled)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -243,11 +284,10 @@ pub(crate) fn market_set_enabled(
 }
 
 #[tauri::command]
-pub(crate) fn favorite_list(
-    state: State<'_, AppState>,
+pub(crate) async fn favorite_list(
+    app: tauri::AppHandle,
 ) -> Result<Vec<heron_store::models::FavoriteRow>, Msg> {
-    let ctx = state.ctx.lock().unwrap();
-    heron_service::favorites::list(&ctx).map_err(err)
+    with_ctx(app, |ctx| heron_service::favorites::list(ctx)).await
 }
 
 #[tauri::command]
@@ -459,9 +499,17 @@ pub(crate) fn projects_skills(
 /// itself) and what the user last answered. One call per boot; the UI decides whether to raise
 /// the card, and its star button degrades to the browser page when `gh_available` is false.
 #[tauri::command]
-pub(crate) fn star_get(state: State<'_, AppState>) -> Result<heron_service::star::StarPrompt, Msg> {
-    let ctx = state.ctx.lock().unwrap();
-    heron_service::star::get(&ctx).map_err(err)
+pub(crate) async fn star_get(app: tauri::AppHandle) -> Result<heron_service::star::StarPrompt, Msg> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let star_state = {
+            let ctx = state.ctx.lock().unwrap();
+            heron_service::star::read_state(&ctx).map_err(err)?
+        };
+        Ok(heron_service::star::build_prompt(star_state))
+    })
+    .await
+    .map_err(|e| Msg::new("E_INTERNAL").with("detail", e.to_string()))?
 }
 
 /// Stars the repository in place with the user's `gh` credential, then records the outcome. The
@@ -499,11 +547,22 @@ pub(crate) fn star_dismiss(state: State<'_, AppState>) -> Result<(), Msg> {
 }
 
 #[tauri::command]
-pub(crate) fn unknown_agents_discover(
-    state: State<'_, AppState>,
+pub(crate) async fn unknown_agents_discover(
+    app: tauri::AppHandle,
 ) -> Result<Vec<heron_service::clients::UnknownAgentCandidate>, Msg> {
-    let ctx = state.ctx.lock().unwrap();
-    heron_service::clients::discover_unknown_agents(&ctx.db, &state.home).map_err(err)
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let home = state.home.clone();
+        let known = {
+            let ctx = state.ctx.lock().unwrap();
+            heron_service::clients::known_global_paths(&ctx.db, &home).map_err(err)?
+        };
+        Ok(heron_service::clients::discover_unknown_agents_with_known(
+            known, &home,
+        ))
+    })
+    .await
+    .map_err(|e| Msg::new("E_INTERNAL").with("detail", e.to_string()))?
 }
 
 #[tauri::command]
@@ -539,20 +598,24 @@ pub(crate) fn detected_preview(
 }
 
 #[tauri::command]
-pub(crate) fn detected_set_state(
-    state: State<'_, AppState>,
+pub(crate) async fn detected_set_state(
+    app: tauri::AppHandle,
     path: String,
     adopt_state: String,
 ) -> Result<(), Msg> {
-    let mut ctx = state.ctx.lock().unwrap();
-    heron_service::detected_ops::set_detected_state(&mut ctx, &path, &adopt_state).map_err(err)
+    with_ctx_mut(app, move |ctx| {
+        heron_service::detected_ops::set_detected_state(ctx, &path, &adopt_state)
+    })
+    .await
 }
 
 #[tauri::command]
-pub(crate) fn detected_remove_safe(
-    state: State<'_, AppState>,
+pub(crate) async fn detected_remove_safe(
+    app: tauri::AppHandle,
     path: String,
 ) -> Result<heron_service::detected_ops::RemoveDetectedOutcome, Msg> {
-    let mut ctx = state.ctx.lock().unwrap();
-    heron_service::detected_ops::remove_detected_safe(&mut ctx, &path).map_err(err)
+    with_ctx_mut(app, move |ctx| {
+        heron_service::detected_ops::remove_detected_safe(ctx, &path)
+    })
+    .await
 }

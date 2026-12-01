@@ -207,6 +207,8 @@ function click() {
 }
 .sp-cancel {
   visibility: hidden;
+}
+.action-pill:not(.primary) .sp-cancel {
   color: var(--warn);
 }
 /* Armed at 1s: until then hover says nothing, because until then a click is not a stop. */
@@ -238,7 +240,9 @@ function click() {
   border-color: var(--warn);
   color: var(--warn);
 }
-.action-pill.running.primary:hover {
+.action-pill.running.armed.primary:hover,
+.action-pill.running.armed.primary:focus-visible,
+.action-pill.canceling.primary {
   background: var(--warn);
   border-color: var(--warn);
   color: var(--bg);
@@ -267,8 +271,16 @@ function click() {
   font-weight: 400;
   color: var(--dim);
 }
-.action-pill.running:hover .findings {
+.action-pill.running:not(.primary):hover .findings {
   color: var(--warn);
+}
+.action-pill.running.primary .findings {
+  color: color-mix(in srgb, var(--bg) 80%, transparent);
+}
+.action-pill.running.armed.primary:hover .findings,
+.action-pill.running.armed.primary:focus-visible .findings,
+.action-pill.canceling.primary .findings {
+  color: var(--bg);
 }
 /* The 2px bar is the only percentage this control will ever claim. */
 .pbar {

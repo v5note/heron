@@ -123,6 +123,7 @@ let toastId = 0;
 let railTimer: number | undefined;
 let flashTimer: number | undefined;
 let scanWatching = false;
+let watchScanInFlight: Promise<void> | null = null;
 // Which of the two streamed jobs a handler is talking about; each has its own state, waiters and
 // tail timers, and one set of handlers serves both.
 type RunKey = "verify" | "doctor";
@@ -140,6 +141,8 @@ const runWatchdogs: Record<RunKey, number | undefined> = { verify: undefined, do
 // machine-wide walk should start exactly once at boot — not again on each re-init.
 let bootScanDone = false;
 let initInFlight: Promise<void> | null = null;
+let verifyDirty = false;
+let verifyDebounceTimer: number | undefined;
 
 function initialScan(): ScanTask {
   return {
@@ -293,7 +296,7 @@ export const useAppStore = defineStore("app", {
     ready: false,
     booting: true,
     bootDone: 0,
-    bootTotal: 9,
+    bootTotal: 5,
     git: null as { version: string } | null,
     platform: "",
     /** The real home directory, only for the display-side `~` abbreviation (utils/paths). */
@@ -549,38 +552,63 @@ export const useAppStore = defineStore("app", {
       initInFlight = (async () => {
         this.booting = true;
         this.bootDone = 0;
-        this.bootTotal = 9;
+        this.bootTotal = 5;
         this.watchSystemTheme();
         this.applyAppearance();
+        const watching = this.watchScan();
+        const track = <T>(p: Promise<T>): Promise<T> =>
+          p.finally(() => { this.bootDone++; });
         try {
-          try {
-            const pre = await api.preflight();
-            this.git = pre.git;
-            this.platform = pre.platform;
-            this.home = pre.home;
-            this.applyAppearance();
-          } catch (e) {
-            this.fail(e);
-          }
-          await this.syncAutostart();
-          this.bootDone = 1;
+          // Stage 1 (critical path): only fast SQLite reads needed to paint the graph immediately.
+          await Promise.all([
+            track(this.loadSkills()),
+            track(this.loadClients()),
+            track(this.loadTargets()),
+            track(this.loadDetected()),
+            track(this.loadCachedVisibility()),
+          ]);
           this.ready = true;
-          await this.refreshAll(true);
         } finally {
           this.booting = false;
           initInFlight = null;
         }
-        // star 引导卡的状态与代理等设置一样，来自本地库；读一次即可，之后由扫描完成事件触发。
-        void this.starLoad();
-        // 打开时自动扫描: kick off a machine-wide pass once per session so the inventory reflects
-        // what is on disk the moment the app opens. Fire-and-forget: boot must not wait on a walk
-        // that can run for minutes; progress and the auto-doctor follow-up both ride the scan events.
-        if (this.autoScan && !bootScanDone) {
-          bootScanDone = true;
-          void this.startScan();
-        }
+        // Stage 2 (background hydration): subprocess probes, secondary lists, live verification, and auto-scan.
+        void Promise.all([
+          api.preflight().then((pre) => {
+            this.git = pre.git;
+            this.platform = pre.platform;
+            this.home = pre.home;
+            this.applyAppearance();
+          }).catch((e) => this.fail(e)),
+          this.syncAutostart(),
+          this.loadFavorites(),
+          this.loadMarkets(),
+          this.loadUnknownAgents(),
+          this.starLoad(),
+        ]);
+        // Wait for event listeners before starting streamed jobs so terminal events are never missed.
+        void watching.then(() => {
+          void this.verify();
+          // 打开时自动扫描: kick off a machine-wide pass once per session so the inventory reflects
+          // what is on disk the moment the app opens. Fire-and-forget: boot must not wait on a walk
+          // that can run for minutes; progress and the auto-doctor follow-up both ride the scan events.
+          if (this.autoScan && !bootScanDone) {
+            bootScanDone = true;
+            void this.startScan();
+          }
+        });
       })();
       return initInFlight;
+    },
+    async loadCachedVisibility() {
+      try {
+        const rows = await api.visibilityCached();
+        if (this.visibility.length === 0) {
+          this.visibility = rows;
+        }
+      } catch {
+        // Fallback to live verify() when cached visibility is unavailable (e.g. browser preview).
+      }
     },
     async refreshAll(trackBoot = false) {
       const track = <T>(p: Promise<T>): Promise<T> =>
@@ -753,8 +781,45 @@ export const useAppStore = defineStore("app", {
       run.percent = typeof raw?.percent === "number" && Number.isFinite(raw.percent) ? raw.percent : null;
       this.armWatchdog(key);
     },
+    /**
+     * Immediately patch `visibility` for one `(slug, targetId)` projection so switches and edges
+     * respond in 0ms, then coalesce background `verify()` to reconcile exact visibility states.
+     */
+    patchProjection(slug: string, targetId: string, outcome: { path: string; mode: string } | null) {
+      const rest = this.visibility.filter((r) => !(r.slug === slug && r.target_id === targetId));
+      if (outcome) {
+        rest.push({
+          slug,
+          target_id: targetId,
+          path: outcome.path,
+          mode: outcome.mode,
+          visibility: { state: "visible" },
+        });
+      }
+      this.visibility = rest;
+      if (this.verifyRun.running) {
+        verifyDirty = true;
+      }
+      clearTimeout(verifyDebounceTimer);
+      verifyDebounceTimer = window.setTimeout(() => {
+        verifyDebounceTimer = undefined;
+        void this.verify();
+      }, 350);
+    },
     /** The rows are the result of 校验; nothing but this push replaces what is on screen. */
     finishVerify(raw: VerifyDone) {
+      if (verifyDirty) {
+        verifyDirty = false;
+        clearTimeout(verifyDebounceTimer);
+        verifyDebounceTimer = undefined;
+        this.settleRun(
+          "verify",
+          raw?.phase === "canceled" ? "canceled" : "done",
+          numOr(raw?.findings, this.verifyRun.findings),
+        );
+        void this.verify();
+        return;
+      }
       // A stopped pass only carries the rows it actually looked at, so those get merged in:
       // replacing the list would drop verdicts that are still correct and let the rail's 待处理
       // count fall to whatever this partial run happened to reach. A full pass replaces, because
@@ -799,6 +864,7 @@ export const useAppStore = defineStore("app", {
      * was clicked says so too, and the waiters settle because no further event is coming.
      */
     failRun(key: RunKey, error: unknown): void {
+      if (key === "verify") verifyDirty = false;
       const run = this.runOf(key);
       // A run this window does not consider live (an error that arrives after the terminal push, or
       // while nothing is running) must not put a ✗ on an idle control.
@@ -1006,19 +1072,27 @@ export const useAppStore = defineStore("app", {
     /** Subscribe to the walk. Called once by the shell, since the rail and the pill outlive pages. */
     async watchScan() {
       if (scanWatching) return;
-      scanWatching = true;
-      await Promise.all([
-        onEvent<ScanProgress>("scan://progress", (payload) => this.applyProgress(payload)),
-        onEvent<unknown>("scan://hit", (payload) => this.applyHits(payload)),
-        // The two streamed jobs ride the same bus and the same lifetime: their pills live in the
-        // topbar and on pages that come and go, so nothing may subscribe them per view.
-        onEvent<VerifyProgress>("verify://progress", (payload) => this.applyRunProgress("verify", payload)),
-        onEvent<VerifyDone>("verify://done", (payload) => this.finishVerify(payload)),
-        onEvent<Msg>("verify://error", (payload) => this.failRun("verify", payload)),
-        onEvent<DoctorProgress>("doctor://progress", (payload) => this.applyRunProgress("doctor", payload)),
-        onEvent<DoctorDone>("doctor://done", (payload) => this.finishDoctor(payload)),
-        onEvent<Msg>("doctor://error", (payload) => this.failRun("doctor", payload)),
-      ]);
+      if (watchScanInFlight) return watchScanInFlight;
+      watchScanInFlight = (async () => {
+        try {
+          await Promise.all([
+            onEvent<ScanProgress>("scan://progress", (payload) => this.applyProgress(payload)),
+            onEvent<unknown>("scan://hit", (payload) => this.applyHits(payload)),
+            // The two streamed jobs ride the same bus and the same lifetime: their pills live in the
+            // topbar and on pages that come and go, so nothing may subscribe them per view.
+            onEvent<VerifyProgress>("verify://progress", (payload) => this.applyRunProgress("verify", payload)),
+            onEvent<VerifyDone>("verify://done", (payload) => this.finishVerify(payload)),
+            onEvent<Msg>("verify://error", (payload) => this.failRun("verify", payload)),
+            onEvent<DoctorProgress>("doctor://progress", (payload) => this.applyRunProgress("doctor", payload)),
+            onEvent<DoctorDone>("doctor://done", (payload) => this.finishDoctor(payload)),
+            onEvent<Msg>("doctor://error", (payload) => this.failRun("doctor", payload)),
+          ]);
+          scanWatching = true;
+        } finally {
+          watchScanInFlight = null;
+        }
+      })();
+      return watchScanInFlight;
     },
     /**
      * The rail creeps inside a root on the UI clock. The backend reports roots, not a percentage, so

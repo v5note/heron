@@ -45,6 +45,41 @@ pub fn verify(ctx: &mut Ctx, slug: Option<&str>) -> Result<Vec<VerifyReport>> {
     verify_with_hook(ctx, slug, &mut |_| true).map(|outcome| outcome.rows)
 }
 
+/// Return the last cached visibility verdict for every projection from SQLite without touching disk.
+/// Projections with no cached verdict yet default to [`Visibility::Unknown`].
+pub fn cached(ctx: &Ctx) -> Result<Vec<VerifyReport>> {
+    let rows = projection::list_all(ctx.db.conn())?;
+    let prev = visibility::list(ctx.db.conn())?;
+    let by_proj: HashMap<i64, &VisibilityRow> =
+        prev.iter().map(|v| (v.projection_id, v)).collect();
+
+    Ok(rows
+        .into_iter()
+        .map(|row| {
+            let visibility = match by_proj.get(&row.id).copied() {
+                Some(v) => match v.state.as_str() {
+                    "visible" => Visibility::Visible,
+                    "not_scanned" => Visibility::NotScanned,
+                    "shadowed" => Visibility::Shadowed {
+                        by: v.shadowed_by.clone().unwrap_or_default(),
+                    },
+                    "restart_required" => Visibility::RestartRequired,
+                    "broken" => Visibility::Broken,
+                    _ => Visibility::Unknown,
+                },
+                None => Visibility::Unknown,
+            };
+            VerifyReport {
+                slug: row.slug,
+                target_id: row.target_id,
+                path: row.path,
+                mode: row.mode,
+                visibility,
+            }
+        })
+        .collect())
+}
+
 /// Database snapshot built under a short read lock so disk probing runs without holding `Ctx`.
 #[derive(Debug, Clone)]
 pub struct VerifyPlan {
@@ -520,5 +555,45 @@ mod tests {
             store.cached("bravo").is_none(),
             "never reached, never invented"
         );
+    }
+
+    #[test]
+    fn cached_returns_stored_verdicts_and_unknown_for_uncached_projections() {
+        let mut store = Store::new();
+        let sentinel = VisibilityRow {
+            projection_id: store.ids["alpha"],
+            client_id: "testclient".to_owned(),
+            state: "visible".to_owned(),
+            shadowed_by: None,
+            checked_at: "2026-01-01T00:00:00.000Z".to_owned(),
+        };
+        let shadowed = VisibilityRow {
+            projection_id: store.ids["bravo"],
+            client_id: "testclient".to_owned(),
+            state: "shadowed".to_owned(),
+            shadowed_by: Some("plugin-x".to_owned()),
+            checked_at: "2026-01-01T00:00:00.000Z".to_owned(),
+        };
+        store
+            .ctx
+            .db
+            .write(|tx| {
+                visibility::upsert(tx, &sentinel)?;
+                visibility::upsert(tx, &shadowed)
+            })
+            .unwrap();
+
+        let rows = cached(&store.ctx).unwrap();
+        assert_eq!(rows.len(), 3);
+        let by_slug: HashMap<String, Visibility> =
+            rows.into_iter().map(|r| (r.slug, r.visibility)).collect();
+        assert_eq!(by_slug["alpha"], Visibility::Visible);
+        assert_eq!(
+            by_slug["bravo"],
+            Visibility::Shadowed {
+                by: "plugin-x".to_owned()
+            }
+        );
+        assert_eq!(by_slug["charlie"], Visibility::Unknown);
     }
 }

@@ -63,49 +63,53 @@ pub struct StarPrompt {
     pub repo_url: String,
 }
 
-impl StarPrompt {
-    fn read(ctx: &Ctx) -> Result<Self> {
-        let state = match ctx.db.kv_get(KEY_STATE)?.as_deref() {
-            Some("starred") => StarState::Starred,
-            Some("dismissed") => StarState::Dismissed,
-            Some("snoozed") => {
-                match ctx
-                    .db
-                    .kv_get(KEY_STATE_AT)?
-                    .as_deref()
-                    .and_then(|value| value.parse::<i64>().ok())
-                {
-                    Some(at) => {
-                        let now = std::time::SystemTime::now()
-                            .duration_since(std::time::UNIX_EPOCH)
-                            .map(|d| d.as_millis() as i64)
-                            .unwrap_or(0);
-                        let age = now - at;
-                        // An expired snooze (or a negative/implausible stamp) asks again.
-                        if (0..SNOOZE_DAYS * 24 * 3600 * 1000).contains(&age) {
-                            StarState::Snoozed
-                        } else {
-                            StarState::Pending
-                        }
+/// Read the persisted star prompt state from SQLite without spawning `gh`.
+pub fn read_state(ctx: &Ctx) -> Result<StarState> {
+    let state = match ctx.db.kv_get(KEY_STATE)?.as_deref() {
+        Some("starred") => StarState::Starred,
+        Some("dismissed") => StarState::Dismissed,
+        Some("snoozed") => {
+            match ctx
+                .db
+                .kv_get(KEY_STATE_AT)?
+                .as_deref()
+                .and_then(|value| value.parse::<i64>().ok())
+            {
+                Some(at) => {
+                    let now = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_millis() as i64)
+                        .unwrap_or(0);
+                    let age = now - at;
+                    // An expired snooze (or a negative/implausible stamp) asks again.
+                    if (0..SNOOZE_DAYS * 24 * 3600 * 1000).contains(&age) {
+                        StarState::Snoozed
+                    } else {
+                        StarState::Pending
                     }
-                    None => StarState::Pending,
                 }
+                None => StarState::Pending,
             }
-            _ => StarState::Pending,
-        };
-        Ok(Self {
-            gh_available: gh_token().is_some(),
-            state,
-            repo: format!("{REPO_OWNER}/{REPO_NAME}"),
-            repo_url: REPO_URL.to_owned(),
-        })
+        }
+        _ => StarState::Pending,
+    };
+    Ok(state)
+}
+
+/// Probe `gh` availability outside the database lock and construct the prompt DTO.
+pub fn build_prompt(state: StarState) -> StarPrompt {
+    StarPrompt {
+        gh_available: gh_token().is_some(),
+        state,
+        repo: format!("{REPO_OWNER}/{REPO_NAME}"),
+        repo_url: REPO_URL.to_owned(),
     }
 }
 
-/// The prompt state — one call per boot. The `gh` probe here is cheap (a subprocess spawn and a
-/// local keychain read, no network); the UI shows the direct-star button only when it answers.
+/// The prompt state — one call per boot. The `gh` probe here spawns a subprocess and reads the
+/// local keychain, so callers with a shared lock should use [`read_state`] + [`build_prompt`].
 pub fn get(ctx: &Ctx) -> Result<StarPrompt> {
-    StarPrompt::read(ctx)
+    Ok(build_prompt(read_state(ctx)?))
 }
 
 /// Marks the prompt as answered without starring: the card comes back after `SNOOZE_DAYS`.

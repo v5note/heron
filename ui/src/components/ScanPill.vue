@@ -129,6 +129,8 @@ const stateClass = computed(() => ({
 }
 .sp-cancel {
   visibility: hidden;
+}
+.scan-pill:not(.primary) .sp-cancel {
   color: var(--warn);
 }
 .scan-pill.running:hover .sp-cancel,
@@ -162,7 +164,9 @@ const stateClass = computed(() => ({
 }
 /* A filled primary is ink on paper; making it warn-coloured would read as a problem, so the hover
    turns the whole surface warn instead and keeps the label legible. */
-.scan-pill.running.primary:hover {
+.scan-pill.running.primary:hover,
+.scan-pill.running.primary:focus-visible,
+.scan-pill.canceling.primary {
   background: var(--warn);
   border-color: var(--warn);
   color: var(--bg);
