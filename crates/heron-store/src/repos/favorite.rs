@@ -90,8 +90,9 @@ pub fn update(tx: &WriteTx<'_>, fav: &FavoriteRow) -> Result<FavoriteRow> {
                 .with("detail", "favorite_not_found"),
         ));
     }
-    get_by_id(tx.conn(), fav.id)?
-        .ok_or_else(|| crate::db::db_msg("favorite.update", rusqlite::Error::ExecuteReturnedResults))
+    get_by_id(tx.conn(), fav.id)?.ok_or_else(|| {
+        crate::db::db_msg("favorite.update", rusqlite::Error::ExecuteReturnedResults)
+    })
 }
 
 /// Newest first.

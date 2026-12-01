@@ -8,9 +8,7 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use heron_core::{
-    derive_unique_slugs, ErrorCode, Slug, SlugAssignment, SlugCandidate, SlugPolicy,
-};
+use heron_core::{derive_unique_slugs, ErrorCode, Slug, SlugAssignment, SlugCandidate, SlugPolicy};
 use heron_platform::dirs::Dirs;
 use heron_source::catalog::{self, Catalog, RepoFiles};
 use heron_source::url::{self, SourceKind};
@@ -127,7 +125,11 @@ impl Resolved {
                 .msg()
                 .with(
                     "reason",
-                    if self.declared_repo { "declared_repo_layout" } else { "multiple_skills" },
+                    if self.declared_repo {
+                        "declared_repo_layout"
+                    } else {
+                        "multiple_skills"
+                    },
                 )
                 .with("count", paths.len().to_string())
                 .with(
@@ -208,9 +210,14 @@ fn resolve_remote(dirs: &Dirs, req: &InstallRequest) -> Result<Resolved> {
             .unwrap_or(false)
     };
 
-    if let Some(sub) = wanted_sub.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    if let Some(sub) = wanted_sub
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         let normalized = sub.trim_matches('/').to_owned();
-        let skill_dir = catalog::resolve_skill_dir(Some(&normalized), &empty_catalog(), &has_skill_md)?;
+        let skill_dir =
+            catalog::resolve_skill_dir(Some(&normalized), &empty_catalog(), &has_skill_md)?;
         let candidate = probe(&cache, &files, &skill_dir);
         // Explicit subpath: build a single-item catalog for preview purposes.
         let catalog = Catalog {
@@ -249,8 +256,8 @@ fn resolve_remote(dirs: &Dirs, req: &InstallRequest) -> Result<Resolved> {
     // `layout = "repo"` in `heron.source.toml` is a statement about the *repository*, so it applies
     // to every candidate at once. Naming it as the cause of the ambiguity tells the user that
     // picking one of these directories is not a workaround — none of them travels alone.
-    let declared_repo = heron_source::declared_layout(&files, &read)
-        == Some(heron_source::SkillLayout::Repo);
+    let declared_repo =
+        heron_source::declared_layout(&files, &read) == Some(heron_source::SkillLayout::Repo);
     let candidates: Vec<ResolvedCandidate> = catalog
         .items
         .iter()
@@ -265,9 +272,17 @@ fn resolve_remote(dirs: &Dirs, req: &InstallRequest) -> Result<Resolved> {
         Err(err) if err.code() == "E_SOURCE_AMBIGUOUS" && catalog.items.len() > 1 => None,
         Err(err) => return Err(err),
     };
-    let (skill_name, layout) = match (&skill_dir, candidates.iter().find(|c| Some(&c.path) == skill_dir.as_ref())) {
+    let (skill_name, layout) = match (
+        &skill_dir,
+        candidates
+            .iter()
+            .find(|c| Some(&c.path) == skill_dir.as_ref()),
+    ) {
         (_, Some(chosen)) => (chosen.skill_name.clone(), chosen.layout),
-        (Some(dir), None) => (read_skill_name(&cache, dir), detect_layout(&cache, dir, &files)),
+        (Some(dir), None) => (
+            read_skill_name(&cache, dir),
+            detect_layout(&cache, dir, &files),
+        ),
         (None, None) => (None, heron_source::SkillLayout::Skill),
     };
     Ok(Resolved {
@@ -310,18 +325,16 @@ impl<'a> BlobCache<'a> {
             return hit.clone();
         }
         let value = self.repo.read_blob(self.commit, path).ok();
-        self.entries.borrow_mut().insert(path.to_owned(), value.clone());
+        self.entries
+            .borrow_mut()
+            .insert(path.to_owned(), value.clone());
         value
     }
 }
 
 /// What one skill directory of the repository is: how much of the checkout it needs, and what its
 /// own frontmatter calls it.
-fn probe(
-    cache: &BlobCache,
-    files: &[String],
-    skill_dir: &str,
-) -> ResolvedCandidate {
+fn probe(cache: &BlobCache, files: &[String], skill_dir: &str) -> ResolvedCandidate {
     ResolvedCandidate {
         path: skill_dir.to_owned(),
         layout: detect_layout(cache, skill_dir, files),
@@ -445,12 +458,9 @@ fn candidate_table(ctx: &Ctx, resolved: &Resolved) -> Result<Vec<InstallCandidat
             // two directories that normalize identically all the way to the repository root, which
             // git does not allow; if it ever happens, say so by failing the install of that row
             // rather than by inventing a name.
-            SlugAssignment::Collided => primary_name(
-                &repo,
-                &c.path,
-                c.skill_name.as_deref(),
-                c.layout,
-            ),
+            SlugAssignment::Collided => {
+                primary_name(&repo, &c.path, c.skill_name.as_deref(), c.layout)
+            }
             SlugAssignment::Unique(slug) => slug.as_str().to_owned(),
         };
         out.push(InstallCandidate {
@@ -676,10 +686,7 @@ fn register(
             tx,
             &SkillRow {
                 slug: slug.to_owned(),
-                display_name: frontmatter
-                    .name
-                    .clone()
-                    .unwrap_or_else(|| slug.to_owned()),
+                display_name: frontmatter.name.clone().unwrap_or_else(|| slug.to_owned()),
                 description,
                 tags: vec![],
                 status: "active".to_owned(),

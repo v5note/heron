@@ -269,11 +269,14 @@ fn attempt(c: &SlugCandidate, depth: usize) -> Option<Slug> {
             return None;
         }
         // Outermost segment first: parents are nearest-first, so reverse the slice.
-        let mut s = c.parents[..depth].iter().rev().fold(String::new(), |mut acc, p| {
-            acc.push_str(p);
-            acc.push('-');
-            acc
-        });
+        let mut s = c.parents[..depth]
+            .iter()
+            .rev()
+            .fold(String::new(), |mut acc, p| {
+                acc.push_str(p);
+                acc.push('-');
+                acc
+            });
         s.push_str(&c.raw);
         s
     };
@@ -429,7 +432,10 @@ mod tests {
 
     #[test]
     fn batch_without_collision_keeps_plain_names() {
-        let list = [cand("skills/figma-designer", "figma-designer"), cand("skills/tdd", "tdd")];
+        let list = [
+            cand("skills/figma-designer", "figma-designer"),
+            cand("skills/tdd", "tdd"),
+        ];
         assert_eq!(assigned(&list), ["figma-designer", "tdd"]);
     }
 
@@ -440,13 +446,19 @@ mod tests {
 
     #[test]
     fn collision_borrows_the_nearest_parent() {
-        let list = [cand("skills/a/design", "design"), cand("skills/b/design", "design")];
+        let list = [
+            cand("skills/a/design", "design"),
+            cand("skills/b/design", "design"),
+        ];
         assert_eq!(assigned(&list), ["design", "b-design"]);
     }
 
     #[test]
     fn collision_is_resolved_case_insensitively() {
-        let list = [cand("skills/a/design", "Design"), cand("skills/b/design", "design")];
+        let list = [
+            cand("skills/a/design", "Design"),
+            cand("skills/b/design", "design"),
+        ];
         assert_eq!(assigned(&list), ["design", "b-design"]);
     }
 
@@ -481,7 +493,10 @@ mod tests {
         ];
         let out = assigned(&list);
         assert_eq!(out[0], leaf);
-        assert_ne!(out[0], out[1], "truncation must not hand out the same slug twice");
+        assert_ne!(
+            out[0], out[1],
+            "truncation must not hand out the same slug twice"
+        );
         assert!(out[1].starts_with("y-"), "got {}", out[1]);
         assert!(out[1].len() <= MAX_SLUG_LEN);
     }
