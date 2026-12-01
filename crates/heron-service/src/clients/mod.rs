@@ -112,9 +112,21 @@ pub struct DetectToml {
     /// Directories the client owns; `is_dir()` counts, so a symlinked dir is a hit.
     #[serde(default)]
     pub dirs: Vec<String>,
+    /// macOS-only directories (e.g. `~/Library/Application Support/...`).
+    #[serde(default)]
+    pub dirs_macos: Vec<String>,
+    /// Windows-only directories (supports `%APPDATA%` / `%LOCALAPPDATA%` / `%USERPROFILE%`).
+    #[serde(default)]
+    pub dirs_windows: Vec<String>,
+    /// Linux-only directories (e.g. `~/.config/...`).
+    #[serde(default)]
+    pub dirs_linux: Vec<String>,
     /// macOS application bundles, looked up in `/Applications` and `~/Applications`.
     #[serde(default)]
     pub apps: Vec<String>,
+    /// Windows application folders/install executables under standard install dirs.
+    #[serde(default)]
+    pub apps_windows: Vec<String>,
     /// Binaries to run with a version flag. Every entry has a deadline.
     #[serde(default)]
     pub commands: Vec<CommandProbeToml>,
@@ -226,6 +238,7 @@ fn catalog_row(c: &ClientToml, home: &Path) -> ClientRow {
         detected: None,
         detected_at: None,
         detect_evidence: vec![],
+        is_custom: false,
     }
 }
 
@@ -441,6 +454,358 @@ pub fn loaded_specs(db: &Db) -> Result<Vec<heron_scan::classify::ClientSpec>> {
             priority: row.priority,
         })
         .collect())
+}
+
+/// An unrecognized Agent-like `skills/` directory discovered on this machine (e.g. `~/.windsurf/skills`).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UnknownAgentCandidate {
+    pub suggested_id: String,
+    pub display_name: String,
+    pub skills_path: String,
+    pub skill_count: usize,
+}
+
+/// Payload for adding or editing a custom Agent landing point.
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CustomClientInput {
+    #[serde(default)]
+    pub id: Option<String>,
+    pub display_name: String,
+    pub skills_path: String,
+    #[serde(default)]
+    pub link_modes: Vec<String>,
+}
+
+const IGNORED_DOT_DIRS: &[&str] = &[
+    ".heron",
+    ".cache",
+    ".local",
+    ".npm",
+    ".cargo",
+    ".rustup",
+    ".git",
+    ".ssh",
+    ".gnupg",
+    ".Trash",
+    ".vscode",
+    ".config",
+    ".oh-my-zsh",
+    ".nvm",
+    ".pyenv",
+    ".rbenv",
+    ".docker",
+];
+
+/// Heuristically discover `~/.* /skills` and `~/.config/*/skills` directories not yet registered
+/// by any built-in or custom client (and never `~/.heron/skills`).
+pub fn discover_unknown_agents(db: &Db, home: &Path) -> Result<Vec<UnknownAgentCandidate>> {
+    let clients = client::list(db.conn())?;
+    let mut known_paths: Vec<PathBuf> = clients
+        .iter()
+        .flat_map(|c| c.global_paths.iter().map(PathBuf::from))
+        .collect();
+    known_paths.push(home.join(".heron").join("skills"));
+
+    let mut search_bases: Vec<PathBuf> = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(home) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if !p.is_dir() {
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.starts_with('.') && !IGNORED_DOT_DIRS.iter().any(|ignored| *ignored == name) {
+                search_bases.push(p);
+            }
+        }
+    }
+    let config_dir = home.join(".config");
+    if config_dir.is_dir() {
+        if let Ok(entries) = std::fs::read_dir(&config_dir) {
+            for entry in entries.flatten() {
+                let p = entry.path();
+                if p.is_dir() {
+                    search_bases.push(p);
+                }
+            }
+        }
+    }
+
+    let mut out = Vec::new();
+    for base in search_bases {
+        let skills_dir = base.join("skills");
+        if !skills_dir.is_dir() {
+            continue;
+        }
+        if known_paths
+            .iter()
+            .any(|k| heron_platform::paths::same_path_ci(k, &skills_dir))
+        {
+            continue;
+        }
+        let raw_folder = base
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let trimmed = raw_folder.trim_start_matches('.');
+        let Ok(slug) = heron_core::Slug::derive(trimmed, heron_core::SlugPolicy::Lenient) else {
+            continue;
+        };
+        let suggested_id = slug.as_str().to_owned();
+        if suggested_id == "heron" || suggested_id == "custom" {
+            continue;
+        }
+        let skill_count = count_skills_in_dir(&skills_dir);
+        let display_name = title_case_slug(&suggested_id);
+        known_paths.push(skills_dir.clone());
+        out.push(UnknownAgentCandidate {
+            suggested_id,
+            display_name,
+            skills_path: heron_platform::paths::normalize(&skills_dir)
+                .to_string_lossy()
+                .to_string(),
+            skill_count,
+        });
+    }
+    out.sort_by(|a, b| a.display_name.cmp(&b.display_name));
+    Ok(out)
+}
+
+fn count_skills_in_dir(dir: &Path) -> usize {
+    std::fs::read_dir(dir)
+        .ok()
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| {
+            let p = e.path();
+            p.is_dir() && p.join("SKILL.md").is_file()
+        })
+        .count()
+}
+
+fn title_case_slug(slug: &str) -> String {
+    slug.split('-')
+        .filter(|part| !part.is_empty())
+        .map(|part| {
+            let mut chars = part.chars();
+            match chars.next() {
+                Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+                None => String::new(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Register a custom Agent directory (`is_custom = true`) and create its `<id>:global` target.
+pub fn add_custom_client(db: &mut Db, home: &Path, input: CustomClientInput) -> Result<ClientRow> {
+    let display_name = input.display_name.trim().to_owned();
+    if display_name.is_empty() {
+        return Err(heron_core::ErrorCode::SlugInvalid
+            .msg()
+            .with("field", "displayName")
+            .into());
+    }
+    let raw_id = input
+        .id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&display_name);
+    let slug = heron_core::Slug::derive(raw_id, heron_core::SlugPolicy::Lenient)?;
+    let id = slug.as_str().to_owned();
+    if id == "heron" || id == "custom" {
+        return Err(heron_core::ErrorCode::ReservedName
+            .msg()
+            .with("slug", id)
+            .into());
+    }
+    if client::get(db.conn(), &id)?.is_some() {
+        return Err(heron_core::ErrorCode::SlugConflict
+            .msg()
+            .with("slug", id)
+            .into());
+    }
+
+    let resolved = resolve_custom_skills_path(&input.skills_path, home)?;
+    let link_modes = normalize_link_modes(input.link_modes);
+    let row = ClientRow {
+        id: id.clone(),
+        display_name,
+        global_paths: vec![resolved.clone()],
+        project_paths: vec![format!(".{id}/skills")],
+        link_modes,
+        global_commands: vec![],
+        project_commands: vec![],
+        priority: 200,
+        native_scan: None,
+        verified_at: None,
+        verified_by: Some("custom".to_owned()),
+        detected: Some(1),
+        detected_at: None,
+        detect_evidence: vec![],
+        is_custom: true,
+    };
+    let target_row = TargetRow {
+        id: format!("{id}:global"),
+        kind: id.clone(),
+        scope: "global".to_owned(),
+        project_path: None,
+        path: resolved.clone(),
+        enabled: true,
+        is_default: false,
+        discover: "manual".to_owned(),
+    };
+    let now = heron_platform::time::now_rfc3339();
+    let evidence = vec![format!("custom:{resolved}")];
+    db.write(|tx| {
+        client::upsert(tx, &row)?;
+        client::set_presence(tx, &id, Some(true), &now, &evidence)?;
+        target::upsert(tx, &target_row)?;
+        Ok(())
+    })?;
+    client::get(db.conn(), &id)?.ok_or_else(|| {
+        heron_core::ErrorCode::Internal
+            .msg()
+            .with("detail", "custom_client_missing_after_insert")
+            .into()
+    })
+}
+
+/// Update an existing custom Agent's display name, directory, or link modes.
+pub fn update_custom_client(
+    db: &mut Db,
+    home: &Path,
+    id: &str,
+    input: CustomClientInput,
+) -> Result<ClientRow> {
+    let existing = client::get(db.conn(), id)?.ok_or_else(|| {
+        heron_core::ErrorCode::TargetNotFound
+            .msg()
+            .with("target", id.to_owned())
+    })?;
+    if !existing.is_custom {
+        return Err(heron_core::ErrorCode::SafetyRefused
+            .msg()
+            .with("client", id.to_owned())
+            .with("reason", "builtin_client")
+            .into());
+    }
+    let display_name = input.display_name.trim().to_owned();
+    if display_name.is_empty() {
+        return Err(heron_core::ErrorCode::SlugInvalid
+            .msg()
+            .with("field", "displayName")
+            .into());
+    }
+    let resolved = resolve_custom_skills_path(&input.skills_path, home)?;
+    let link_modes = if input.link_modes.is_empty() {
+        existing.link_modes.clone()
+    } else {
+        normalize_link_modes(input.link_modes)
+    };
+    let updated = ClientRow {
+        display_name,
+        global_paths: vec![resolved.clone()],
+        link_modes,
+        ..existing
+    };
+    let target_id = format!("{id}:global");
+    let current_target = target::get(db.conn(), &target_id)?;
+    let target_row = TargetRow {
+        id: target_id,
+        kind: id.to_owned(),
+        scope: "global".to_owned(),
+        project_path: None,
+        path: resolved,
+        enabled: current_target.as_ref().map_or(true, |t| t.enabled),
+        is_default: current_target.as_ref().is_some_and(|t| t.is_default),
+        discover: "manual".to_owned(),
+    };
+    db.write(|tx| {
+        client::upsert(tx, &updated)?;
+        target::upsert(tx, &target_row)?;
+        Ok(())
+    })?;
+    client::get(db.conn(), id)?.ok_or_else(|| {
+        heron_core::ErrorCode::Internal
+            .msg()
+            .with("detail", "custom_client_missing_after_update")
+            .into()
+    })
+}
+
+/// Remove a custom Agent after retracting any Heron-managed projections on its targets.
+/// Refuses to remove built-in clients.
+pub fn remove_custom_client(ctx: &mut crate::Ctx, id: &str) -> Result<()> {
+    let existing = client::get(ctx.db.conn(), id)?.ok_or_else(|| {
+        heron_core::ErrorCode::TargetNotFound
+            .msg()
+            .with("target", id.to_owned())
+    })?;
+    if !existing.is_custom {
+        return Err(heron_core::ErrorCode::SafetyRefused
+            .msg()
+            .with("client", id.to_owned())
+            .with("reason", "builtin_client")
+            .into());
+    }
+    let client_targets: Vec<TargetRow> = target::list(ctx.db.conn())?
+        .into_iter()
+        .filter(|t| t.kind == id)
+        .collect();
+    for t in &client_targets {
+        crate::project::unproject_target(ctx, &t.id)?;
+    }
+    ctx.db.write(|tx| {
+        for t in &client_targets {
+            target::remove(tx, &t.id)?;
+        }
+        client::delete(tx, id)?;
+        Ok(())
+    })?;
+    Ok(())
+}
+
+fn resolve_custom_skills_path(raw: &str, home: &Path) -> Result<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(heron_core::ErrorCode::Internal
+            .msg()
+            .with("detail", "empty_skills_path")
+            .into());
+    }
+    let expanded = heron_platform::probe::expand_platform_path(trimmed, home);
+    let norm = heron_platform::paths::normalize(&expanded);
+    let store = heron_platform::paths::normalize(&home.join(".heron").join("skills"));
+    if heron_platform::paths::is_same_or_inside(&store, &norm) {
+        return Err(heron_core::ErrorCode::SafetyRefused
+            .msg()
+            .with("path", trimmed.to_owned())
+            .with("reason", "store_root")
+            .into());
+    }
+    Ok(norm.to_string_lossy().to_string())
+}
+
+fn normalize_link_modes(modes: Vec<String>) -> Vec<String> {
+    let filtered: Vec<String> = modes
+        .into_iter()
+        .map(|m| m.trim().to_lowercase())
+        .filter(|m| matches!(m.as_str(), "symlink" | "junction" | "copy"))
+        .collect();
+    if filtered.is_empty() {
+        vec![
+            "symlink".to_owned(),
+            "junction".to_owned(),
+            "copy".to_owned(),
+        ]
+    } else {
+        filtered
+    }
 }
 
 #[cfg(test)]

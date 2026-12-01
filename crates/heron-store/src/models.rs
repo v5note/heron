@@ -23,6 +23,9 @@ pub struct ClientRow {
     pub detected_at: Option<String>,
     /// Which signal matched, e.g. `dir:~/.claude`. Shown in the UI to make a misjudgement debuggable.
     pub detect_evidence: Vec<String>,
+    /// True when registered manually (or via unknown-agent onboarding) rather than built-in TOML.
+    #[serde(default)]
+    pub is_custom: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

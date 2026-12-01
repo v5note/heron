@@ -13,6 +13,7 @@ pub mod adopt;
 pub mod clients;
 pub mod context;
 pub mod detect;
+pub mod detected_ops;
 pub mod diff;
 pub mod doctor;
 pub mod favorites;

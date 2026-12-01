@@ -126,22 +126,8 @@ mod tests {
     #[test]
     fn update_rejects_invalid_fields_duplicates_and_missing_id() {
         let (_tmp, mut ctx) = ctx();
-        let first = add(
-            &mut ctx,
-            "First",
-            "https://github.com/o/first",
-            "",
-            None,
-        )
-        .unwrap();
-        let second = add(
-            &mut ctx,
-            "Second",
-            "https://github.com/o/second",
-            "",
-            None,
-        )
-        .unwrap();
+        let first = add(&mut ctx, "First", "https://github.com/o/first", "", None).unwrap();
+        let second = add(&mut ctx, "Second", "https://github.com/o/second", "", None).unwrap();
 
         let empty_name = update(
             &mut ctx,
@@ -157,8 +143,8 @@ mod tests {
             Some("favorite_name_required")
         );
 
-        let bad_url = update(&mut ctx, first.id, "First", "ftp://example.com", "", None)
-            .unwrap_err();
+        let bad_url =
+            update(&mut ctx, first.id, "First", "ftp://example.com", "", None).unwrap_err();
         assert_eq!(
             bad_url.as_msg().params.get("detail").map(String::as_str),
             Some("favorite_url_required")

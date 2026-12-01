@@ -6,9 +6,11 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type {
-  AdoptPlan, ClientRow, ConflictPayload, DetectedMeta, DetectedRow, DiffReport, DiscoveredProject, Drift, FavoriteRow, InstallPlan,
-  InstallPreview, LockFile, MarketInfo, MarketItem, NativeScanStatus, ProjectSkill, ProxyConfig, RemoveOutcome, RemovePlan, ScanReport, SkillRow,
-  StarPrompt, TargetRow, UpgradeCandidate, UpgradeOutcome,
+  AdoptPlan, ClientRow, ConflictPayload, CustomClientInput, DetectedMeta, DetectedPreview,
+  DetectedRow, DiffReport, DiscoveredProject, Drift, FavoriteRow, InstallPlan, InstallPreview,
+  LockFile, MarketInfo, MarketItem, NativeScanStatus, ProjectSkill, ProxyConfig,
+  RemoveDetectedOutcome, RemoveOutcome, RemovePlan, ScanReport, SkillRow, StarPrompt,
+  TargetRow, UnknownAgentCandidate, UpgradeCandidate, UpgradeOutcome,
 } from "./types";
 
 export interface AppError {
@@ -192,6 +194,16 @@ export const api = {
   starNow: () => call<void>("star_now"),
   starSnooze: () => call<void>("star_snooze"),
   starDismiss: () => call<void>("star_dismiss"),
+  /** Discover unrecognized dot-directories under home holding skills not yet managed. */
+  unknownAgentsDiscover: () => call<UnknownAgentCandidate[]>("unknown_agents_discover"),
+  customClientAdd: (input: CustomClientInput) => call<ClientRow>("custom_client_add", { input }),
+  customClientUpdate: (id: string, input: CustomClientInput) =>
+    call<ClientRow>("custom_client_update", { id, input }),
+  customClientRemove: (id: string) => call<void>("custom_client_remove", { id }),
+  detectedPreview: (path: string) => call<DetectedPreview>("detected_preview", { path }),
+  detectedSetState: (path: string, adoptState: "candidate" | "ignored") =>
+    call<void>("detected_set_state", { path, adoptState }),
+  detectedRemoveSafe: (path: string) => call<RemoveDetectedOutcome>("detected_remove_safe", { path }),
   /** (Re)build the tray icon's menu. Calling it again with new labels replaces the menu in place. */
   trayInstall: (items: TrayItem[]) => call<null>("tray_install", { items }),
 };

@@ -336,6 +336,7 @@ mod tests {
                             detected: Some(1),
                             detected_at: None,
                             detect_evidence: vec![],
+                            is_custom: false,
                         },
                     )?;
                     target::upsert(

@@ -497,3 +497,62 @@ pub(crate) fn star_dismiss(state: State<'_, AppState>) -> Result<(), Msg> {
     let mut ctx = state.ctx.lock().unwrap();
     heron_service::star::dismiss(&mut ctx).map_err(err)
 }
+
+#[tauri::command]
+pub(crate) fn unknown_agents_discover(
+    state: State<'_, AppState>,
+) -> Result<Vec<heron_service::clients::UnknownAgentCandidate>, Msg> {
+    let ctx = state.ctx.lock().unwrap();
+    heron_service::clients::discover_unknown_agents(&ctx.db, &state.home).map_err(err)
+}
+
+#[tauri::command]
+pub(crate) fn custom_client_add(
+    state: State<'_, AppState>,
+    input: heron_service::clients::CustomClientInput,
+) -> Result<heron_store::models::ClientRow, Msg> {
+    let mut ctx = state.ctx.lock().unwrap();
+    heron_service::clients::add_custom_client(&mut ctx.db, &state.home, input).map_err(err)
+}
+
+#[tauri::command]
+pub(crate) fn custom_client_update(
+    state: State<'_, AppState>,
+    id: String,
+    input: heron_service::clients::CustomClientInput,
+) -> Result<heron_store::models::ClientRow, Msg> {
+    let mut ctx = state.ctx.lock().unwrap();
+    heron_service::clients::update_custom_client(&mut ctx.db, &state.home, &id, input).map_err(err)
+}
+
+#[tauri::command]
+pub(crate) fn custom_client_remove(state: State<'_, AppState>, id: String) -> Result<(), Msg> {
+    let mut ctx = state.ctx.lock().unwrap();
+    heron_service::clients::remove_custom_client(&mut ctx, &id).map_err(err)
+}
+
+#[tauri::command]
+pub(crate) fn detected_preview(
+    path: String,
+) -> Result<heron_service::detected_ops::DetectedPreview, Msg> {
+    heron_service::detected_ops::preview_detected(&path).map_err(err)
+}
+
+#[tauri::command]
+pub(crate) fn detected_set_state(
+    state: State<'_, AppState>,
+    path: String,
+    adopt_state: String,
+) -> Result<(), Msg> {
+    let mut ctx = state.ctx.lock().unwrap();
+    heron_service::detected_ops::set_detected_state(&mut ctx, &path, &adopt_state).map_err(err)
+}
+
+#[tauri::command]
+pub(crate) fn detected_remove_safe(
+    state: State<'_, AppState>,
+    path: String,
+) -> Result<heron_service::detected_ops::RemoveDetectedOutcome, Msg> {
+    let mut ctx = state.ctx.lock().unwrap();
+    heron_service::detected_ops::remove_detected_safe(&mut ctx, &path).map_err(err)
+}

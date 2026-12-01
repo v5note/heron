@@ -60,12 +60,36 @@ impl serde::Serialize for Hash {
     }
 }
 
+/// Bookkeeping file written inside Copy projections so scanners recognize them even without DB state.
+pub const PROJECTION_MARKER_FILE: &str = ".heron-projection.json";
+
+/// Metadata stored in [`PROJECTION_MARKER_FILE`] inside managed Copy projections.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ProjectionMarker {
+    pub managed_by: String,
+    pub slug: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_hash: Option<String>,
+    pub mode: String,
+}
+
+impl ProjectionMarker {
+    pub fn parse(bytes: &[u8]) -> Option<Self> {
+        serde_json::from_slice::<Self>(bytes).ok()
+    }
+
+    pub fn to_json_pretty(&self) -> Result<Vec<u8>, serde_json::Error> {
+        serde_json::to_vec_pretty(self)
+    }
+}
+
 /// Files and directories that never contribute to a fingerprint.
 pub const HASH_IGNORED_NAMES: &[&str] = &[
     ".git",
     // Heron's own bookkeeping (written when a skill is adopted); it must never change identity.
     ".gitignore",
     "heron.skill.json",
+    PROJECTION_MARKER_FILE,
     ".heron",
     "desktop.ini",
     ".DS_Store",
@@ -160,6 +184,7 @@ mod tests {
         assert!(is_ignored(".git/config"));
         assert!(is_ignored("sub/.DS_Store"));
         assert!(is_ignored("heron.skill.json"));
+        assert!(is_ignored(PROJECTION_MARKER_FILE));
         // Heron's own bookkeeping must never change a skill's identity.
         assert!(is_ignored(".gitignore"));
         assert!(!is_ignored("SKILL.md"));

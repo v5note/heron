@@ -4,8 +4,10 @@ import { defineStore } from "pinia";
 import { api, onEvent, type AdoptResult, type AppError, type CancelAck, type StartAck } from "../api";
 import { readAutostart, writeAutostart } from "../api/autostart";
 import type {
-  ClientRow, DetectedRow, DoctorDone, DoctorProgress, DoctorReport, FavoriteRow, MarketInfo, Msg, ScanPhase, ScanProgress,
-  SkillRow, StarPrompt, TargetRow, UpgradeCandidate, UpgradeOutcome, VerifyDone, VerifyProgress, VisibilityReport,
+  ClientRow, CustomClientInput, DetectedRow, DoctorDone, DoctorProgress, DoctorReport,
+  FavoriteRow, MarketInfo, Msg, ScanPhase, ScanProgress, SkillRow, StarPrompt, TargetRow,
+  UnknownAgentCandidate, UpgradeCandidate, UpgradeOutcome, VerifyDone, VerifyProgress,
+  VisibilityReport,
 } from "../api/types";
 import { messageFor } from "../i18n";
 import {
@@ -137,6 +139,7 @@ const runWatchdogs: Record<RunKey, number | undefined> = { verify: undefined, do
 // than once (every view guards on `ready`, but App.vue calls it unconditionally on mount), and a
 // machine-wide walk should start exactly once at boot — not again on each re-init.
 let bootScanDone = false;
+let initInFlight: Promise<void> | null = null;
 
 function initialScan(): ScanTask {
   return {
@@ -288,6 +291,9 @@ export const useAppStore = defineStore("app", {
     systemIsDark: systemPrefersDark(),
     busy: false,
     ready: false,
+    booting: true,
+    bootDone: 0,
+    bootTotal: 9,
     git: null as { version: string } | null,
     platform: "",
     /** The real home directory, only for the display-side `~` abbreviation (utils/paths). */
@@ -303,6 +309,10 @@ export const useAppStore = defineStore("app", {
     detected: [] as DetectedRow[],
     targets: [] as TargetRow[],
     clients: [] as ClientRow[],
+    unknownAgents: [] as UnknownAgentCandidate[],
+    selectedGraphNode: null as { type: "agent" | "skill"; id: string } | null,
+    customAgentModalOpen: false,
+    batchAdoptModalOpen: false,
     visibility: [] as VisibilityReport[],
     upgrades: [] as UpgradeCandidate[],
     /** Whether `outdated_list` has answered at least once. An empty `upgrades` means either "no
@@ -409,11 +419,15 @@ export const useAppStore = defineStore("app", {
     },
   },
   actions: {
-    /** Write both axes onto <html>; every token block in style.css keys off this pair. */
+    /** Write theme, light/dark, and OS platform onto <html>; style.css keys off these. */
     applyAppearance() {
       const root = document.documentElement;
       root.setAttribute("data-theme", this.theme);
       root.setAttribute("data-color-mode", this.mode);
+      const isWin = this.platform
+        ? this.platform === "windows"
+        : typeof navigator !== "undefined" && /win/i.test(navigator.platform || navigator.userAgent);
+      root.setAttribute("data-platform", isWin ? "windows" : "macos");
     },
     setTheme(theme: ThemeId) {
       this.theme = theme;
@@ -531,31 +545,69 @@ export const useAppStore = defineStore("app", {
       this.toast(err.code === "E_NO_HOST" ? "warn" : "error", text);
     },
     async init() {
-      this.watchSystemTheme();
-      this.applyAppearance();
+      if (initInFlight) return initInFlight;
+      initInFlight = (async () => {
+        this.booting = true;
+        this.bootDone = 0;
+        this.bootTotal = 9;
+        this.watchSystemTheme();
+        this.applyAppearance();
+        try {
+          try {
+            const pre = await api.preflight();
+            this.git = pre.git;
+            this.platform = pre.platform;
+            this.home = pre.home;
+            this.applyAppearance();
+          } catch (e) {
+            this.fail(e);
+          }
+          await this.syncAutostart();
+          this.bootDone = 1;
+          this.ready = true;
+          await this.refreshAll(true);
+        } finally {
+          this.booting = false;
+          initInFlight = null;
+        }
+        // star 引导卡的状态与代理等设置一样，来自本地库；读一次即可，之后由扫描完成事件触发。
+        void this.starLoad();
+        // 打开时自动扫描: kick off a machine-wide pass once per session so the inventory reflects
+        // what is on disk the moment the app opens. Fire-and-forget: boot must not wait on a walk
+        // that can run for minutes; progress and the auto-doctor follow-up both ride the scan events.
+        if (this.autoScan && !bootScanDone) {
+          bootScanDone = true;
+          void this.startScan();
+        }
+      })();
+      return initInFlight;
+    },
+    async refreshAll(trackBoot = false) {
+      const track = <T>(p: Promise<T>): Promise<T> =>
+        trackBoot ? p.finally(() => { this.bootDone++; }) : p;
+      await Promise.all([
+        track(this.loadSkills()),
+        track(this.loadDetected()),
+        track(this.loadTargets()),
+        track(this.loadClients()),
+        track(this.loadUnknownAgents()),
+        track(this.loadFavorites()),
+        track(this.loadMarkets()),
+        track(this.verify()),
+      ]);
+    },
+    async loadUnknownAgents() {
       try {
-        const pre = await api.preflight();
-        this.git = pre.git;
-        this.platform = pre.platform;
-        this.home = pre.home;
-      } catch (e) {
-        this.fail(e);
-      }
-      await this.syncAutostart();
-      this.ready = true;
-      await this.refreshAll();
-      // star 引导卡的状态与代理等设置一样，来自本地库；读一次即可，之后由扫描完成事件触发。
-      void this.starLoad();
-      // 打开时自动扫描: kick off a machine-wide pass once per session so the inventory reflects
-      // what is on disk the moment the app opens. Fire-and-forget: boot must not wait on a walk
-      // that can run for minutes; progress and the auto-doctor follow-up both ride the scan events.
-      if (this.autoScan && !bootScanDone) {
-        bootScanDone = true;
-        void this.startScan();
+        this.unknownAgents = await api.unknownAgentsDiscover();
+      } catch {
+        this.unknownAgents = [];
       }
     },
-    async refreshAll() {
-      await Promise.all([this.loadSkills(), this.loadDetected(), this.loadTargets(), this.loadClients(), this.loadFavorites(), this.loadMarkets(), this.verify()]);
+    selectGraphAgent(id: string) {
+      this.selectedGraphNode = { type: "agent", id };
+    },
+    selectGraphSkill(slug: string) {
+      this.selectedGraphNode = { type: "skill", id: slug };
     },
     async loadMarkets() {
       try {
@@ -864,6 +916,7 @@ export const useAppStore = defineStore("app", {
         // target grid after a scan, so the first finished pass has to land them here.
         void this.loadClients();
         void this.loadTargets();
+        void this.loadUnknownAgents();
         // 扫描完成后自动体检: the fresh inventory a just-finished scan wrote is exactly what a
         // check-up needs, so run one now when the setting is on. It is a job with its own `doctorRun`
         // state, so nothing here waits for it and the 体检 controls show it running exactly as if the
@@ -1051,6 +1104,85 @@ export const useAppStore = defineStore("app", {
     },
     async cancelDoctor(): Promise<void> {
       return this.cancelRun("doctor", api.doctorCancel);
+    },
+    async addCustomAgent(input: CustomClientInput): Promise<ClientRow | null> {
+      this.busy = true;
+      try {
+        const created = await api.customClientAdd(input);
+        await Promise.all([this.loadClients(), this.loadTargets(), this.loadUnknownAgents()]);
+        this.selectedGraphNode = { type: "agent", id: created.id };
+        this.toast("ok", messageFor("agents.toastAdded", { name: created.display_name }));
+        return created;
+      } catch (e) {
+        this.fail(e);
+        return null;
+      } finally {
+        this.busy = false;
+      }
+    },
+    async updateCustomAgent(id: string, input: CustomClientInput): Promise<ClientRow | null> {
+      this.busy = true;
+      try {
+        const updated = await api.customClientUpdate(id, input);
+        await Promise.all([this.loadClients(), this.loadTargets(), this.loadUnknownAgents()]);
+        this.toast("ok", messageFor("agents.toastUpdated", { name: updated.display_name }));
+        return updated;
+      } catch (e) {
+        this.fail(e);
+        return null;
+      } finally {
+        this.busy = false;
+      }
+    },
+    async removeCustomAgent(id: string): Promise<boolean> {
+      this.busy = true;
+      try {
+        await api.customClientRemove(id);
+        if (this.selectedGraphNode?.type === "agent" && this.selectedGraphNode.id === id) {
+          this.selectedGraphNode = null;
+        }
+        await this.refreshAll();
+        this.toast("ok", messageFor("agents.toastRemoved"));
+        return true;
+      } catch (e) {
+        this.fail(e);
+        return false;
+      } finally {
+        this.busy = false;
+      }
+    },
+    async ignoreDetected(path: string) {
+      try {
+        await api.detectedSetState(path, "ignored");
+        await this.loadDetected();
+        this.toast("ok", messageFor("graph.toastIgnored"));
+      } catch (e) {
+        this.fail(e);
+      }
+    },
+    async restoreDetected(path: string) {
+      try {
+        await api.detectedSetState(path, "candidate");
+        await this.loadDetected();
+        this.toast("ok", messageFor("graph.toastRestored"));
+      } catch (e) {
+        this.fail(e);
+      }
+    },
+    async removeDetectedSafe(path: string) {
+      this.busy = true;
+      try {
+        const out = await api.detectedRemoveSafe(path);
+        await this.loadDetected();
+        const key = out.action === "unlinked" ? "graph.toastUnlinked" : "graph.toastTrashed";
+        this.toast("ok", messageFor(key));
+        return out;
+      } catch (e) {
+        this.fail(e);
+        return null;
+      } finally {
+        this.busy = false;
+      }
     },
   },
 });

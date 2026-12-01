@@ -62,17 +62,23 @@ pub struct Presence {
 /// What the probing environment means on this platform.
 #[derive(Debug, Clone)]
 pub struct DetectOptions {
+    /// Active OS family tag: `"macos"`, `"windows"`, or `"linux"`.
+    pub os: &'static str,
     /// Whether `.app` bundles are a thing here. Where they are not, the `apps` family is
     /// **skipped**, not failed: a Linux user must not be told Cursor is missing because there is no
     /// bundle to find, and if that client only declared `apps`, the honest answer is "unknown".
     pub supports_app_bundles: bool,
+    /// Whether Windows GUI application installs under Program Files / LocalAppData should be probed.
+    pub supports_windows_apps: bool,
 }
 
-#[allow(clippy::derivable_impls)] // `cfg!(target_os = "macos")` is `false` on Linux/Windows, but `true` on macOS.
+#[allow(clippy::derivable_impls)] // platform tags vary across macOS/Windows/Linux targets
 impl Default for DetectOptions {
     fn default() -> Self {
         Self {
+            os: heron_platform::probe::os_family_tag(),
             supports_app_bundles: cfg!(target_os = "macos"),
+            supports_windows_apps: cfg!(target_os = "windows"),
         }
     }
 }
@@ -140,17 +146,30 @@ fn probe_one(c: &ClientToml, home: &Path, m: &dyn Machine, o: &DetectOptions) ->
     let mut checked = false;
 
     // 1. Directories: free, and the primary signal for a CLI that keeps its state under home.
-    for raw in &rules.dirs {
+    let os_dirs: &[String] = match o.os {
+        "macos" => &rules.dirs_macos,
+        "windows" => &rules.dirs_windows,
+        _ => &rules.dirs_linux,
+    };
+    for raw in rules.dirs.iter().chain(os_dirs.iter()) {
         checked = true;
         if m.is_dir(&resolve(raw, home)) {
             return hit(c, format!("dir:{raw}"));
         }
     }
 
-    // 2. Application bundles: the only signal a GUI-only vendor can offer.
+    // 2. Application bundles / Windows installers: the only signal a GUI-only vendor can offer.
     if o.supports_app_bundles && !rules.apps.is_empty() {
         checked = true;
         for app in &rules.apps {
+            if m.app_exists(app) {
+                return hit(c, format!("app:{app}"));
+            }
+        }
+    }
+    if o.supports_windows_apps && !rules.apps_windows.is_empty() {
+        checked = true;
+        for app in &rules.apps_windows {
             if m.app_exists(app) {
                 return hit(c, format!("app:{app}"));
             }
@@ -200,13 +219,7 @@ fn hit(c: &ClientToml, evidence: String) -> Presence {
 /// literally, so an absolute path means exactly what it says. `~otheruser` is not supported: no
 /// client matrix entry has a reason to point at somebody else's home, so it stays literal.
 fn resolve(raw: &str, home: &Path) -> PathBuf {
-    if raw == "~" {
-        return home.to_path_buf();
-    }
-    if let Some(rest) = raw.strip_prefix("~/").or_else(|| raw.strip_prefix("~\\")) {
-        return home.join(rest.replace('\\', "/"));
-    }
-    PathBuf::from(raw)
+    heron_platform::probe::expand_platform_path(raw, home)
 }
 
 /// The production [`Machine`]: the real filesystem and real processes.
@@ -218,7 +231,10 @@ impl Machine for RealMachine {
     }
 
     fn app_exists(&self, name: &str) -> bool {
-        app_dirs().into_iter().any(|dir| dir.join(name).exists())
+        let home = heron_platform::paths::expand_tilde("~");
+        heron_platform::probe::app_install_dirs(&home)
+            .into_iter()
+            .any(|dir| dir.join(name).exists())
     }
 
     fn cli_version(&self, bin: &str, args: &[&str], timeout: Duration) -> Option<String> {
@@ -228,15 +244,6 @@ impl Machine for RealMachine {
     fn now(&self) -> String {
         heron_platform::time::now_rfc3339()
     }
-}
-
-/// Where macOS keeps applications: the system one, and the per-user one Xcode/Homebrew/Caskroom
-/// and many installers use.
-fn app_dirs() -> Vec<PathBuf> {
-    vec![
-        PathBuf::from("/Applications"),
-        heron_platform::paths::expand_tilde("~/Applications"),
-    ]
 }
 
 #[cfg(test)]
@@ -312,8 +319,14 @@ mod tests {
 
     fn macos() -> DetectOptions {
         DetectOptions {
+            os: "macos",
             supports_app_bundles: true,
+            supports_windows_apps: false,
         }
+    }
+
+    fn empty_rules() -> DetectToml {
+        DetectToml::default()
     }
 
     fn home() -> PathBuf {
@@ -330,6 +343,7 @@ mod tests {
                 args: vec!["--version".into()],
                 timeout_ms: None,
             }],
+            ..empty_rules()
         };
         let m = Fake {
             dirs: vec!["/home/u/.claude"],
@@ -365,6 +379,7 @@ mod tests {
                 args: vec![],
                 timeout_ms: Some(250),
             }],
+            ..empty_rules()
         };
         let m = Fake::empty();
         let d = run(&[client("cursor", Some(rules))], &home(), &m, &macos());
@@ -390,6 +405,7 @@ mod tests {
                 args: vec!["--version".into()],
                 timeout_ms: None,
             }],
+            ..empty_rules()
         };
         let m = Fake {
             bins: vec!["grok"],
@@ -424,6 +440,7 @@ mod tests {
             dirs: vec![],
             apps: vec!["Cursor.app".into()],
             commands: vec![],
+            ..empty_rules()
         };
         let m = Fake {
             apps: vec!["Cursor.app"],
@@ -431,7 +448,9 @@ mod tests {
         };
         // Linux: no bundle to find is not evidence of an absent client.
         let linux = DetectOptions {
+            os: "linux",
             supports_app_bundles: false,
+            supports_windows_apps: false,
         };
         let d = run(
             &[client("cursor", Some(rules.clone()))],
@@ -461,6 +480,7 @@ mod tests {
             ],
             apps: vec![],
             commands: vec![],
+            ..empty_rules()
         };
         // Only the absolute entry exists, so all three rules are tried before the short-circuit.
         let m = Fake {
@@ -521,6 +541,7 @@ mod tests {
                 args: vec![],
                 timeout_ms: None,
             }],
+            ..empty_rules()
         };
         let cap = CaptureArgs {
             seen: RefCell::new(vec![]),

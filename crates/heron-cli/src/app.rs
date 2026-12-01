@@ -686,6 +686,7 @@ fn cmd_targets(ctx: &Ctx, json: bool) -> Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn cmd_install(
     ctx: &mut Ctx,
     input: String,
@@ -826,7 +827,16 @@ fn cmd_install_many(
     if scout.candidates.is_empty() {
         // Nothing to enumerate: let the single path report the real cause (a repository with no
         // skills, an unreadable catalog) instead of paraphrasing it here.
-        return cmd_install(ctx, input, ref_override, Vec::new(), false, None, dry_run, json);
+        return cmd_install(
+            ctx,
+            input,
+            ref_override,
+            Vec::new(),
+            false,
+            None,
+            dry_run,
+            json,
+        );
     }
     let planned: Vec<Planned> = if all {
         let liftable = scout.candidates.iter().filter(|c| !c.whole_repo).count();
@@ -881,7 +891,11 @@ fn cmd_install_many(
                 Some(c) => Planned {
                     path: c.path.clone(),
                     slug: c.slug.clone(),
-                    skip: if c.existing { Some("already_installed") } else { None },
+                    skip: if c.existing {
+                        Some("already_installed")
+                    } else {
+                        None
+                    },
                 },
                 None => Planned {
                     path: (*p).to_owned(),
@@ -915,19 +929,23 @@ fn cmd_install_many(
             );
         } else {
             println!("source   {}", heron_source::url::describe(&scout.source));
-            println!(
-                "commit   {}",
-                &scout.commit[..8.min(scout.commit.len())]
-            );
+            println!("commit   {}", &scout.commit[..8.min(scout.commit.len())]);
             println!("skills   {} from this repository:", planned.len());
             for row in &planned {
-                let name = if row.slug.is_empty() { "(derived)" } else { row.slug.as_str() };
+                let name = if row.slug.is_empty() {
+                    "(derived)"
+                } else {
+                    row.slug.as_str()
+                };
                 match row.skip {
                     Some(reason) => println!("  skip  {name:<24} {} [{reason}]", row.path),
                     None => println!("  take  {name:<24} {}", row.path),
                 }
             }
-            if planned.iter().any(|r| r.skip == Some("needs_whole_repository")) {
+            if planned
+                .iter()
+                .any(|r| r.skip == Some("needs_whole_repository"))
+            {
                 println!();
                 println!("  skipped rows need the whole repository; install one of them alone");
             }
@@ -987,7 +1005,11 @@ fn cmd_install_many(
                 "skipped   {} [{}] {}",
                 row.path,
                 row.reason,
-                if row.slug.is_empty() { &row.path } else { &row.slug }
+                if row.slug.is_empty() {
+                    &row.path
+                } else {
+                    &row.slug
+                }
             );
         }
         for row in &failed {

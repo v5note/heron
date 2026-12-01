@@ -142,3 +142,9 @@ pub fn get(conn: &rusqlite::Connection, path: &str) -> Result<Option<DetectedRow
     .optional()
     .map_err(sql_err)
 }
+
+pub fn delete(tx: &WriteTx<'_>, path: &str) -> Result<usize> {
+    tx.conn()
+        .execute("DELETE FROM detected WHERE path = ?1", [path])
+        .map_err(sql_err)
+}

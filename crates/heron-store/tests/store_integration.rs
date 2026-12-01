@@ -46,6 +46,7 @@ fn seed_client(tx: &heron_store::WriteTx<'_>, id: &str) -> heron_core::Result<()
             detected: None,
             detected_at: None,
             detect_evidence: vec![],
+            is_custom: false,
         },
     )
 }
@@ -71,10 +72,7 @@ fn migration_creates_schema_at_expected_version() {
         .pragma_query_value(None, "user_version", |r| r.get(0))
         .unwrap();
     assert_eq!(version, SCHEMA_VERSION);
-    assert_eq!(
-        version, 6,
-        "0001_init + 0002_client_commands + 0003_skill_storage + 0004_favorite + 0005_client_presence + 0006_skill_subpath"
-    );
+    assert_eq!(version, 7, "0001_init .. 0007_custom_clients");
     assert!(db.integrity_ok());
 }
 
@@ -99,6 +97,7 @@ fn client_presence_writes_have_their_own_path() {
         detected: Some(1),
         detected_at: Some("2026-01-01T00:00:00.000Z".to_owned()),
         detect_evidence: vec!["dir:~/.claude".to_owned()],
+        is_custom: false,
     };
     db.write(|tx| heron_store::repos::client::upsert(tx, &seed))
         .unwrap();

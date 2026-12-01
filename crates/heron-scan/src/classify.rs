@@ -1,8 +1,10 @@
 //! Deciding *what* a hit is: which client location it lives in, which project, and whether
 //! it is a skill, a legacy command file or a nested-suspect (design §5.1, D8, D9).
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
+use heron_core::hash::{ProjectionMarker, PROJECTION_MARKER_FILE};
 use heron_core::{Slug, SlugPolicy};
 use serde::Serialize;
 
@@ -75,6 +77,9 @@ pub struct Classifier {
     /// Heron's store (`~/.heron/skills`): the single place managed content lives. A scanned link
     /// that resolves into it reaches content the library already owns.
     store_root: Option<PathBuf>,
+    /// Fingerprints of skills managed in the store, used as fallback to suppress copied
+    /// projections even when DB rows or `.heron-projection.json` are missing.
+    store_hashes: HashSet<String>,
     /// The directory names a client owns, e.g. `.claude`. Derived from the declared locations
     /// instead of being listed here, so a client added to the matrix is covered by nested-suspect
     /// detection on the same day it is added to the scan.
@@ -142,6 +147,7 @@ impl Classifier {
             projects,
             projections: Vec::new(),
             store_root: None,
+            store_hashes: HashSet::new(),
             client_dirs,
         }
     }
@@ -167,6 +173,37 @@ impl Classifier {
         let resolved = std::fs::canonicalize(&store_root).unwrap_or(store_root);
         self.store_root = Some(heron_platform::paths::normalize(&resolved));
         self
+    }
+
+    /// Supply normalized fingerprints (`blake3:...`) of managed store skills so copied
+    /// projections are recognized even without a database row or marker file.
+    pub fn with_store_hashes(mut self, hashes: HashSet<String>) -> Self {
+        self.store_hashes = hashes;
+        self
+    }
+
+    /// True when `dir` carries Heron's `.heron-projection.json` bookkeeping marker.
+    pub fn has_projection_marker(dir: &Path) -> bool {
+        let marker_path = dir.join(PROJECTION_MARKER_FILE);
+        let Ok(bytes) = std::fs::read(marker_path) else {
+            return false;
+        };
+        ProjectionMarker::parse(&bytes).is_some_and(|m| m.managed_by == "heron")
+    }
+
+    /// True when `dir` is a copied projection from Heron's store (via marker or Blake3 hash).
+    pub fn is_managed_copy(&self, dir: &Path) -> bool {
+        if Self::has_projection_marker(dir) {
+            return true;
+        }
+        if !self.store_hashes.is_empty() {
+            if let Ok(hash) = crate::fingerprint::fingerprint_default(dir) {
+                if self.store_hashes.contains(hash.as_str()) {
+                    return true;
+                }
+            }
+        }
+        false
     }
 
     /// True when a resolved skill directory is content the library owns: the store itself, or
@@ -198,6 +235,10 @@ impl Classifier {
             .iter()
             .any(|p| heron_platform::paths::same_path_ci(p, &dir))
         {
+            return None;
+        }
+
+        if !is_command_file && self.is_managed_copy(&dir) {
             return None;
         }
 
@@ -591,5 +632,50 @@ mod tests {
         }
         // A directory no client declared is an ordinary nested skill tree, not a suspect.
         assert!(!suspect("vendor"));
+    }
+
+    #[test]
+    fn copy_marker_and_store_hash_suppress_discovery() {
+        let tmp = tempfile::tempdir().unwrap();
+        let claude_skills = tmp.path().join(".claude/skills");
+        let marked_dir = claude_skills.join("alpha");
+        let hashed_dir = claude_skills.join("beta");
+        let fresh_dir = claude_skills.join("gamma");
+        for (dir, body) in [
+            (&marked_dir, "---\nname: alpha\n---\nalpha"),
+            (&hashed_dir, "---\nname: beta\n---\nbeta"),
+            (&fresh_dir, "---\nname: gamma\n---\ngamma"),
+        ] {
+            std::fs::create_dir_all(dir).unwrap();
+            std::fs::write(dir.join("SKILL.md"), body).unwrap();
+        }
+        let marker = ProjectionMarker {
+            managed_by: "heron".to_owned(),
+            slug: "alpha".to_owned(),
+            source_hash: None,
+            mode: "copy".to_owned(),
+        };
+        std::fs::write(
+            marked_dir.join(PROJECTION_MARKER_FILE),
+            marker.to_json_pretty().unwrap(),
+        )
+        .unwrap();
+
+        let beta_hash = crate::fingerprint::fingerprint_default(&hashed_dir)
+            .unwrap()
+            .as_str()
+            .to_owned();
+        let c = Classifier::new(
+            vec![ClientSpec {
+                global_paths: vec![claude_skills],
+                ..spec()
+            }],
+            vec![],
+        )
+        .with_store_hashes(HashSet::from([beta_hash]));
+
+        assert!(c.classify(&marked_dir.join("SKILL.md"), false).is_none());
+        assert!(c.classify(&hashed_dir.join("SKILL.md"), false).is_none());
+        assert!(c.classify(&fresh_dir.join("SKILL.md"), false).is_some());
     }
 }

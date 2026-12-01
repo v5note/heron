@@ -1,633 +1,1270 @@
 <script setup lang="ts">
-// 概览回答一个问题：现在需要我决定什么。左列「决定队列」按严重度排开每一件事并把人带到能处理它的
-// 页面，右列「系统读数」是一台仪器面板（三个大数 + root 刻度计 + 投影条块），下面才是落点卡片。
-// 每个数字都来自 store：扫描期间的实时计数是 walk 真走出来的（scanProgress → scan.found、
-// scanHit → detected），拿不到的计数一律显示 0 或「未被扫描」，页面不编造活动日志。
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import { useRouter } from "vue-router";
-import ActionPill from "../components/ActionPill.vue";
 import AppIcon from "../components/AppIcon.vue";
-import PageHeader from "../components/PageHeader.vue";
-import ScanPill from "../components/ScanPill.vue";
-import ScanStatusLine from "../components/ScanStatusLine.vue";
+import CustomAgentModal from "../components/CustomAgentModal.vue";
+import DetectedPreviewModal from "../components/DetectedPreviewModal.vue";
 import { api } from "../api";
+import type { ClientRow, DetectedPreview, DetectedRow, SkillRow } from "../api/types";
+import { messageFor } from "../i18n";
+import { useAppStore } from "../stores/app";
 import { clientColor, clientIcon } from "../utils/clients";
 import { displayPath } from "../utils/paths";
-import { useAppStore } from "../stores/app";
-
-/** 队列里的一行：tone 决定排序与 chip 颜色，ctx 是那一行 mono 副证（路径、分布、名字）。 */
-interface QueueItem {
-  key: string;
-  tone: "bad" | "warn";
-  chip: string;
-  main: string;
-  ctx: string;
-  action: string;
-  to: string;
-}
 
 const store = useAppStore();
-const router = useRouter();
 const { t } = useI18n();
 
-onMounted(() => {
-  if (!store.ready) void store.init();
-  // Both reads below are expensive (the doctor hashes every managed directory, the upgrade sweep
-  // fetches every source and diffs every skill), so they run once per session — the same guard the
-  // doctor already had. A deliberate refresh lives on 更新 / 体检 pages.
-  if (!store.doctor) void store.runDoctor();
-  if (!store.upgradesLoaded) void store.loadUpgrades();
-});
+const boardRef = ref<HTMLElement | null>(null);
+const leftScrollRef = ref<HTMLElement | null>(null);
+const rightScrollRef = ref<HTMLElement | null>(null);
 
-function go(to: string) {
-  void router.push(to);
+const skillSearch = ref("");
+const connectedOnly = ref(false);
+const focusOnly = ref(false);
+const showAbsent = ref(false);
+const busyKey = ref<string | null>(null);
+
+// Preferred projection mode per Agent when enabling new skills from Inspector.
+const agentModes = reactive<Record<string, "symlink" | "copy">>({});
+
+// Overflow `···` menu state + cached preview entry kinds.
+const openMenuPath = ref<string | null>(null);
+const previewCache = reactive<Record<string, DetectedPreview>>({});
+const previewModalPath = ref<string | null>(null);
+const previewModalTitle = ref<string>("");
+
+// Custom Agent edit / unknown prefill modal state.
+const modalOpen = ref(false);
+const modalEditClient = ref<ClientRow | null>(null);
+const modalPrefill = ref<{ id?: string; name: string; path: string } | null>(null);
+
+// Computed SVG paths + off-screen overflow counters.
+interface EdgeLine {
+  key: string;
+  d: string;
+  color: string;
+  mode: "symlink" | "copy";
+  active: boolean;
+  dimmed: boolean;
+  broken: boolean;
 }
+const edges = ref<EdgeLine[]>([]);
+const leftUpCount = ref(0);
+const leftDownCount = ref(0);
+const rightUpCount = ref(0);
+const rightDownCount = ref(0);
 
-/** 体检 pill 的结果尾巴：跑完 1.8s 内说结果，之后回到原来的标签。 */
-const doctorResult = computed(() => {
-  const run = store.doctorRun;
-  if (run.failed) return t("doctor.failed");
-  if (!run.flash) return "";
-  return run.flash.kind === "done" ? t("doctor.result", { n: run.flash.findings }) : t("doctor.canceledShort");
-});
+let rafId: number | null = null;
+let resizeObserver: ResizeObserver | null = null;
 
-/* ---------------- 决定队列 ---------------- */
-
-/** 落点 id 是 `${kind}:${scope}`，队列文案要的是客户端本身。 */
-function clientOf(targetId: string): string {
-  return targetId.split(":")[0] || targetId;
-}
-
-const brokenProjections = computed(() => store.visibility.filter((v) => v.visibility.state === "broken"));
-const conflicts = computed(() => store.upgrades.filter((u) => u.state === "diverged"));
-const upgradable = computed(() => store.upgradable.filter((u) => u.state !== "diverged"));
-const frontmatterIssues = computed(() => store.unmanaged.filter((d) => d.frontmatter_ok === false));
-
-/** 未纳管清单在客户端上的分布，替掉原型里那句写死的「6 个根 · 样例」。 */
-function clientSpread(rows: { client_id: string | null }[]): string {
-  const counts = new Map<string, number>();
-  for (const row of rows) {
-    const id = row.client_id || "other";
-    counts.set(id, (counts.get(id) ?? 0) + 1);
-  }
-  return [...counts.entries()]
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, 3)
-    .map(([id, n]) => `${id === "other" ? t("discover.otherClient") : id} ${n}`)
-    .join(" · ");
-}
-
-function names(items: { slug: string }[]): string {
-  return items
-    .slice(0, 3)
-    .map((item) => item.slug)
-    .join(" · ");
-}
-
-const queue = computed<QueueItem[]>(() => {
-  const items: QueueItem[] = [];
-  const broken = brokenProjections.value;
-  if (broken.length) {
-    const head = broken[0];
-    items.push({
-      key: "broken",
-      tone: "bad",
-      chip: t("overview.queue.chipBroken"),
-      main: t("overview.queue.brokenMain", { client: clientOf(head.target_id), slug: head.slug }),
-      ctx:
-        broken.length > 1
-          ? t("overview.queue.brokenMore", { path: displayPath(head.path, store.home), n: broken.length - 1 })
-          : t("overview.queue.brokenMissing", { path: displayPath(head.path, store.home) }),
-      action: t("nav.doctor"),
-      to: "/doctor",
-    });
-  }
-  if (store.unmanaged.length) {
-    items.push({
-      key: "unmanaged",
-      tone: "warn",
-      chip: t("overview.queue.chipUnmanaged"),
-      // 扫描中这一行跟着增量往上跳：detected 每落一条，unmanaged 就重算一次。
-      main: t("overview.queue.unmanaged", { n: store.unmanaged.length }),
-      ctx: clientSpread(store.unmanaged),
-      action: t("nav.discover"),
-      to: "/discover",
-    });
-  }
-  if (conflicts.value.length) {
-    items.push({
-      key: "conflict",
-      tone: "warn",
-      chip: t("overview.queue.chipConflict"),
-      main: t("overview.queue.conflict", { n: conflicts.value.length }),
-      ctx: names(conflicts.value),
-      action: t("nav.upgrades"),
-      to: "/upgrades",
-    });
-  }
-  if (upgradable.value.length) {
-    items.push({
-      key: "upgrade",
-      tone: "warn",
-      chip: t("overview.queue.chipUpgrade"),
-      main: t("overview.queue.upgrade", { n: upgradable.value.length }),
-      ctx: names(upgradable.value),
-      action: t("nav.upgrades"),
-      to: "/upgrades",
-    });
-  }
-  if (frontmatterIssues.value.length) {
-    items.push({
-      key: "frontmatter",
-      tone: "warn",
-      chip: t("overview.queue.chipFrontmatter"),
-      main: t("overview.queue.frontmatter", { n: frontmatterIssues.value.length }),
-      ctx: frontmatterIssues.value
-        .slice(0, 2)
-        .map((d) => displayPath(d.path, store.home))
-        .join(" · "),
-      action: t("nav.discover"),
-      to: "/discover",
-    });
-  }
-  return items;
-});
-
-/* ---------------- 系统读数 ---------------- */
-
-const projections = computed(() => store.visibility.length);
-const live = computed(() => store.visibility.filter((v) => v.visibility.state === "visible").length);
-const liveRatio = computed(() => (projections.value ? Math.round((live.value / projections.value) * 100) : 0));
-// Counted the way the grid greys cards out: a disabled or absent-client target does not belong
-// in the 启用落点 readout either, so both use the one `isLiveTarget` rule instead of `enabled` alone.
-const enabledTargets = computed(() => store.targets.filter((target) => store.isLiveTarget(target)));
-const attentionRatio = computed(() =>
-  projections.value ? ((store.hiddenCount + store.brokenLinks) / projections.value) * 100 : 0,
+// Active agents (detected or unknown/null before first probe or custom); absent built-ins fold away.
+const activeAgents = computed(() =>
+  store.clients.filter((c) => c.detected !== 0 || c.is_custom),
+);
+const absentAgents = computed(() =>
+  store.clients.filter((c) => c.detected === 0 && !c.is_custom),
 );
 
-/** 第一枚读数在扫描中换成 walk 实时发现的计数，另两枚是库与落点的既成事实。 */
-const pending = computed(() => (store.scanning ? store.scan.found : store.unmanaged.length));
-const stats = computed(() => [
-  { key: "pending", value: pending.value, label: t("overview.readout.pending"), live: store.scanning },
-  { key: "targets", value: enabledTargets.value.length, label: t("overview.readout.targets") },
-  { key: "managed", value: store.skills.length, label: t("overview.readout.managed") },
-]);
+// Default initial selection: first active agent with connections or first detected agent.
+watch(
+  () => [activeAgents.value.length, store.skills.length] as const,
+  () => {
+    if (store.skills.length > 10 && !focusOnly.value) {
+      focusOnly.value = true;
+    }
+    if (!store.selectedGraphNode) {
+      const preferred =
+        activeAgents.value.find((c) => c.detected === 1) ?? activeAgents.value[0];
+      if (preferred) store.selectGraphAgent(preferred.id);
+      else if (store.skills[0]) store.selectGraphSkill(store.skills[0].slug);
+    }
+  },
+  { immediate: true },
+);
 
-// 两个等价的动画名来回切：值连续变化时动画才会从头跑，否则同名 class 不会重放。
-const pulse = ref("");
-watch(pending, (value, before) => {
-  if (!store.scanning || value === before) return;
-  pulse.value = pulse.value === "pulse-a" ? "pulse-b" : "pulse-a";
+const selectedAgent = computed<ClientRow | null>(() => {
+  if (store.selectedGraphNode?.type !== "agent") return null;
+  return store.clientById[store.selectedGraphNode.id] ?? null;
 });
 
-/** 一格一个 root；root 多过 12 个时限长，旁边的计数仍报真实总数。 */
-const GAUGE_MAX = 12;
-const gaugeTotal = computed(() => (store.scanning ? Math.round(store.scan.rootTotal) : store.scan.lastRoots));
-const gaugeNo = computed(() => (store.scanning ? store.rootNo : gaugeTotal.value));
-const gaugeSegs = computed(() => {
-  const total = Math.min(gaugeTotal.value, GAUGE_MAX);
-  const segs: string[] = [];
-  for (let i = 1; i <= total; i++) {
-    if (!store.scanning) segs.push("done");
-    else if (i < store.rootNo) segs.push("done");
-    else if (i === store.rootNo) segs.push("cur");
-    else segs.push("todo");
+const selectedSkill = computed<SkillRow | null>(() => {
+  if (store.selectedGraphNode?.type !== "skill") return null;
+  return store.skills.find((s) => s.slug === store.selectedGraphNode?.id) ?? null;
+});
+
+const skillDescExpanded = ref(false);
+const skillDescOverflow = ref(false);
+const skillDescEl = ref<HTMLElement | null>(null);
+let skillDescObserver: ResizeObserver | null = null;
+
+function measureSkillDescOverflow() {
+  const el = skillDescEl.value;
+  if (!el || skillDescExpanded.value) return;
+  skillDescOverflow.value = el.scrollHeight > el.clientHeight + 1;
+}
+
+watch(
+  [() => selectedSkill.value?.slug, () => selectedSkill.value?.description],
+  async () => {
+    skillDescExpanded.value = false;
+    skillDescOverflow.value = false;
+    await nextTick();
+    measureSkillDescOverflow();
+  },
+  { immediate: true },
+);
+
+watch(skillDescEl, (el, prev) => {
+  if (skillDescObserver && prev) skillDescObserver.unobserve(prev);
+  if (el) {
+    if (!skillDescObserver && typeof ResizeObserver !== "undefined") {
+      skillDescObserver = new ResizeObserver(() => measureSkillDescOverflow());
+    }
+    skillDescObserver?.observe(el);
+    measureSkillDescOverflow();
   }
-  return segs;
 });
-/** 当前阶段那个词：`.rt` 位的短读数，扫描进度事件没给就不显示。 */
-const phaseLabel = computed(() => {
-  const key = {
-    prepare: "scan.phasePrepare",
-    walk: "scan.phaseWalk",
-    parse: "scan.phaseParse",
-    persist: "scan.phasePersist",
-    summary: "scan.phaseSummary",
-    done: "scan.phaseDone",
-    canceled: "scan.phaseCanceled",
-  }[store.scan.phase];
-  return key ? t(key) : "";
-});
-const gaugeShort = computed(() => {
-  if (store.scanning) return phaseLabel.value;
-  return store.scan.lastRoots > 0 ? `✓ ${t("scan.phaseDone")}` : "";
-});
-const gaugeNote = computed(() => {
-  if (store.scanning) {
-    return store.scan.currentRoot
-      ? t("overview.readout.gaugeScanning", { root: store.scan.currentRoot })
-      : phaseLabel.value;
+
+/** Global target row for a client id (e.g. `claude:global`). */
+function globalTargetFor(clientId: string) {
+  return store.targets.find((tgt) => tgt.kind === clientId && tgt.scope === "global") ?? null;
+}
+
+interface ConnectionInfo {
+  slug: string;
+  clientId: string;
+  targetId: string;
+  mode: "symlink" | "copy";
+  state: string;
+}
+
+const connections = computed<ConnectionInfo[]>(() => {
+  const targetClientMap = new Map(store.targets.map((tgt) => [tgt.id, tgt.kind]));
+  const list: ConnectionInfo[] = [];
+  for (const v of store.visibility) {
+    const clientId = targetClientMap.get(v.target_id);
+    if (!clientId) continue;
+    list.push({
+      slug: v.slug,
+      clientId,
+      targetId: v.target_id,
+      mode: v.mode === "copy" ? "copy" : "symlink",
+      state: v.visibility?.state ?? "unknown",
+    });
   }
-  if (store.scan.lastRoots > 0 && store.scan.lastAt > 0) {
-    return `${t("overview.lastScan")} ${new Date(store.scan.lastAt).toLocaleTimeString()}`;
-  }
-  // 从未扫描：不猜 root 数量，整行置灰并说明为什么。
-  return t("overview.readout.gaugeNone");
+  return list;
 });
 
-/* ---------------- 落点卡片 ---------------- */
+function skillConnectionCount(slug: string): number {
+  return connections.value.filter((c) => c.slug === slug).length;
+}
 
-/** 落点的开关是就地翻的，不去项目页：那些 id 正在写库，卡片在此期间不接受第二次点击。 */
-const pendingIds = ref<string[]>([]);
+function agentConnectionCount(clientId: string): number {
+  return connections.value.filter((c) => c.clientId === clientId).length;
+}
 
-async function toggleTarget(card: { id: string; enabled: boolean }) {
-  if (pendingIds.value.includes(card.id)) return;
-  pendingIds.value = [...pendingIds.value, card.id];
-  const next = !card.enabled;
+function agentUnmanaged(clientId: string): DetectedRow[] {
+  return store.unmanaged.filter((d) => d.client_id === clientId);
+}
+
+// Smart pinning: connected skills move to the top when an agent is selected.
+const visibleSkills = computed(() => {
+  const q = skillSearch.value.trim().toLowerCase();
+  const focusAgentId = selectedAgent.value?.id ?? null;
+  const connectedToFocus = new Set(
+    focusAgentId
+      ? connections.value.filter((c) => c.clientId === focusAgentId).map((c) => c.slug)
+      : [],
+  );
+  const filtered = store.skills.filter((s) => {
+    if (connectedOnly.value && skillConnectionCount(s.slug) === 0) return false;
+    if (!q) return true;
+    return `${s.slug} ${s.display_name} ${s.description}`.toLowerCase().includes(q);
+  });
+  return [...filtered].sort((a, b) => {
+    if (focusAgentId) {
+      const ac = connectedToFocus.has(a.slug) ? 0 : 1;
+      const bc = connectedToFocus.has(b.slug) ? 0 : 1;
+      if (ac !== bc) return ac - bc;
+    }
+    return b.slug === a.slug ? 0 : skillConnectionCount(b.slug) - skillConnectionCount(a.slug) || a.slug.localeCompare(b.slug);
+  });
+});
+
+// Smart pinning on right column: when a skill is selected, connected agents float up.
+const sortedActiveAgents = computed(() => {
+  const focusSlug = selectedSkill.value?.slug ?? null;
+  if (!focusSlug) return activeAgents.value;
+  const linked = new Set(
+    connections.value.filter((c) => c.slug === focusSlug).map((c) => c.clientId),
+  );
+  return [...activeAgents.value].sort((a, b) => {
+    const al = linked.has(a.id) ? 0 : 1;
+    const bl = linked.has(b.id) ? 0 : 1;
+    return al - bl;
+  });
+});
+
+const compactSkills = computed(() => store.skills.length > 10);
+
+const selectedAgentConnections = computed(() => {
+  if (!selectedAgent.value) return [];
+  const bySlug = new Map(store.skills.map((s) => [s.slug, s]));
+  return connections.value
+    .filter((c) => c.clientId === selectedAgent.value!.id)
+    .map((c) => ({ ...c, skill: bySlug.get(c.slug) }))
+    .filter((x) => Boolean(x.skill));
+});
+
+const selectedAgentQuickEnable = computed(() => {
+  if (!selectedAgent.value) return [];
+  const connectedSlugs = new Set(selectedAgentConnections.value.map((x) => x.slug));
+  return store.skills.filter((s) => !connectedSlugs.has(s.slug));
+});
+
+const selectedAgentUnmanaged = computed(() =>
+  selectedAgent.value ? agentUnmanaged(selectedAgent.value.id) : [],
+);
+
+function currentAgentMode(client: ClientRow): "symlink" | "copy" {
+  if (agentModes[client.id]) return agentModes[client.id];
+  if (!client.link_modes.includes("symlink") && client.link_modes.includes("copy")) {
+    return "copy";
+  }
+  return store.projectionMode;
+}
+
+function setAgentMode(clientId: string, mode: "symlink" | "copy") {
+  agentModes[clientId] = mode;
+}
+
+function skillAvatarBg(slug: string): string {
+  const palette = ["#007aff", "#34c759", "#ff9500", "#af52de", "#ff2d55", "#5856d6", "#00c7be"];
+  let h = 0;
+  for (let i = 0; i < slug.length; i++) h = (h * 31 + slug.charCodeAt(i)) | 0;
+  return palette[Math.abs(h) % palette.length];
+}
+
+function isSkillDimmed(slug: string): boolean {
+  if (!store.selectedGraphNode) return false;
+  if (store.selectedGraphNode.type === "skill") return store.selectedGraphNode.id !== slug;
+  return !connections.value.some(
+    (c) => c.slug === slug && c.clientId === store.selectedGraphNode!.id,
+  );
+}
+
+function isAgentDimmed(clientId: string): boolean {
+  if (!store.selectedGraphNode) return false;
+  if (store.selectedGraphNode.type === "agent") return store.selectedGraphNode.id !== clientId;
+  return !connections.value.some(
+    (c) => c.clientId === clientId && c.slug === store.selectedGraphNode!.id,
+  );
+}
+
+function scheduleDrawEdges() {
+  if (rafId !== null) cancelAnimationFrame(rafId);
+  rafId = requestAnimationFrame(() => {
+    rafId = null;
+    computeEdges();
+  });
+}
+
+function computeEdges() {
+  const board = boardRef.value;
+  if (!board) {
+    edges.value = [];
+    return;
+  }
+  const bRect = board.getBoundingClientRect();
+  const lRect = leftScrollRef.value?.getBoundingClientRect();
+  const rRect = rightScrollRef.value?.getBoundingClientRect();
+
+  let lUp = 0;
+  let lDown = 0;
+  let rUp = 0;
+  let rDown = 0;
+  const out: EdgeLine[] = [];
+
+  for (const conn of connections.value) {
+    const focus = store.selectedGraphNode;
+    const active =
+      !focus ||
+      (focus.type === "skill" && focus.id === conn.slug) ||
+      (focus.type === "agent" && focus.id === conn.clientId);
+    if (focusOnly.value && (!focus || !active)) continue;
+
+    const sEl = board.querySelector(`[data-skill-node="${CSS.escape(conn.slug)}"]`) as HTMLElement | null;
+    const aEl = board.querySelector(`[data-agent-node="${CSS.escape(conn.clientId)}"]`) as HTMLElement | null;
+    if (!sEl || !aEl) continue;
+
+    const sr = sEl.getBoundingClientRect();
+    const ar = aEl.getBoundingClientRect();
+
+    let y1 = sr.top + sr.height / 2;
+    let y2 = ar.top + ar.height / 2;
+
+    if (lRect) {
+      if (sr.bottom < lRect.top) {
+        if (active) lUp++;
+        y1 = lRect.top + 8;
+      } else if (sr.top > lRect.bottom) {
+        if (active) lDown++;
+        y1 = lRect.bottom - 8;
+      }
+    }
+    if (rRect) {
+      if (ar.bottom < rRect.top) {
+        if (active) rUp++;
+        y2 = rRect.top + 8;
+      } else if (ar.top > rRect.bottom) {
+        if (active) rDown++;
+        y2 = rRect.bottom - 8;
+      }
+    }
+
+    const x1 = sr.right - bRect.left;
+    const x2 = ar.left - bRect.left;
+    const cy1 = y1 - bRect.top;
+    const cy2 = y2 - bRect.top;
+    const dx = Math.max(Math.abs(x2 - x1) * 0.45, 42);
+    const d = `M ${x1.toFixed(1)} ${cy1.toFixed(1)} C ${(x1 + dx).toFixed(1)} ${cy1.toFixed(1)}, ${(x2 - dx).toFixed(1)} ${cy2.toFixed(1)}, ${x2.toFixed(1)} ${cy2.toFixed(1)}`;
+
+    out.push({
+      key: `${conn.slug}::${conn.targetId}`,
+      d,
+      color: conn.state === "broken" ? "var(--bad-fill)" : clientColor(conn.clientId),
+      mode: conn.mode,
+      active,
+      dimmed: Boolean(focus && !active),
+      broken: conn.state === "broken",
+    });
+  }
+
+  edges.value = out;
+  leftUpCount.value = lUp;
+  leftDownCount.value = lDown;
+  rightUpCount.value = rUp;
+  rightDownCount.value = rDown;
+}
+
+async function toggleConnection(slug: string, clientId: string, enable: boolean, modeOverride?: "symlink" | "copy") {
+  const target = globalTargetFor(clientId);
+  if (!target) return;
+  const key = `${slug}:${target.id}`;
+  if (busyKey.value === key) return;
+  busyKey.value = key;
   try {
-    await api.setTargetEnabled(card.id, next);
-    store.toast("ok", next ? t("common.enabled") : t("common.disabled"));
+    if (enable) {
+      const client = store.clientById[clientId];
+      const mode = modeOverride ?? (client ? currentAgentMode(client) : store.projectionMode);
+      await api.project(slug, target.id, mode, false);
+      store.toast(
+        "ok",
+        messageFor("graph.toastProjected", {
+          slug,
+          agent: store.clientById[clientId]?.display_name ?? clientId,
+        }),
+      );
+    } else {
+      await api.unproject(slug, target.id);
+      store.toast(
+        "ok",
+        messageFor("graph.toastUnprojected", {
+          slug,
+          agent: store.clientById[clientId]?.display_name ?? clientId,
+        }),
+      );
+    }
+    await Promise.all([store.verify(), store.loadDetected()]);
   } catch (e) {
     store.fail(e);
   } finally {
-    // 值绑的是库里的真值：写失败要退回原样，写成功也要重读才翻得过来。
-    await store.loadTargets();
-    pendingIds.value = pendingIds.value.filter((id) => id !== card.id);
+    busyKey.value = null;
+    await nextTick(scheduleDrawEdges);
   }
 }
 
-const copiedId = ref("");
-let copiedTimer: number | undefined;
-onBeforeUnmount(() => {
-  if (copiedTimer) window.clearTimeout(copiedTimer);
+async function openOverflowMenu(row: DetectedRow) {
+  openMenuPath.value = openMenuPath.value === row.path ? null : row.path;
+  if (openMenuPath.value && !previewCache[row.path]) {
+    try {
+      previewCache[row.path] = await api.detectedPreview(row.path);
+    } catch {
+      /* fallback label handles missing preview */
+    }
+  }
+}
+
+function openPreview(row: DetectedRow) {
+  openMenuPath.value = null;
+  previewModalTitle.value = row.observed_slug || detectedLeafName(row.path);
+  previewModalPath.value = row.path;
+}
+
+function detectedLeafName(path: string): string {
+  const parts = path.split(/[/\\]/).filter(Boolean);
+  const last = parts[parts.length - 1] ?? path;
+  if (/^skill\.md$/i.test(last) && parts.length > 1) return parts[parts.length - 2];
+  return last.replace(/\.md$/i, "");
+}
+
+function isSymlinkEntry(row: DetectedRow): boolean {
+  const cached = previewCache[row.path]?.entryKind;
+  return cached === "foreign_link" || cached === "broken_link";
+}
+
+async function quickAdopt(path: string, placement: "replace" | "liveBind") {
+  openMenuPath.value = null;
+  await store.adopt([path], placement);
+  await nextTick(scheduleDrawEdges);
+}
+
+async function quickIgnore(path: string) {
+  openMenuPath.value = null;
+  await store.ignoreDetected(path);
+}
+
+async function quickSafeRemove(path: string) {
+  openMenuPath.value = null;
+  await store.removeDetectedSafe(path);
+}
+
+function openUnknownModal(cand: { suggestedId: string; displayName: string; skillsPath: string }) {
+  modalEditClient.value = null;
+  modalPrefill.value = {
+    id: cand.suggestedId,
+    name: cand.displayName,
+    path: cand.skillsPath,
+  };
+  modalOpen.value = true;
+}
+
+function openEditCustomModal(client: ClientRow) {
+  modalPrefill.value = null;
+  modalEditClient.value = client;
+  modalOpen.value = true;
+}
+
+function onDocClick(e: MouseEvent) {
+  const target = e.target as HTMLElement | null;
+  if (!target?.closest?.(".unmanaged-menu-wrap")) {
+    openMenuPath.value = null;
+  }
+}
+
+const bootPercent = computed(() => {
+  if (!store.bootTotal) return 15;
+  return Math.min(100, Math.max(8, Math.round((store.bootDone / store.bootTotal) * 100)));
 });
 
-/** 状态 chip 只报后端给得出的事实；presence 排在一切投影派生 chip 之前。 */
-const targetCards = computed(() =>
-  store.targets.map((target) => {
-    const rows = store.visibility.filter((v) => v.target_id === target.id);
-    const broken = rows.filter((v) => v.visibility.state === "broken").length;
-    const liveOnTarget = rows.filter((v) => v.visibility.state === "visible").length;
-    const notScanned = { cls: "neutral", txt: t("visibility.not_scanned") };
-    // Tri-state presence: `0` = probed and not on this machine, `null` = never probed and must
-    // render exactly like before (never grey cards right after an upgrade, before the first pass).
-    const detected = store.clientById[target.kind]?.detected ?? null;
-    const absent = detected === 0;
-    const chip = absent
-      ? { cls: "neutral", txt: t("overview.targets.chipAbsent") }
-      : !target.enabled
-        ? notScanned
-        : broken > 0
-          ? { cls: "bad", txt: t("overview.targets.chipBroken", { n: broken }) }
-          : liveOnTarget > 0
-            ? { cls: "good", txt: t("overview.targets.chipLive", { n: liveOnTarget }) }
-            : notScanned;
-    return {
-      id: target.id,
-      kind: target.kind,
-      path: target.path,
-      // 屏上缩写（`~/…`）；title 与复制仍用上面那个真实完整路径。
-      shown: displayPath(target.path, store.home),
-      enabled: target.enabled,
-      isDefault: target.is_default,
-      live: liveOnTarget,
-      absent,
-      chip,
-    };
-  }),
+watch(
+  () => store.booting,
+  (isBooting) => {
+    if (!isBooting) void nextTick(scheduleDrawEdges);
+  },
 );
 
-/** 弱底容器：品牌色压成 12% 的底，图标混一点正文色，深浅两个主题都读得清。 */
-function glyphStyle(kind: string) {
-  const brand = clientColor(kind);
-  return {
-    background: `color-mix(in srgb, ${brand} 12%, var(--panel))`,
-    color: `color-mix(in srgb, ${brand} 62%, var(--text))`,
-  };
-}
+watch(
+  () => [
+    connections.value,
+    visibleSkills.value.length,
+    sortedActiveAgents.value.length,
+    store.unknownAgents.length,
+    showAbsent.value,
+    focusOnly.value,
+    store.selectedGraphNode,
+  ],
+  () => nextTick(scheduleDrawEdges),
+  { deep: false },
+);
 
-/** WKWebView 里 navigator.clipboard 常常不可用，降级到老写法（与发现页同一套）。 */
-function copyFallback(text: string): boolean {
-  const area = document.createElement("textarea");
-  area.value = text;
-  area.style.position = "fixed";
-  area.style.opacity = "0";
-  document.body.appendChild(area);
-  area.select();
-  let ok = false;
-  try {
-    ok = document.execCommand("copy");
-  } catch {
-    ok = false;
+onMounted(() => {
+  if (!store.ready) void store.init();
+  document.addEventListener("click", onDocClick);
+  if (boardRef.value && typeof ResizeObserver !== "undefined") {
+    resizeObserver = new ResizeObserver(scheduleDrawEdges);
+    resizeObserver.observe(boardRef.value);
   }
-  area.remove();
-  return ok;
-}
+  window.addEventListener("resize", scheduleDrawEdges);
+  nextTick(scheduleDrawEdges);
+});
 
-async function copyPath(path: string, id: string) {
-  let ok = false;
-  try {
-    await navigator.clipboard.writeText(path);
-    ok = true;
-  } catch {
-    ok = copyFallback(path);
-  }
-  // 没真的写进去就不演「已复制」。
-  if (!ok) return;
-  copiedId.value = id;
-  if (copiedTimer) window.clearTimeout(copiedTimer);
-  copiedTimer = window.setTimeout(() => {
-    copiedId.value = "";
-  }, 1500);
-}
+onBeforeUnmount(() => {
+  document.removeEventListener("click", onDocClick);
+  window.removeEventListener("resize", scheduleDrawEdges);
+  resizeObserver?.disconnect();
+  skillDescObserver?.disconnect();
+  skillDescObserver = null;
+  if (rafId !== null) cancelAnimationFrame(rafId);
+});
 </script>
 
 <template>
-  <section>
-    <PageHeader :title="t('overview.title')" :lead="t('overview.lead')">
-      <template #actions>
-        <!-- 扫描和体检都是任务，不是请求：各自的 pill 读 store 里的那份在跑状态，
-             `busy` 只锁 adopt / 升级这类点两下会真的坏事的命令。 -->
-        <ScanPill primary :label="t('overview.quickScan')" />
-        <ActionPill
-          :label="t('overview.quickDoctor')"
-          :running-label="t('doctor.running')"
-          :cancel-label="t('doctor.cancelHint')"
-          :canceling-label="t('doctor.canceling')"
-          :result-text="doctorResult"
-          :result-kind="store.doctorRun.flash?.kind ?? 'done'"
-          :findings-label="t('doctor.findings', { n: store.doctorRun.findings })"
-          :done="store.doctorRun.done"
-          :total="store.doctorRun.total"
-          :percent="store.doctorRun.percent"
-          :running="store.doctorRun.running"
-          :cancel-requested="store.doctorRun.cancelRequested"
-          :failed="store.doctorRun.failed"
-          icon="doctor"
-          :min-width="210"
-          @run="store.runDoctor()"
-          @cancel="store.cancelDoctor()"
-        />
-      </template>
-    </PageHeader>
-
-    <ScanStatusLine />
-
-    <div class="duo">
-      <!-- 左：决定队列 -->
-      <div class="card">
-        <div class="card-head">
-          <h3>{{ t("overview.queue.title") }}</h3>
-          <span class="right mono">{{ t("overview.queue.count", { n: queue.length }) }}</span>
-        </div>
-        <div class="queue" :class="{ clear: !queue.length }">
-          <div v-for="item in queue" :key="item.key" class="qrow">
-            <span class="chip plain" :class="item.tone">{{ item.chip }}</span>
-            <div class="qbody">
-              <span class="qmain">{{ item.main }}</span>
-              <small v-if="item.ctx" class="qctx">{{ item.ctx }}</small>
+  <div class="graph-workspace">
+    <!-- Left + Center Interactive Graph Stage -->
+    <section class="graph-stage">
+      <div v-if="store.booting" class="graph-boot-bar" aria-hidden="true">
+        <div class="graph-boot-fill" :style="{ width: bootPercent + '%' }" />
+      </div>
+      <div ref="boardRef" class="graph-board">
+        <Transition name="graph-fade">
+          <div v-if="store.booting" class="graph-loading-overlay">
+            <div class="graph-loading-card">
+              <AppIcon name="refresh" :size="18" class="spin graph-loading-icon" />
+              <div class="graph-loading-title">{{ t("graph.loadingTitle") }}</div>
+              <div class="graph-loading-track">
+                <div class="graph-loading-fill" :style="{ width: bootPercent + '%' }" />
+              </div>
+              <div class="graph-loading-pct mono">{{ bootPercent }}%</div>
             </div>
-            <button class="btn sm" @click="go(item.to)">{{ item.action }}</button>
           </div>
-          <p v-if="!queue.length" class="empty">{{ t("overview.queue.clear") }}</p>
+        </Transition>
+        <svg class="svg-layer" aria-hidden="true">
+          <path
+            v-for="edge in edges"
+            :key="edge.key"
+            :d="edge.d"
+            fill="none"
+            :stroke="edge.color"
+            :stroke-width="edge.active && store.selectedGraphNode ? 2.2 : 1.5"
+            :stroke-dasharray="edge.mode === 'copy' ? '5 4' : undefined"
+            :stroke-opacity="edge.dimmed ? 0.14 : edge.active && store.selectedGraphNode ? 0.92 : 0.45"
+          />
+        </svg>
+
+        <!-- Left Column: Public Skill Library -->
+        <div class="col-pane">
+          <div class="col-head">
+            <span>{{ t("graph.libraryTitle") }} ({{ store.skills.length }})</span>
+          </div>
+          <div class="col-search-row">
+            <label class="mini-search">
+              <AppIcon name="search" :size="12" />
+              <input v-model="skillSearch" :placeholder="t('graph.searchSkills')" />
+            </label>
+            <button
+              type="button"
+              class="filter-chip"
+              :class="{ on: connectedOnly }"
+              @click="connectedOnly = !connectedOnly"
+            >
+              {{ t("graph.connectedOnly") }}
+            </button>
+          </div>
+          <div v-if="leftUpCount > 0" class="col-anchor">↑ {{ t("graph.overflowUp", { n: leftUpCount }) }}</div>
+          <div ref="leftScrollRef" class="node-col" @scroll="scheduleDrawEdges">
+            <button
+              v-for="skill in visibleSkills"
+              :key="skill.slug"
+              type="button"
+              class="g-node"
+              :class="{
+                compact: compactSkills,
+                selected: store.selectedGraphNode?.type === 'skill' && store.selectedGraphNode?.id === skill.slug,
+                dimmed: isSkillDimmed(skill.slug),
+              }"
+              :data-skill-node="skill.slug"
+              @click="store.selectGraphSkill(skill.slug)"
+            >
+              <span
+                class="node-icon"
+                :style="{ background: skillAvatarBg(skill.slug) + '1f', color: skillAvatarBg(skill.slug) }"
+              >
+                {{ (skill.display_name || skill.slug).slice(0, 1).toUpperCase() }}
+              </span>
+              <span class="node-main">
+                <span class="node-title">{{ skill.display_name || skill.slug }}</span>
+                <span class="node-sub">{{ skill.description || skill.origin }}</span>
+              </span>
+              <span class="node-pill">{{ skillConnectionCount(skill.slug) }}</span>
+            </button>
+            <div v-if="!visibleSkills.length" class="col-empty">{{ t("common.empty") }}</div>
+          </div>
+          <div v-if="leftDownCount > 0" class="col-anchor">↓ {{ t("graph.overflowDown", { n: leftDownCount }) }}</div>
+        </div>
+
+        <!-- Right Column: Local Agents + Unknown Discovered Satellites + Absent Fold -->
+        <div class="col-pane">
+          <div class="col-head">
+            <span>{{ t("graph.agentsTitle") }} ({{ activeAgents.length }})</span>
+            <label class="focus-toggle">
+              <input v-model="focusOnly" type="checkbox" />
+              <span>{{ t("graph.focusOnly") }}</span>
+            </label>
+          </div>
+          <div v-if="rightUpCount > 0" class="col-anchor">↑ {{ t("graph.overflowUp", { n: rightUpCount }) }}</div>
+          <div ref="rightScrollRef" class="node-col" @scroll="scheduleDrawEdges">
+            <button
+              v-for="ag in sortedActiveAgents"
+              :key="ag.id"
+              type="button"
+              class="g-node"
+              :class="{
+                compact: sortedActiveAgents.length > 8,
+                selected: store.selectedGraphNode?.type === 'agent' && store.selectedGraphNode?.id === ag.id,
+                dimmed: isAgentDimmed(ag.id),
+              }"
+              :data-agent-node="ag.id"
+              @click="store.selectGraphAgent(ag.id)"
+            >
+              <span
+                class="node-icon"
+                :style="{ background: clientColor(ag.id) + '1f', color: clientColor(ag.id) }"
+              >
+                <AppIcon :name="clientIcon(ag.id)" :size="14" />
+              </span>
+              <span class="node-main">
+                <span class="node-title">
+                  {{ ag.display_name }}
+                  <span v-if="ag.is_custom" class="tiny-badge">{{ t("agents.badgeCustom") }}</span>
+                </span>
+                <span class="node-sub mono">{{ displayPath(ag.global_paths[0] ?? "", store.home) }}</span>
+              </span>
+              <span v-if="agentUnmanaged(ag.id).length > 0" class="warn-dot" :title="t('graph.legendUnmanaged')" />
+              <span class="node-pill">{{ agentConnectionCount(ag.id) }}</span>
+            </button>
+
+            <!-- Unknown Auto-Discovered Satellites -->
+            <div
+              v-for="cand in store.unknownAgents"
+              :key="cand.suggestedId"
+              class="g-node discovered"
+            >
+              <span class="node-icon" style="background: var(--accent-weak); color: var(--accent)">
+                <AppIcon name="plus" :size="13" />
+              </span>
+              <span class="node-main">
+                <span class="node-title">{{ cand.displayName }}</span>
+                <span class="node-sub">{{ t("agents.badgeUnknown", { n: cand.skillCount }) }}</span>
+              </span>
+              <button type="button" class="btn sm tint" @click="openUnknownModal(cand)">
+                + {{ t("agents.connectBtn") }}
+              </button>
+            </div>
+
+            <!-- Collapsible Undetected Agents -->
+            <template v-if="absentAgents.length">
+              <button type="button" class="col-group-hdr" @click="showAbsent = !showAbsent">
+                <span>{{ t("agents.notDetectedGroup", { n: absentAgents.length }) }}</span>
+                <span>{{ showAbsent ? "−" : "+" }}</span>
+              </button>
+              <template v-if="showAbsent">
+                <button
+                  v-for="ag in absentAgents"
+                  :key="ag.id"
+                  type="button"
+                  class="g-node compact absent"
+                  :data-agent-node="ag.id"
+                  @click="store.selectGraphAgent(ag.id)"
+                >
+                  <span
+                    class="node-icon"
+                    :style="{ background: clientColor(ag.id) + '1a', color: clientColor(ag.id) }"
+                  >
+                    <AppIcon :name="clientIcon(ag.id)" :size="13" />
+                  </span>
+                  <span class="node-main">
+                    <span class="node-title">{{ ag.display_name }}</span>
+                  </span>
+                  <span class="node-pill">{{ agentConnectionCount(ag.id) }}</span>
+                </button>
+              </template>
+            </template>
+          </div>
+          <div v-if="rightDownCount > 0" class="col-anchor">↓ {{ t("graph.overflowDown", { n: rightDownCount }) }}</div>
         </div>
       </div>
 
-      <!-- 右：系统读数 -->
-      <div class="card">
-        <div class="card-head">
-          <h3>{{ t("overview.readout.title") }}</h3>
-          <span class="right">
-            <button class="btn sm ghost" :disabled="store.scanning" @click="store.refreshAll()">
-              {{ t("common.refresh") }}
-            </button>
-          </span>
-        </div>
-        <div class="readout">
-          <div class="bignums">
-            <div v-for="item in stats" :key="item.key" class="bignum" :class="{ live: item.live }">
-              <div class="stat" :class="item.key === 'pending' ? pulse : ''">{{ item.value }}</div>
-              <div class="lab">{{ item.label }}</div>
+      <!-- Legend Footer -->
+      <footer class="graph-legend">
+        <span><i class="leg-line solid" /> {{ t("graph.legendSymlink") }}</span>
+        <span><i class="leg-line dashed" /> {{ t("graph.legendCopy") }}</span>
+        <span><i class="leg-dot warn" /> {{ t("graph.legendUnmanaged") }}</span>
+        <button
+          v-if="store.selectedGraphNode"
+          type="button"
+          class="clear-focus-link"
+          @click="store.selectedGraphNode = null"
+        >
+          {{ t("graph.clearFocus") }}
+        </button>
+      </footer>
+    </section>
+
+    <!-- Right Native Inspector -->
+    <aside class="inspector">
+      <!-- Agent Inspector -->
+      <template v-if="selectedAgent">
+        <div class="insp-head">
+          <div class="insp-title-row">
+            <span
+              class="node-icon"
+              :style="{ background: clientColor(selectedAgent.id) + '1f', color: clientColor(selectedAgent.id) }"
+            >
+              <AppIcon :name="clientIcon(selectedAgent.id)" :size="15" />
+            </span>
+            <div style="min-width: 0; flex: 1">
+              <div style="display: flex; align-items: center; gap: 6px">
+                <strong style="font-size: 14px">{{ selectedAgent.display_name }}</strong>
+                <span v-if="selectedAgent.is_custom" class="tiny-badge">{{ t("agents.badgeCustom") }}</span>
+              </div>
+              <div class="mono muted" style="font-size: 11px; overflow: hidden; text-overflow: ellipsis">
+                {{ displayPath(selectedAgent.global_paths[0] ?? "", store.home) }}
+              </div>
             </div>
+            <button
+              v-if="selectedAgent.is_custom"
+              type="button"
+              class="btn sm"
+              @click="openEditCustomModal(selectedAgent)"
+            >
+              {{ t("menu.edit") }}
+            </button>
           </div>
 
-          <div class="gauge" :class="{ off: !gaugeSegs.length }">
-            <div class="gauge-h">
-              <span class="cap">
-                {{ t("overview.readout.gaugeCap") }}
-                <b>{{ gaugeNo }}/{{ gaugeTotal }}</b>
-              </span>
-              <span class="rt">{{ gaugeShort }}</span>
-            </div>
-            <div
-              v-if="gaugeSegs.length"
-              class="gauge-track"
-              :style="{ gridTemplateColumns: `repeat(${gaugeSegs.length}, minmax(0, 1fr))` }"
+          <div class="seg-control" style="width: 100%">
+            <button
+              type="button"
+              style="flex: 1"
+              :class="{ active: currentAgentMode(selectedAgent) === 'symlink' }"
+              @click="setAgentMode(selectedAgent.id, 'symlink')"
             >
-              <i
-                v-for="(seg, n) in gaugeSegs"
-                :key="n"
-                :class="seg"
-                :title="seg === 'cur' ? store.scan.currentRoot : undefined"
+              {{ t("graph.modeSymlink") }}
+            </button>
+            <button
+              type="button"
+              style="flex: 1"
+              :class="{ active: currentAgentMode(selectedAgent) === 'copy' }"
+              @click="setAgentMode(selectedAgent.id, 'copy')"
+            >
+              {{ t("graph.modeCopy") }}
+            </button>
+          </div>
+        </div>
+
+        <!-- Connected Skills -->
+        <div>
+          <div class="insp-group-label">
+            <span>{{ t("graph.connectedSkills") }}</span>
+            <span>{{ selectedAgentConnections.length }}</span>
+          </div>
+          <div v-if="selectedAgentConnections.length" class="inset-group">
+            <div v-for="item in selectedAgentConnections" :key="item.targetId + item.slug" class="inset-row">
+              <div class="row-left" @click="store.selectGraphSkill(item.slug)" style="cursor: pointer">
+                <div style="min-width: 0">
+                  <div class="row-name">{{ item.skill?.display_name || item.slug }}</div>
+                  <div class="row-meta mono">{{ item.slug }}</div>
+                </div>
+              </div>
+              <span class="mode-tag" :class="{ copy: item.mode === 'copy' }">
+                {{ item.mode === "copy" ? t("graph.tagCopy") : t("graph.tagSymlink") }}
+              </span>
+              <button
+                type="button"
+                class="native-switch on"
+                :disabled="busyKey === `${item.slug}:${item.targetId}`"
+                @click="toggleConnection(item.slug, selectedAgent.id, false)"
               />
             </div>
-            <div v-else class="gauge-track"><i /></div>
-            <div class="gauge-note">{{ gaugeNote }}</div>
           </div>
-
-          <div class="proj">
-            <div class="proj-row">
-              <span class="muted">{{ t("overview.pipeline.live") }}</span>
-              <span class="mono">{{ live }} / {{ projections }}</span>
-            </div>
-            <div class="bar"><i :style="{ width: `${liveRatio}%` }" /></div>
-            <div class="proj-row">
-              <span class="muted">{{ t("overview.pipeline.hidden") }}</span>
-              <span class="mono">{{ store.hiddenCount }} / {{ store.brokenLinks }}</span>
-            </div>
-            <div class="bar warn"><i :style="{ width: `${Math.round(attentionRatio)}%` }" /></div>
-            <div class="proj-row hint">
-              <span class="muted">{{ t("overview.pipeline.outOf", { n: projections }) }}</span>
-              <span class="muted">{{ liveRatio }}%</span>
-            </div>
+          <div v-else class="inset-group">
+            <div class="inset-row muted" style="font-size: 12px">{{ t("graph.noneConnected") }}</div>
           </div>
         </div>
-      </div>
-    </div>
 
-    <!-- 落点状态：卡片网格替掉四列表格，数据仍是同一份 store.targets -->
-    <div class="section-title">
-      <h2>{{ t("overview.targets.title") }}</h2>
-      <span class="hint">{{ t("overview.targets.hint") }}</span>
-    </div>
-    <div class="tiles">
-      <div
-        v-for="card in targetCards"
-        :key="card.id"
-        class="tile"
-        :class="{ absent: card.absent }"
-        :title="card.absent ? t('overview.targets.absentHint') : undefined"
-      >
-        <div class="t-head">
-          <span class="glyph" :style="glyphStyle(card.kind)">
-            <AppIcon :name="clientIcon(card.kind)" :size="26" />
-          </span>
-          <span class="t-name">{{ card.kind }}</span>
-          <span v-if="card.isDefault" class="chip accent plain t-def">{{ t("projects.default") }}</span>
-          <span class="chip" :class="card.chip.cls">{{ card.chip.txt }}</span>
+        <!-- Unmanaged Items in this Agent -->
+        <div v-if="selectedAgentUnmanaged.length">
+          <div class="insp-group-label">
+            <span>{{ t("graph.unmanagedSection") }}</span>
+            <span>{{ t("graph.unmanagedCount", { n: selectedAgentUnmanaged.length }) }}</span>
+          </div>
+          <div class="inset-group">
+            <div v-for="row in selectedAgentUnmanaged" :key="row.path" class="inset-row unmanaged-menu-wrap">
+              <div style="min-width: 0; flex: 1">
+                <div class="row-name">{{ row.observed_slug || detectedLeafName(row.path) }}</div>
+                <div class="row-meta mono" style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap">
+                  {{ displayPath(row.path, store.home) }}
+                </div>
+              </div>
+              <button type="button" class="btn sm tint" @click="quickAdopt(row.path, 'replace')">
+                {{ t("graph.adoptBtn") }}
+              </button>
+              <button type="button" class="more-btn" @click.stop="openOverflowMenu(row)">···</button>
+              <div v-if="openMenuPath === row.path" class="pop-menu" @click.stop>
+                <button type="button" class="pop-item" @click="openPreview(row)">
+                  {{ t("graph.previewSkillMd") }}
+                </button>
+                <button type="button" class="pop-item" @click="quickAdopt(row.path, 'replace')">
+                  {{ t("graph.adoptHere") }}
+                </button>
+                <button type="button" class="pop-item" @click="quickAdopt(row.path, 'liveBind')">
+                  {{ t("graph.liveBind") }}
+                </button>
+                <button type="button" class="pop-item" @click="quickIgnore(row.path)">
+                  {{ t("graph.ignoreItem") }}
+                </button>
+                <button type="button" class="pop-item danger" @click="quickSafeRemove(row.path)">
+                  {{ isSymlinkEntry(row) ? t("graph.removeSymlink") : t("graph.moveToTrash") }}
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
-        <div class="t-path">
-          <span class="path" :title="card.path">{{ card.shown }}</span>
-          <span class="t-copied" :class="{ show: copiedId === card.id }">{{ t("discover.copied") }}</span>
-          <button
-            class="copy"
-            :class="{ copied: copiedId === card.id }"
-            :aria-label="t('discover.copyPath')"
-            @click.stop="copyPath(card.path, card.id)"
-          >
-            <AppIcon :name="copiedId === card.id ? 'check' : 'copy'" :size="14" />
-          </button>
+
+        <!-- Quick Enable from Library -->
+        <div>
+          <div class="insp-group-label">
+            <span>{{ t("graph.quickEnableSection") }}</span>
+            <span>{{ selectedAgentQuickEnable.length }}</span>
+          </div>
+          <div v-if="selectedAgentQuickEnable.length" class="inset-group">
+            <div v-for="s in selectedAgentQuickEnable" :key="s.slug" class="inset-row">
+              <div style="min-width: 0; flex: 1">
+                <div class="row-name">{{ s.display_name || s.slug }}</div>
+              </div>
+              <button
+                type="button"
+                class="native-switch"
+                :disabled="!globalTargetFor(selectedAgent.id) || busyKey === `${s.slug}:${globalTargetFor(selectedAgent.id)?.id}`"
+                @click="toggleConnection(s.slug, selectedAgent.id, true)"
+              />
+            </div>
+          </div>
+          <div v-else class="inset-group">
+            <div class="inset-row muted" style="font-size: 12px">{{ t("graph.allConnected") }}</div>
+          </div>
         </div>
-        <div class="t-foot">
-          <button
-            type="button"
-            class="t-toggle"
-            role="switch"
-            :aria-checked="card.enabled"
-            :aria-label="card.kind"
-            :title="card.enabled ? t('overview.targets.offTip') : t('overview.targets.onTip')"
-            :disabled="pendingIds.includes(card.id)"
-            @click="toggleTarget(card)"
-          >
-            <span class="switch" :class="{ on: card.enabled }" />
-            <span>{{ card.enabled ? t("overview.targets.enabled") : t("overview.targets.disabled") }}</span>
-          </button>
-          <span class="cnt">{{ t("overview.targets.skillCount", { n: card.live }) }}</span>
+      </template>
+
+      <!-- Skill Inspector -->
+      <template v-else-if="selectedSkill">
+        <div class="insp-head">
+          <div class="insp-title-row">
+            <span
+              class="node-icon"
+              :style="{ background: skillAvatarBg(selectedSkill.slug) + '1f', color: skillAvatarBg(selectedSkill.slug) }"
+            >
+              {{ (selectedSkill.display_name || selectedSkill.slug).slice(0, 1).toUpperCase() }}
+            </span>
+            <div style="min-width: 0; flex: 1">
+              <strong style="font-size: 14px">{{ selectedSkill.display_name || selectedSkill.slug }}</strong>
+              <div class="mono muted" style="font-size: 11px">{{ selectedSkill.slug }}</div>
+            </div>
+          </div>
+          <div class="insp-desc-wrap">
+            <p ref="skillDescEl" class="muted insp-desc" :class="{ clamped: !skillDescExpanded }">
+              {{ selectedSkill.description || t("graph.noDesc") }}
+            </p>
+            <button
+              v-if="skillDescOverflow || skillDescExpanded"
+              type="button"
+              class="insp-desc-toggle"
+              @click="skillDescExpanded = !skillDescExpanded"
+            >
+              {{ skillDescExpanded ? t("library.collapse") : t("library.more") }}
+            </button>
+          </div>
         </div>
-      </div>
-      <p v-if="!targetCards.length" class="empty tile-empty">{{ t("common.empty") }}</p>
-    </div>
-  </section>
+
+        <div>
+          <div class="insp-group-label">
+            <span>{{ t("graph.skillInspectorAgents") }}</span>
+            <span>{{ skillConnectionCount(selectedSkill.slug) }} / {{ activeAgents.length }}</span>
+          </div>
+          <div class="inset-group">
+            <div v-for="ag in activeAgents" :key="ag.id" class="inset-row">
+              <div class="row-left" style="cursor: pointer" @click="store.selectGraphAgent(ag.id)">
+                <span class="agent-dot-sm" :style="{ background: clientColor(ag.id) }" />
+                <div style="min-width: 0">
+                  <div class="row-name">{{ ag.display_name }}</div>
+                </div>
+              </div>
+              <button
+                type="button"
+                class="native-switch"
+                :class="{
+                  on: connections.some((c) => c.slug === selectedSkill!.slug && c.clientId === ag.id),
+                }"
+                :disabled="!globalTargetFor(ag.id)"
+                @click="
+                  toggleConnection(
+                    selectedSkill.slug,
+                    ag.id,
+                    !connections.some((c) => c.slug === selectedSkill!.slug && c.clientId === ag.id),
+                  )
+                "
+              />
+            </div>
+          </div>
+        </div>
+      </template>
+
+      <!-- Empty Inspector -->
+      <div v-else class="empty" style="margin-top: 48px">{{ t("graph.inspectorEmpty") }}</div>
+    </aside>
+
+    <DetectedPreviewModal
+      :open="Boolean(previewModalPath)"
+      :path="previewModalPath"
+      :title="previewModalTitle"
+      @close="previewModalPath = null"
+    />
+    <CustomAgentModal
+      :open="modalOpen"
+      :editing-client="modalEditClient"
+      :prefill="modalPrefill"
+      @close="modalOpen = false"
+    />
+  </div>
 </template>
 
 <style scoped>
-.duo { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 16px; }
+.graph-workspace {
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 338px;
+  min-height: 0;
+  height: 100%;
+}
+.graph-stage {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  padding: 16px 22px 12px;
+  overflow: hidden;
+  min-height: 0;
+  background: var(--bg);
+}
+.graph-board {
+  position: relative;
+  flex: 1;
+  display: flex;
+  justify-content: space-between;
+  align-items: stretch;
+  gap: 72px;
+  min-height: 0;
+  overflow: hidden;
+}
+.graph-boot-bar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2.5px;
+  background: var(--fill-quaternary);
+  z-index: 6;
+  overflow: hidden;
+}
+.graph-boot-fill {
+  height: 100%;
+  background: var(--accent);
+  transition: width 200ms var(--ease);
+}
+.graph-loading-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: grid;
+  place-items: center;
+  background: color-mix(in srgb, var(--bg) 78%, transparent);
+  backdrop-filter: blur(4px);
+}
+.graph-loading-card {
+  width: 240px;
+  padding: 18px 20px;
+  border-radius: var(--radius);
+  background: var(--group-bg);
+  border: 0.5px solid var(--line);
+  box-shadow: var(--popover-shadow);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+.graph-loading-icon { color: var(--accent); }
+.graph-loading-title { font-size: 13px; font-weight: 600; color: var(--text); }
+.graph-loading-track {
+  width: 100%;
+  height: 5px;
+  border-radius: 99px;
+  background: var(--fill-tertiary);
+  overflow: hidden;
+}
+.graph-loading-fill {
+  height: 100%;
+  border-radius: 99px;
+  background: var(--accent);
+  transition: width 200ms var(--ease);
+}
+.graph-loading-pct { font-size: 11px; color: var(--faint); }
+.graph-fade-enter-active, .graph-fade-leave-active { transition: opacity 200ms var(--ease); }
+.graph-fade-enter-from, .graph-fade-leave-to { opacity: 0; }
+.svg-layer {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 1;
+}
+.col-pane {
+  width: 44%;
+  max-width: 288px;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  z-index: 2;
+}
+.col-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 2px 8px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--faint);
+  flex: none;
+}
+.col-search-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-bottom: 8px;
+  flex: none;
+}
+.mini-search {
+  flex: 1;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 6px;
+  background: var(--fill-quaternary);
+  border: 0.5px solid var(--line);
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--dim);
+}
+.mini-search input {
+  border: 0;
+  outline: 0;
+  background: transparent;
+  width: 100%;
+  height: 24px;
+  padding: 0;
+  font-size: 12px;
+}
+.filter-chip {
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  font-weight: 500;
+  background: var(--fill-quaternary);
+  border: 0.5px solid var(--line);
+  color: var(--dim);
+  flex: none;
+}
+.filter-chip.on {
+  background: var(--accent-weak);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.focus-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-weight: 500;
+  color: var(--dim);
+  cursor: pointer;
+}
+.node-col {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 2px 4px 10px 2px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.col-anchor {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 22px;
+  margin: 2px 0;
+  border-radius: 6px;
+  background: var(--accent-weak);
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 600;
+  flex: none;
+}
+.col-empty { padding: 24px 8px; text-align: center; font-size: 12px; color: var(--faint); }
+.g-node {
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--group-bg);
+  box-shadow: var(--lift);
+  border: 0.5px solid var(--line);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  text-align: left;
+  flex: none;
+  transition: transform 160ms var(--ease), box-shadow 160ms var(--ease), opacity 180ms;
+}
+.g-node.compact { padding: 6px 10px; border-radius: 8px; gap: 8px; }
+.g-node.compact .node-icon { width: 22px; height: 22px; border-radius: 6px; font-size: 11px; }
+.g-node.compact .node-title { font-size: 12.5px; }
+.g-node.compact .node-sub { display: none; }
+.g-node:hover { transform: translateY(-1px); }
+.g-node.selected { box-shadow: 0 0 0 2px var(--accent), var(--lift); border-color: var(--accent); }
+.g-node.dimmed { opacity: 0.42; }
+.g-node.absent { opacity: 0.55; }
+.g-node.discovered {
+  background: transparent;
+  box-shadow: none;
+  border: 1px dashed var(--accent);
+}
+.node-icon {
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  display: grid;
+  place-items: center;
+  font-weight: 600;
+  font-size: 12.5px;
+  flex: none;
+}
+.node-main { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 1px; }
+.node-title {
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.node-sub {
+  font-size: 11px;
+  color: var(--faint);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.node-pill {
+  padding: 2px 7px;
+  border-radius: 99px;
+  font-size: 11px;
+  font-weight: 500;
+  background: var(--fill-quaternary);
+  color: var(--dim);
+  flex: none;
+}
+.warn-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--warn-fill); flex: none; }
+.tiny-badge {
+  font-size: 10px;
+  font-weight: 500;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--accent-weak);
+  color: var(--accent);
+}
+.col-group-hdr {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--faint);
+  padding: 6px 4px 2px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.graph-legend {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 0.5px solid var(--line);
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  font-size: 11.5px;
+  color: var(--faint);
+  flex-wrap: wrap;
+}
+.leg-line { display: inline-block; width: 18px; height: 2px; vertical-align: middle; margin-right: 5px; }
+.leg-line.solid { background: var(--accent); }
+.leg-line.dashed { background: repeating-linear-gradient(90deg, var(--warn-fill) 0 4px, transparent 4px 7px); }
+.leg-dot.warn { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--warn-fill); margin-right: 4px; }
+.clear-focus-link { margin-left: auto; font-size: 11.5px; color: var(--accent); }
 
-/* ---------- 决定队列 ---------- */
-.queue { display: flex; flex-direction: column; padding: 4px 15px; }
-/* 空态不要把卡片撑成一片空白：与右侧读数卡等高并居中 */
-.queue.clear { display: grid; place-items: center; min-height: 238px; padding: 0 15px; }
-.qrow { display: flex; align-items: center; gap: 12px; padding: 11px 0; border-bottom: 1px solid var(--line); }
-.qrow:last-of-type { border-bottom: 0; }
-.qrow .chip { flex: none; justify-content: center; }
-.qrow .chip.bad { min-width: 52px; }
-.qrow .chip.warn { min-width: 64px; }
-.qbody { min-width: 0; flex: 1; }
-.qmain { display: block; font-size: 14px; font-weight: 600; color: var(--text); }
-.qctx {
-  display: block; margin-top: 3px; font-family: var(--font-mono); font-size: 12px; color: var(--dim);
-  font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+/* Inspector */
+.inspector {
+  background: var(--inspector-bg);
+  border-left: 0.5px solid var(--line);
+  overflow-y: auto;
+  padding: 18px 16px 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
 }
-.qrow .btn { margin-left: auto; flex: none; }
-
-/* ---------- 系统读数 ---------- */
-.readout { display: flex; flex-direction: column; }
-.bignums { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; padding: 12px 15px 10px; }
-.bignum .stat {
-  display: inline-block; font-size: 26px; font-weight: 700; letter-spacing: -0.02em;
-  font-variant-numeric: tabular-nums; line-height: 1.05;
+.insp-head { display: flex; flex-direction: column; gap: 10px; }
+.insp-title-row { display: flex; align-items: center; gap: 10px; }
+.insp-desc-wrap { display: flex; flex-direction: column; align-items: flex-start; }
+.insp-desc { font-size: 12px; line-height: 1.5; margin: 0; word-break: break-word; }
+.insp-desc.clamped {
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
-.bignum .lab { font-size: 12px; color: var(--dim); margin-top: 5px; }
-.bignum.live .stat { color: var(--accent); }
-/* 扫描期间读数变化 → accent 脉冲一下 */
-.stat.pulse-a { animation: readout-a 0.55s cubic-bezier(0.2, 0.7, 0.2, 1); }
-.stat.pulse-b { animation: readout-b 0.55s cubic-bezier(0.2, 0.7, 0.2, 1); }
-@keyframes readout-a {
-  0% { transform: translateY(0); }
-  30% { color: var(--accent); transform: translateY(-2px); }
-  100% { transform: translateY(0); }
+.insp-desc-toggle {
+  margin-top: 4px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
 }
-@keyframes readout-b {
-  0% { transform: translateY(0); }
-  30% { color: var(--accent); transform: translateY(-2px); }
-  100% { transform: translateY(0); }
+.insp-desc-toggle:hover { text-decoration: underline; }
+.insp-group-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--faint);
+  padding: 0 4px 6px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
 }
-.gauge { display: flex; flex-direction: column; gap: 8px; padding: 2px 15px 12px; }
-.gauge-h { display: flex; align-items: baseline; gap: 8px; }
-.gauge-h .cap { font-family: var(--font-mono); font-size: 12px; color: var(--faint); font-variant-numeric: tabular-nums; }
-.gauge-h .cap b { color: var(--text); font-weight: 500; }
-.gauge-h .rt {
-  margin-left: auto; font-family: var(--font-mono); font-size: 12px; color: var(--faint);
-  max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+.row-left { min-width: 0; flex: 1; display: flex; align-items: center; gap: 8px; }
+.row-name { font-size: 13px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.row-meta { font-size: 11px; color: var(--faint); }
+.mode-tag {
+  font-size: 11px;
+  font-weight: 500;
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: var(--accent-weak);
+  color: var(--accent);
+  flex: none;
 }
-.gauge-track { display: grid; gap: 5px; }
-.gauge-track i { position: relative; height: 8px; border-radius: 3px; overflow: hidden; background: var(--line-strong); }
-.gauge-track i.done { background: var(--good); }
-.gauge-track i.cur { background: color-mix(in srgb, var(--good) 26%, var(--line-strong)); }
-.gauge-track i.cur::after {
-  content: ""; position: absolute; top: 0; bottom: 0; left: 0; width: 55%;
-  background: linear-gradient(90deg, transparent, var(--good), transparent);
-  animation: gauge-flow 0.95s linear infinite;
+.mode-tag.copy {
+  background: color-mix(in srgb, var(--warn-fill) 16%, transparent);
+  color: var(--warn);
 }
-@keyframes gauge-flow {
-  0% { transform: translateX(-120%); }
-  100% { transform: translateX(240%); }
+.more-btn {
+  width: 24px;
+  height: 24px;
+  border-radius: 5px;
+  display: grid;
+  place-items: center;
+  color: var(--dim);
+  flex: none;
 }
-/* 从未扫描：一格都不许编造，整行按灰 */
-.gauge.off .gauge-track i { background: color-mix(in srgb, var(--line-strong) 55%, transparent); }
-.gauge-note { font-family: var(--font-mono); font-size: 12px; color: var(--faint); }
-.proj { border-top: 1px solid var(--line); padding: 10px 15px 12px; display: flex; flex-direction: column; gap: 8px; }
-.proj-row { display: flex; justify-content: space-between; align-items: center; font-size: 12px; margin-bottom: -3px; }
-.proj-row.hint { margin-bottom: 0; }
-
-/* ---------- 落点卡片 ---------- */
-.tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
-.tile {
-  display: flex; flex-direction: column; gap: 10px; padding: 12px 14px;
-  background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
-  transition: border-color 0.15s, box-shadow 0.15s;
-}
-.tile:hover { border-color: var(--line-strong); box-shadow: var(--lift); }
-/* 未检测到：只灰卡片本身与图标，chip 与文字必须保持可读；灰度只作用在 glyph 的图标上。 */
-.tile.absent { opacity: 0.55; }
-.tile.absent .glyph { filter: grayscale(1); }
-.t-head { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.t-name { font-size: 14px; font-weight: 600; white-space: nowrap; }
-.t-def { margin-left: 6px; }
-.t-head .chip:last-child { margin-left: auto; flex: none; }
-/* 客户端标识：34px 弱底容器 + 26px 品牌线描图标（与发现页下拉同一套 path） */
-.glyph {
-  width: 34px; height: 34px; border-radius: 9px; flex: none; display: grid; place-items: center;
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 7%, transparent);
-}
-.glyph :deep(svg) { width: 26px; height: 26px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
-.t-path { display: flex; align-items: center; gap: 8px; }
-.t-path .path { flex: 1; min-width: 0; }
-.t-copied { width: 44px; flex: none; font-size: 12px; color: var(--good); text-align: right; visibility: hidden; }
-.t-copied.show { visibility: visible; }
-.copy {
-  width: 24px; height: 22px; flex: none; display: grid; place-items: center; border-radius: 5px;
-  border: 1px solid var(--line); background: transparent; color: var(--faint);
-}
-.copy :deep(svg) { width: 14px; height: 14px; stroke: currentColor; fill: none; stroke-width: 1.6; }
-.copy:hover { color: var(--text); border-color: var(--line-strong); background: var(--raised); }
-.copy.copied { color: var(--good); border-color: color-mix(in srgb, var(--good) 45%, transparent); }
-.t-foot {
-  display: flex; align-items: center; gap: 8px; padding-top: 10px; border-top: 1px solid var(--line);
-  font-size: 12px; color: var(--dim);
-}
-.t-foot .cnt { margin-left: auto; font-family: var(--font-mono); font-size: 12px; color: var(--faint); font-variant-numeric: tabular-nums; }
-.switch { position: relative; display: inline-block; width: 22px; height: 13px; border-radius: 999px; background: var(--line-strong); flex: none; }
-.switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 9px; height: 9px; border-radius: 50%; background: var(--panel); }
-.switch.on { background: var(--accent); }
-.switch.on::after { transform: translateX(9px); background: var(--bg); }
-/* 开关就地生效，不再跳去项目页：整行（开关 + 文案）都是按钮。 */
-.t-toggle {
-  display: inline-flex; align-items: center; gap: 8px; padding: 0; border: 0;
-  background: none; font: inherit; color: inherit; cursor: pointer;
-}
-.t-toggle:hover .switch { box-shadow: 0 0 0 3px color-mix(in srgb, var(--text) 7%, transparent); }
-.t-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 6px; }
-.t-toggle:disabled { cursor: default; opacity: 0.55; }
-.tile-empty { grid-column: 1 / -1; }
-
-@media (max-width: 1180px) { .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-@media (max-width: 760px) { .tiles { grid-template-columns: minmax(0, 1fr); } }
-@media (max-width: 1100px) { .duo { grid-template-columns: 1fr; } }
-@media (prefers-reduced-motion: reduce) {
-  .tile { transition: none; }
-  .gauge-track i.cur::after { animation: none; opacity: 0; }
-  .stat.pulse-a, .stat.pulse-b { animation: none; }
-}
+.more-btn:hover { background: var(--fill-tertiary); color: var(--text); }
+.agent-dot-sm { width: 8px; height: 8px; border-radius: 50%; flex: none; }
 </style>

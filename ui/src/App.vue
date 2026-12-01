@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRoute, useRouter } from "vue-router";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import AppIcon, { type IconName } from "./components/AppIcon.vue";
 import logoDark from "./assets/logo-dark.png";
 import logoLight from "./assets/logo-light.png";
@@ -10,6 +11,9 @@ import ActionPill from "./components/ActionPill.vue";
 import ToastHost from "./components/ToastHost.vue";
 import SearchPalette from "./components/SearchPalette.vue";
 import StarPrompt from "./components/StarPrompt.vue";
+import CustomAgentModal from "./components/CustomAgentModal.vue";
+import BatchAdoptModal from "./components/BatchAdoptModal.vue";
+import { clientColor } from "./utils/clients";
 import { useAppStore } from "./stores/app";
 import { setupMenu } from "./menu";
 import { setupTray } from "./tray";
@@ -29,36 +33,39 @@ interface NavItem {
   tone?: "warn" | "bad";
 }
 
-const groups = computed<{ key: string; items: NavItem[] }[]>(() => [
-  {
-    key: "workbench",
-    items: [{ to: "/", key: "overview", icon: "overview" }],
-  },
-  {
-    key: "pipeline",
-    items: [
-      { to: "/library", key: "library", icon: "library", count: store.skills.length },
-      { to: "/discover", key: "discover", icon: "discover", count: store.unmanaged.length, tone: "warn" },
-      { to: "/favorites", key: "favorites", icon: "star", count: store.favorites.length },
-      { to: "/sources", key: "sources", icon: "sources" },
-    ],
-  },
-  {
-    key: "maintain",
-    items: [
-      { to: "/upgrades", key: "upgrades", icon: "upgrades", count: store.upgradable.length, tone: "warn" },
-      {
-        to: "/doctor",
-        key: "doctor",
-        icon: "doctor",
-        count: store.issueCount ?? undefined,
-        tone: store.issueCount ? "bad" : undefined,
-      },
-      { to: "/projects", key: "projects", icon: "projects" },
-      { to: "/settings", key: "settings", icon: "settings" },
-    ],
-  },
+const workbenchItems = computed<NavItem[]>(() => [
+  { to: "/", key: "overview", icon: "overview" },
+  { to: "/library", key: "library", icon: "library", count: store.skills.length },
+  { to: "/sources", key: "sources", icon: "download" },
+  { to: "/favorites", key: "favorites", icon: "star", count: store.favorites.length },
 ]);
+
+const maintainItems = computed<NavItem[]>(() => [
+  { to: "/discover", key: "discover", icon: "discover", count: store.unmanaged.length, tone: "warn" },
+  { to: "/upgrades", key: "upgrades", icon: "upgrades", count: store.upgradable.length, tone: "warn" },
+  {
+    to: "/doctor",
+    key: "doctor",
+    icon: "doctor",
+    count: store.issueCount ?? undefined,
+    tone: store.issueCount ? "bad" : undefined,
+  },
+  { to: "/projects", key: "projects", icon: "projects" },
+  { to: "/settings", key: "settings", icon: "settings" },
+]);
+
+const sidebarAgents = computed(() =>
+  store.clients.filter((c) => c.detected !== 0 || c.is_custom),
+);
+
+function agentUnmanagedCount(clientId: string): number {
+  return store.unmanaged.filter((d) => d.client_id === clientId).length;
+}
+
+function focusSidebarAgent(clientId: string) {
+  store.selectGraphAgent(clientId);
+  if (route.path !== "/") void router.push("/");
+}
 
 const pending = computed(() => store.unmanaged.length + store.upgradable.length + store.brokenLinks);
 
@@ -204,20 +211,51 @@ onBeforeUnmount(() => {
 function go(to: string) {
   void router.push(to);
 }
+
+const isWinPlatform = computed(() => store.platform === "windows");
+const showStoreSubpath = computed(() => route.name === "overview" || route.name === "library");
+const sidebarCollapsed = ref(localStorage.getItem("heron.sidebarCollapsed") === "1");
+
+function toggleSidebar() {
+  sidebarCollapsed.value = !sidebarCollapsed.value;
+  localStorage.setItem("heron.sidebarCollapsed", sidebarCollapsed.value ? "1" : "0");
+}
+
+function inTauri(): boolean {
+  return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+}
+
+async function winMinimize() {
+  if (inTauri()) await getCurrentWindow().minimize();
+}
+
+async function winToggleMaximize() {
+  if (inTauri()) await getCurrentWindow().toggleMaximize();
+}
+
+async function winClose() {
+  if (inTauri()) await getCurrentWindow().close();
+}
 </script>
 
 <template>
-  <div class="shell">
+  <div class="shell" :class="{ 'is-collapsed': sidebarCollapsed }">
     <aside class="rail">
-      <div class="rail-head">
-        <span class="seal" aria-hidden="true">
+      <div class="rail-titlebar" data-tauri-drag-region>
+        <span class="win-seal" aria-hidden="true">
           <img class="seal-img on-light" :src="logoLight" alt="" draggable="false" />
           <img class="seal-img on-dark" :src="logoDark" alt="" draggable="false" />
         </span>
-        <span class="wordmark">
-          <b>{{ t("app.title") }}</b>
-          <small>{{ t("app.subtitle") }}</small>
-        </span>
+        <span class="win-brand" data-tauri-drag-region>Heron</span>
+        <button
+          type="button"
+          class="rail-toggle-btn"
+          :title="t('shell.collapseSidebar')"
+          :aria-label="t('shell.collapseSidebar')"
+          @click="toggleSidebar"
+        >
+          <AppIcon name="sidebar" :size="15" class="rail-icon" />
+        </button>
       </div>
 
       <button class="rail-search" :title="t('palette.placeholder')" @click="paletteOpen = true">
@@ -227,24 +265,56 @@ function go(to: string) {
       </button>
 
       <nav class="rail-scroll">
-        <template v-for="group in groups" :key="group.key">
-          <div class="rail-group">{{ t(`nav.group.${group.key}`) }}</div>
-          <button
-            v-for="item in group.items"
-            :key="item.to"
-            class="rail-item"
-            :class="{ 'is-active': route.path === item.to }"
-            @click="go(item.to)"
-          >
-            <AppIcon :name="item.icon" :size="15" class="rail-icon" />
-            <span>{{ t(`nav.${item.key}`) }}</span>
-            <span
-              v-if="item.count !== undefined && item.count > 0"
-              class="rail-count"
-              :class="[item.tone, { 'count-bump': item.to === '/discover' && discoverBump }]"
-            >{{ item.count }}</span>
-          </button>
-        </template>
+        <div class="rail-group">{{ t("nav.group.workbench") }}</div>
+        <button
+          v-for="item in workbenchItems"
+          :key="item.to"
+          class="rail-item"
+          :class="{ 'is-active': route.path === item.to }"
+          @click="go(item.to)"
+        >
+          <AppIcon :name="item.icon" :size="15" class="rail-icon" />
+          <span>{{ t(`nav.${item.key}`) }}</span>
+          <span
+            v-if="item.count !== undefined && item.count > 0"
+            class="rail-count"
+            :class="[item.tone]"
+          >{{ item.count }}</span>
+        </button>
+
+        <div class="rail-group">{{ t("nav.group.agents") }}</div>
+        <button
+          v-for="ag in sidebarAgents"
+          :key="ag.id"
+          class="rail-item"
+          :class="{ 'is-active': route.path === '/' && store.selectedGraphNode?.type === 'agent' && store.selectedGraphNode?.id === ag.id }"
+          @click="focusSidebarAgent(ag.id)"
+        >
+          <span class="agent-nav-dot" :style="{ background: clientColor(ag.id) }" />
+          <span class="agent-nav-name">{{ ag.display_name }}</span>
+          <span v-if="agentUnmanagedCount(ag.id) > 0" class="agent-warn-dot" :title="t('graph.legendUnmanaged')" />
+        </button>
+        <button type="button" class="rail-add-agent" @click="store.customAgentModalOpen = true">
+          <AppIcon name="plus" :size="13" class="rail-icon" />
+          <span>{{ t("shell.addCustomAgent") }}</span>
+        </button>
+
+        <div class="rail-group">{{ t("nav.group.maintain") }}</div>
+        <button
+          v-for="item in maintainItems"
+          :key="item.to"
+          class="rail-item"
+          :class="{ 'is-active': route.path === item.to }"
+          @click="go(item.to)"
+        >
+          <AppIcon :name="item.icon" :size="15" class="rail-icon" />
+          <span>{{ t(`nav.${item.key}`) }}</span>
+          <span
+            v-if="item.count !== undefined && item.count > 0"
+            class="rail-count"
+            :class="[item.tone, { 'count-bump': item.to === '/discover' && discoverBump }]"
+          >{{ item.count }}</span>
+        </button>
       </nav>
 
       <div class="rail-foot">
@@ -273,13 +343,24 @@ function go(to: string) {
     </aside>
 
     <div class="main">
-      <header class="topbar">
-        <div class="crumbs">
-          <span>{{ t("app.short") }}</span>
-          <span class="sep">/</span>
-          <b>{{ t(`nav.${String(route.name ?? "overview")}`) }}</b>
+      <header class="topbar" data-tauri-drag-region>
+        <Transition name="rail-btn">
+          <button
+            v-if="sidebarCollapsed"
+            type="button"
+            class="rail-toggle-btn"
+            :title="t('shell.expandSidebar')"
+            :aria-label="t('shell.expandSidebar')"
+            @click="toggleSidebar"
+          >
+            <AppIcon name="sidebar" :size="15" class="rail-icon" />
+          </button>
+        </Transition>
+        <div class="tb-heading" data-tauri-drag-region>
+          <b class="tb-title" data-tauri-drag-region>{{ t(`nav.${String(route.name ?? "overview")}`) }}</b>
+          <span v-if="showStoreSubpath" class="tb-sub" data-tauri-drag-region>~/.heron/skills</span>
         </div>
-        <span class="spacer" />
+        <span class="spacer" data-tauri-drag-region />
         <!-- The walk owns its own state: `busy` only locks request-shaped commands, so 校验 stays
              clickable while a scan runs. -->
         <ScanPill :label="t('shell.scan')" />
@@ -314,12 +395,31 @@ function go(to: string) {
           <span>{{ t("doctor.running") }}</span>
           <span v-if="store.doctorRun.total" class="mono">{{ store.doctorRun.done }}/{{ store.doctorRun.total }}</span>
         </button>
+        <button
+          v-if="store.unmanaged.length > 0"
+          type="button"
+          class="btn sm accent"
+          @click="store.batchAdoptModalOpen = true"
+        >
+          {{ t("shell.consolidateBtn", { n: store.unmanaged.length }) }}
+        </button>
+        <div v-if="isWinPlatform" class="win-controls">
+          <button type="button" class="win-cap-btn" aria-label="Minimize" @click="winMinimize">
+            <svg width="10" height="10" viewBox="0 0 10 10"><path d="M1 5h8" stroke="currentColor" stroke-width="1.1"/></svg>
+          </button>
+          <button type="button" class="win-cap-btn" aria-label="Maximize" @click="winToggleMaximize">
+            <svg width="10" height="10" viewBox="0 0 10 10"><rect x="1.5" y="1.5" width="7" height="7" fill="none" stroke="currentColor" stroke-width="1.1"/></svg>
+          </button>
+          <button type="button" class="win-cap-btn close" aria-label="Close" @click="winClose">
+            <svg width="10" height="10" viewBox="0 0 10 10"><path d="M2 2l6 6M8 2L2 8" stroke="currentColor" stroke-width="1.2"/></svg>
+          </button>
+        </div>
         <div class="scan-rail" :class="{ on: railOn, flash: railDone }" aria-hidden="true">
           <i :style="{ '--p': railValue }" />
         </div>
       </header>
 
-      <main class="view">
+      <main class="view" :class="{ 'view-flush': route.name === 'overview' }">
         <RouterView />
       </main>
     </div>
@@ -327,42 +427,57 @@ function go(to: string) {
     <ToastHost />
     <StarPrompt />
     <SearchPalette :open="paletteOpen" @close="paletteOpen = false" />
+    <CustomAgentModal :open="store.customAgentModalOpen" @close="store.customAgentModalOpen = false" />
+    <BatchAdoptModal :open="store.batchAdoptModalOpen" @close="store.batchAdoptModalOpen = false" />
   </div>
 </template>
 
 <style scoped>
-.shell { display: grid; grid-template-columns: 212px minmax(0, 1fr); height: 100vh; overflow: hidden; }
-.main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.shell { display: flex; height: 100vh; overflow: hidden; }
+.main { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 
 /* rail */
-.rail { display: flex; flex-direction: column; min-height: 0; background: var(--panel); border-right: 1px solid var(--line); padding: 0 10px 10px; }
-.rail-head { display: flex; align-items: center; gap: 10px; padding: 14px 6px 12px; }
-/* Two files, one slot: the painted heron for the light theme, the silhouette for dark. Switched by
-   the data-color-mode attribute on <html>, so the right logo is already in place on first paint — no JS, no
-   flash of the other one.
-
-   Both masters are complete 1024px app tiles (rounded plate, bird centred, little padding), so at
-   this slot size the whole tile is shown rather than cropped: cropping to the head made the light
-   one a pretty close-up and the dark one an unreadable blob.
-
-   The dark master is a pure black silhouette on a transparent plate, which on the dark rail leaves
-   nothing to read but the orange beak. logo-dark.png is therefore derived (scripts/make-rail-logo.py):
-   the ink is recoloured to warm parchment and the plate filled with a neutral dark. Both files now
-   carry their own opaque plate, so this slot only sizes them. */
-.seal {
-  width: 34px; height: 34px; border-radius: 9px; flex: none; position: relative; overflow: hidden;
-  box-shadow: 0 0 0 1px var(--logo-ring);
+.rail {
+  width: 212px; flex: none; overflow: hidden;
+  display: flex; flex-direction: column; min-height: 0;
+  background: var(--sidebar-bg); border-right: 0.5px solid var(--line);
+  padding: 0 10px 10px;
+  transition: width 220ms var(--ease), padding-left 220ms var(--ease), padding-right 220ms var(--ease), opacity 160ms var(--ease), border-right-color 220ms var(--ease);
 }
+.rail > * { min-width: 192px; }
+.shell.is-collapsed .rail {
+  width: 0; padding-left: 0; padding-right: 0;
+  opacity: 0; border-right-color: transparent; pointer-events: none;
+}
+.rail-titlebar {
+  height: 28px; margin: 2px 0 10px; flex: none;
+  display: flex; align-items: center; gap: 6px;
+  padding: 0 2px 0 76px;
+  -webkit-app-region: drag;
+}
+:root[data-platform="windows"] .rail-titlebar {
+  height: 50px; margin: 0; padding: 0 2px 0 6px;
+}
+.win-seal {
+  display: block; width: 18px; height: 18px; border-radius: 4.5px; flex: none;
+  position: relative; overflow: hidden; box-shadow: 0 0 0 1px var(--logo-ring);
+}
+.rail-toggle-btn {
+  width: 24px; height: 24px; border-radius: 6px; flex: none;
+  display: grid; place-items: center; color: var(--dim);
+  -webkit-app-region: no-drag;
+  transition: background 120ms var(--ease), color 120ms var(--ease);
+}
+.rail-titlebar .rail-toggle-btn { margin-left: auto; }
+.rail-toggle-btn:hover { background: var(--raised); color: var(--text); }
 .seal-img {
   position: absolute; inset: 0; width: 100%; height: 100%; display: block;
-  object-fit: contain; border-radius: 9px;
+  object-fit: contain; border-radius: 5px;
 }
 .on-dark { display: none; }
 :root[data-color-mode="dark"] .on-light { display: none; }
 :root[data-color-mode="dark"] .on-dark { display: block; }
-.wordmark { display: flex; flex-direction: column; line-height: 1.15; min-width: 0; }
-.wordmark b { font-family: var(--font-serif); font-size: 16px; font-weight: 600; }
-.wordmark small { font-size: 11.5px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.win-brand { font-size: 13px; font-weight: 600; color: var(--dim); letter-spacing: -0.01em; }
 .rail-search { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 9px; margin: 2px 0 10px; border: 1px solid var(--line); border-radius: var(--radius-sm); color: var(--dim); font-size: 12px; background: var(--raised); }
 .rail-search:hover { color: var(--text); }
 .rail-search-kbd { margin-left: auto; font-family: var(--font-mono); font-size: 10px; color: var(--faint); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; line-height: 16px; }
@@ -371,8 +486,19 @@ function go(to: string) {
 .rail-icon { flex: none; stroke: currentColor; fill: none; stroke-width: 1.6; }
 .rail-item { display: flex; align-items: center; gap: 9px; height: 30px; padding: 0 8px; border-radius: 6px; font-size: 12.5px; color: var(--dim); position: relative; text-align: left; }
 .rail-item:hover { background: var(--raised); color: var(--text); }
-.rail-item.is-active { background: var(--raised); color: var(--text); font-weight: 600; }
-.rail-item.is-active::before { content: ""; position: absolute; left: 0; top: 7px; bottom: 7px; width: 2px; border-radius: 2px; background: var(--accent); }
+.rail-item.is-active { background: var(--raised); color: var(--text); font-weight: 600; box-shadow: 0 0 0 0.5px var(--line); }
+:root[data-platform="windows"] .rail-item.is-active::before {
+  content: ""; position: absolute; left: 0; top: 7px; bottom: 7px; width: 3px; border-radius: 99px; background: var(--accent);
+}
+.agent-nav-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.agent-nav-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent-warn-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--warn-fill); flex: none; margin-left: auto; }
+.rail-add-agent {
+  display: flex; align-items: center; gap: 7px; height: 28px; padding: 0 8px; margin-top: 2px;
+  border-radius: 6px; font-size: 12px; font-weight: 500; color: var(--accent); text-align: left;
+}
+.rail-add-agent:hover { background: var(--accent-weak); }
+.view-flush { padding: 0 !important; overflow: hidden !important; display: flex; flex-direction: column; }
 .rail-count { margin-left: auto; font-family: var(--font-mono); font-size: 11.5px; color: var(--dim); min-width: 16px; text-align: right; }
 .rail-count.warn { color: var(--warn); }
 .rail-count.bad { color: var(--bad); }
@@ -415,7 +541,36 @@ function go(to: string) {
 .theme-toggle svg { stroke: currentColor; fill: none; stroke-width: 1.6; }
 
 /* topbar + content */
-.topbar { position: relative; display: flex; align-items: center; gap: 10px; height: 48px; padding: 0 24px; border-bottom: 1px solid var(--line); flex: none; }
+.topbar {
+  position: relative; display: flex; align-items: center; gap: 10px; height: 50px;
+  padding: 0 18px; border-bottom: 0.5px solid var(--line); flex: none;
+  background: var(--bg);
+  -webkit-app-region: drag;
+  transition: padding-left 220ms var(--ease), height 220ms var(--ease), padding-top 220ms var(--ease), padding-bottom 220ms var(--ease);
+}
+.shell.is-collapsed .topbar {
+  height: 40px;
+  padding: 2px 18px 8px 86px;
+}
+:root[data-platform="windows"] .shell.is-collapsed .topbar {
+  height: 50px;
+  padding: 0 18px 0 14px;
+}
+.rail-btn-enter-active, .rail-btn-leave-active {
+  transition: opacity 180ms var(--ease), transform 180ms var(--ease);
+}
+.rail-btn-enter-from, .rail-btn-leave-to {
+  opacity: 0;
+  transform: translateX(-6px);
+}
+.topbar :deep(button), .topbar button { -webkit-app-region: no-drag; }
+.tb-heading { display: flex; align-items: baseline; gap: 8px; white-space: nowrap; overflow: hidden; }
+.tb-title { font-family: var(--font-serif); font-size: 15px; font-weight: 600; letter-spacing: -0.01em; color: var(--text); }
+.tb-sub { font-family: var(--font-mono); font-size: 11px; color: var(--faint); }
+.win-controls { display: inline-flex; align-items: stretch; height: 100%; margin-right: -18px; margin-left: 4px; -webkit-app-region: no-drag; }
+.win-cap-btn { width: 44px; height: 100%; display: grid; place-items: center; color: var(--dim); transition: background 120ms, color 120ms; }
+.win-cap-btn:hover { background: var(--fill-tertiary); color: var(--text); }
+.win-cap-btn.close:hover { background: #c42b1c; color: #ffffff; }
 /* The off-page 体检 indicator is furniture, not the star of the row: quieter than the pills beside it,
    because it appears only while something else already has the user's attention. The spinner is the
    shared `.spin` on a `refresh` glyph — the same idiom as the scan pill — so reduced-motion tames it
@@ -466,20 +621,18 @@ function go(to: string) {
   100% { transform: translateY(0); }
 }
 @media (prefers-reduced-motion: reduce) {
+  .rail, .topbar, .rail-btn-enter-active, .rail-btn-leave-active { transition: none; }
   .scan-rail i { transition: none; }
   .scan-rail i::after { animation: none; opacity: 0; }
   .scan-rail.flash i { animation: none; }
   .count-bump { animation: none; }
 }
-.crumbs { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--faint); white-space: nowrap; overflow: hidden; }
-.crumbs b { color: var(--text); font-weight: 600; }
 .rail-icon { stroke: currentColor; fill: none; stroke-width: 1.6; flex: none; }
 /* The scrollbar takes its lane out of the right padding, not out of the content: the card keeps
    the same width whether or not the page scrolls, and nothing shifts when content grows. */
 .view { flex: 1; min-height: 0; overflow: auto; padding: 24px 18px 40px 28px; }
 
 @media (max-width: 900px) {
-  .shell { grid-template-columns: 1fr; }
   .rail { display: none; }
   .view { padding: 16px 12px 32px 16px; }
 }

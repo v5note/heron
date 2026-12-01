@@ -1,0 +1,2202 @@
+<!doctype html>
+<html lang="zh-CN" data-appearance="light" data-platform="mac">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Heron 苍鹭 · macOS Native Skill Manager</title>
+<style>
+/* ==========================================================================
+ * macOS Native System Tokens (Light Default + Dark Mode)
+ * ========================================================================== */
+:root {
+  --font-ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Helvetica Neue", sans-serif;
+  --font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "PingFang SC", sans-serif;
+  --font-mono: "SF Mono", ui-monospace, Menlo, monospace;
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+:root[data-appearance="light"] {
+  color-scheme: light;
+  --desktop: #e4e6eb;
+  --window-bg: #f5f5f7;
+  --sidebar-bg: rgba(236, 236, 240, 0.86);
+  --toolbar-bg: rgba(249, 249, 251, 0.88);
+  --canvas-bg: #fbfbfd;
+  --inspector-bg: #f5f5f7;
+  --group-bg: #ffffff;
+  --node-bg: #ffffff;
+  --node-hover: #f9f9fb;
+  --fill-tertiary: rgba(120, 120, 128, 0.12);
+  --fill-quaternary: rgba(120, 120, 128, 0.08);
+  --hairline: rgba(60, 60, 67, 0.12);
+  --hairline-strong: rgba(60, 60, 67, 0.22);
+  --label: #1d1d1f;
+  --label-2: #515154;
+  --label-3: #86868b;
+  --blue: #007aff;
+  --blue-soft: rgba(0, 122, 255, 0.12);
+  --green: #34c759;
+  --green-text: #1b8a3b;
+  --green-soft: rgba(52, 199, 89, 0.14);
+  --orange: #ff9500;
+  --orange-text: #b86600;
+  --orange-soft: rgba(255, 149, 0, 0.14);
+  --red: #ff3b30;
+  --red-soft: rgba(255, 59, 48, 0.12);
+  --window-shadow: 0 24px 64px rgba(0, 0, 0, 0.16), 0 0 0 0.5px rgba(0, 0, 0, 0.14);
+  --popover-shadow: 0 12px 32px rgba(0, 0, 0, 0.14), 0 0 0 0.5px rgba(0, 0, 0, 0.10);
+  --node-shadow: 0 1px 3px rgba(0, 0, 0, 0.05), 0 0 0 0.5px rgba(0, 0, 0, 0.09);
+}
+
+:root[data-appearance="dark"] {
+  color-scheme: dark;
+  --desktop: #121214;
+  --window-bg: #1e1e20;
+  --sidebar-bg: rgba(40, 40, 43, 0.84);
+  --toolbar-bg: rgba(34, 34, 36, 0.88);
+  --canvas-bg: #18181a;
+  --inspector-bg: #1e1e20;
+  --group-bg: #27272a;
+  --node-bg: #262629;
+  --node-hover: #2d2d31;
+  --fill-tertiary: rgba(255, 255, 255, 0.09);
+  --fill-quaternary: rgba(255, 255, 255, 0.05);
+  --hairline: rgba(255, 255, 255, 0.10);
+  --hairline-strong: rgba(255, 255, 255, 0.20);
+  --label: #f5f5f7;
+  --label-2: #aeaeb2;
+  --label-3: #6e6e73;
+  --blue: #0a84ff;
+  --blue-soft: rgba(10, 132, 255, 0.18);
+  --green: #30d158;
+  --green-text: #4cd964;
+  --green-soft: rgba(48, 209, 88, 0.16);
+  --orange: #ff9f0a;
+  --orange-text: #ffb340;
+  --orange-soft: rgba(255, 159, 10, 0.16);
+  --red: #ff453a;
+  --red-soft: rgba(255, 69, 58, 0.16);
+  --window-shadow: 0 28px 72px rgba(0, 0, 0, 0.65), 0 0 0 0.5px rgba(255, 255, 255, 0.14);
+  --popover-shadow: 0 16px 36px rgba(0, 0, 0, 0.55), 0 0 0 0.5px rgba(255, 255, 255, 0.12);
+  --node-shadow: 0 2px 6px rgba(0, 0, 0, 0.28), 0 0 0 0.5px rgba(255, 255, 255, 0.08);
+}
+
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; padding: 0; }
+body {
+  font-family: var(--font-ui);
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--label);
+  background: var(--desktop);
+  padding: 14px;
+  overflow: hidden;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+}
+button, input, select { font: inherit; color: inherit; }
+button { background: none; border: 0; padding: 0; cursor: pointer; }
+.mono { font-family: var(--font-mono); font-size: 11px; line-height: 15px; }
+
+/* ==========================================================================
+ * macOS Window Frame
+ * ========================================================================== */
+.mac-window {
+  width: 100%;
+  height: 100%;
+  border-radius: 12px;
+  background: var(--window-bg);
+  box-shadow: var(--window-shadow);
+  display: grid;
+  grid-template-columns: 214px minmax(0, 1fr);
+  overflow: hidden;
+  position: relative;
+}
+
+/* Source List Sidebar */
+.sidebar {
+  background: var(--sidebar-bg);
+  backdrop-filter: blur(28px);
+  -webkit-backdrop-filter: blur(28px);
+  border-right: 0.5px solid var(--hairline);
+  display: flex;
+  flex-direction: column;
+  padding: 14px 10px 12px;
+  min-height: 0;
+}
+
+.traffic-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 6px 16px;
+}
+.tl { width: 12px; height: 12px; border-radius: 50%; border: 0.5px solid rgba(0,0,0,0.14); }
+.tl.r { background: #ff5f57; }
+.tl.y { background: #febc2e; }
+.tl.g { background: #28c840; }
+.win-brand {
+  margin-left: 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--label-2);
+  letter-spacing: -0.01em;
+}
+
+.sb-section {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--label-3);
+  padding: 12px 10px 5px;
+}
+.sb-list { display: flex; flex-direction: column; gap: 2px; }
+.sb-item {
+  width: 100%;
+  height: 29px;
+  padding: 0 9px;
+  border-radius: 6px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--label);
+  text-align: left;
+  transition: background 140ms var(--ease);
+}
+.sb-item:hover { background: var(--fill-quaternary); }
+.sb-item.active {
+  background: var(--fill-tertiary);
+  font-weight: 600;
+}
+.sb-item .ic { color: var(--blue); display: grid; place-items: center; flex: none; }
+.sb-item .cnt {
+  margin-left: auto;
+  font-size: 11.5px;
+  color: var(--label-3);
+  font-variant-numeric: tabular-nums;
+}
+.sb-dot {
+  margin-left: auto;
+  width: 6px; height: 6px; border-radius: 50%;
+  background: var(--orange);
+}
+
+.sb-agents {
+  flex: 1;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.sb-add {
+  margin-top: 8px;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 6px;
+  display: flex; align-items: center; gap: 6px;
+  font-size: 12px; color: var(--blue); font-weight: 500;
+}
+.sb-add:hover { background: var(--blue-soft); }
+
+/* Right Main Column */
+.main-col {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--canvas-bg);
+}
+
+/* Unified macOS Toolbar */
+.toolbar {
+  height: 50px;
+  flex: none;
+  padding: 0 18px;
+  background: var(--toolbar-bg);
+  backdrop-filter: blur(20px);
+  border-bottom: 0.5px solid var(--hairline);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.tb-title { font-family: var(--font-display); font-size: 15px; font-weight: 600; letter-spacing: -0.01em; }
+.tb-sub { font-family: var(--font-mono); font-size: 11px; color: var(--label-3); margin-left: 6px; }
+.spacer { flex: 1; }
+
+.mac-seg {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 7px;
+  background: var(--fill-tertiary);
+}
+.mac-seg button {
+  height: 22px;
+  padding: 0 9px;
+  border-radius: 5px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--label-2);
+}
+.mac-seg button.active {
+  background: var(--group-bg);
+  color: var(--label);
+  box-shadow: 0 1px 2px rgba(0,0,0,0.12);
+}
+
+.mac-btn {
+  height: 27px;
+  padding: 0 11px;
+  border-radius: 6px;
+  background: var(--group-bg);
+  box-shadow: var(--node-shadow);
+  font-size: 12px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  transition: opacity 120ms, transform 100ms;
+}
+.mac-btn:hover { opacity: 0.88; }
+.mac-btn:active { transform: scale(0.97); }
+.mac-btn.blue {
+  background: var(--blue);
+  color: #ffffff;
+  box-shadow: none;
+}
+.mac-btn.tint {
+  background: var(--blue-soft);
+  color: var(--blue);
+  box-shadow: none;
+}
+.mac-btn.orange {
+  background: var(--orange-soft);
+  color: var(--orange-text);
+  box-shadow: none;
+}
+.mac-btn.sm { height: 23px; padding: 0 9px; font-size: 11.5px; border-radius: 5px; }
+
+/* ==========================================================================
+ * Core Spatial Graph + Right Inspector View
+ * ========================================================================== */
+.graph-workspace {
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 338px;
+  min-height: 0;
+}
+
+.graph-stage {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  padding: 16px 22px 12px;
+  overflow: hidden;
+  min-height: 0;
+  background: var(--canvas-bg);
+}
+.graph-board {
+  position: relative;
+  flex: 1;
+  display: flex;
+  justify-content: space-between;
+  align-items: stretch;
+  gap: 84px;
+  min-height: 0;
+  overflow: hidden;
+}
+.svg-layer {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.col-pane {
+  width: 43%;
+  max-width: 280px;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  z-index: 2;
+}
+.col-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 2px 8px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--label-3);
+  flex: none;
+}
+.col-search-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-bottom: 8px;
+  flex: none;
+}
+.mini-search {
+  flex: 1;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 6px;
+  background: var(--fill-quaternary);
+  border: 0.5px solid var(--hairline);
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.mini-search input { border: 0; outline: 0; background: transparent; width: 100%; font-size: 12px; }
+.node-col {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 2px 4px 10px 2px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.node-col::-webkit-scrollbar { width: 5px; }
+.node-col::-webkit-scrollbar-thumb { background: var(--hairline-strong); border-radius: 99px; }
+
+.col-group-hdr {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--label-3);
+  padding: 4px 2px 1px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.col-anchor {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  height: 22px;
+  margin: 2px 0;
+  border-radius: 6px;
+  background: var(--blue-soft);
+  color: var(--blue);
+  font-size: 11px;
+  font-weight: 600;
+  flex: none;
+}
+.col-anchor.show { display: flex; }
+
+.g-node {
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--node-bg);
+  box-shadow: var(--node-shadow);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  text-align: left;
+  flex: none;
+  transition: transform 160ms var(--ease), box-shadow 160ms var(--ease), opacity 180ms;
+}
+.g-node.compact {
+  padding: 6px 10px;
+  border-radius: 8px;
+  gap: 8px;
+}
+.g-node.compact .node-icon { width: 22px; height: 22px; border-radius: 6px; font-size: 11px; }
+.g-node.compact .node-title { font-size: 12.5px; }
+.g-node.compact .node-sub { display: none; }
+.g-node:hover { background: var(--node-hover); transform: translateY(-1px); }
+.g-node.selected {
+  box-shadow: 0 0 0 2px var(--blue), 0 4px 12px rgba(0, 122, 255, 0.16);
+}
+.g-node.dimmed { opacity: 0.45; }
+.g-node.absent { opacity: 0.55; }
+
+.node-icon {
+  width: 28px; height: 28px;
+  border-radius: 7px;
+  display: grid; place-items: center;
+  font-weight: 600; font-size: 12.5px; flex: none;
+}
+.node-main { min-width: 0; flex: 1; }
+.node-title { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.node-sub { font-size: 11px; color: var(--label-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.node-pill {
+  padding: 2px 7px;
+  border-radius: 99px;
+  font-size: 11px;
+  font-weight: 500;
+  background: var(--fill-quaternary);
+  color: var(--label-2);
+  flex: none;
+}
+.warn-dot {
+  width: 7px; height: 7px; border-radius: 50%;
+  background: var(--orange); flex: none;
+}
+
+/* Discovered Satellite Node */
+.g-node.discovered {
+  background: transparent;
+  box-shadow: none;
+  border: 1px dashed var(--blue);
+}
+
+.graph-legend {
+  margin-top: 16px;
+  padding-top: 10px;
+  border-top: 0.5px solid var(--hairline);
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  font-size: 11.5px;
+  color: var(--label-3);
+  flex-wrap: wrap;
+  z-index: 2;
+}
+.leg-line { display: inline-block; width: 18px; height: 2px; vertical-align: middle; margin-right: 5px; }
+.leg-line.solid { background: var(--blue); }
+.leg-line.dashed { background: repeating-linear-gradient(90deg, var(--orange) 0 4px, transparent 4px 7px); }
+
+/* ==========================================================================
+ * Right Native macOS Inspector (System Settings Grouped Style)
+ * ========================================================================== */
+.inspector {
+  background: var(--inspector-bg);
+  border-left: 0.5px solid var(--hairline);
+  overflow-y: auto;
+  padding: 18px 16px 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.insp-head {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.insp-title-row { display: flex; align-items: center; gap: 10px; }
+.insp-group-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--label-3);
+  padding: 0 4px 6px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.inset-group {
+  background: var(--group-bg);
+  border-radius: 10px;
+  box-shadow: var(--node-shadow);
+  overflow: visible;
+}
+.inset-row {
+  position: relative;
+  padding: 9px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.inset-row + .inset-row::before {
+  content: "";
+  position: absolute;
+  top: 0; left: 12px; right: 12px;
+  height: 0.5px;
+  background: var(--hairline);
+}
+.row-left { min-width: 0; flex: 1; display: flex; align-items: center; gap: 8px; }
+.row-name { font-size: 13px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.row-meta { font-size: 11px; color: var(--label-3); }
+
+.mode-link-tag {
+  font-size: 11px;
+  font-weight: 500;
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: var(--blue-soft);
+  color: var(--blue);
+  flex: none;
+}
+.mode-link-tag.copy {
+  background: var(--orange-soft);
+  color: var(--orange-text);
+}
+
+/* Native Apple Switch */
+.apple-switch {
+  width: 34px; height: 20px;
+  border-radius: 99px;
+  background: var(--fill-tertiary);
+  position: relative;
+  flex: none;
+  transition: background 180ms var(--ease);
+}
+.apple-switch::after {
+  content: "";
+  position: absolute;
+  top: 2px; left: 2px;
+  width: 16px; height: 16px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 3px rgba(0,0,0,0.22);
+  transition: transform 180ms var(--ease);
+}
+.apple-switch.on { background: var(--green); }
+.apple-switch.on::after { transform: translateX(14px); }
+
+/* Overflow ··· Menu */
+.more-btn {
+  width: 24px; height: 24px; border-radius: 5px;
+  display: grid; place-items: center;
+  color: var(--label-2);
+}
+.more-btn:hover { background: var(--fill-tertiary); color: var(--label); }
+.pop-menu {
+  position: absolute;
+  right: 10px;
+  top: 34px;
+  width: 184px;
+  padding: 5px;
+  border-radius: 9px;
+  background: var(--group-bg);
+  box-shadow: var(--popover-shadow);
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.pop-item {
+  width: 100%;
+  padding: 6px 9px;
+  border-radius: 5px;
+  font-size: 12.5px;
+  text-align: left;
+  color: var(--label);
+}
+.pop-item:hover { background: var(--blue); color: #ffffff; }
+.pop-item.danger { color: var(--red); }
+.pop-item.danger:hover { background: var(--red); color: #ffffff; }
+
+/* ==========================================================================
+ * Rich Gallery Views (Finder Library / App Store Install / Setapp Favorites)
+ * ========================================================================== */
+.center-scroll {
+  flex: 1;
+  overflow-y: auto;
+  padding: 22px 26px 40px;
+}
+.wide-wrap {
+  max-width: 1120px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+.search-field {
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 8px;
+  background: var(--fill-quaternary);
+  border: 0.5px solid var(--hairline);
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 220px;
+}
+.search-field input {
+  border: 0; outline: 0; background: transparent; width: 100%; font-size: 13px;
+}
+
+.gallery-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.cards-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(256px, 1fr));
+  gap: 12px;
+}
+.app-card {
+  padding: 15px 16px;
+  border-radius: 12px;
+  background: var(--group-bg);
+  box-shadow: var(--node-shadow);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  text-align: left;
+  transition: transform 160ms var(--ease), box-shadow 160ms var(--ease);
+}
+.app-card:hover { transform: translateY(-2px); box-shadow: var(--popover-shadow); }
+.app-card.selected { box-shadow: 0 0 0 2px var(--blue), var(--node-shadow); }
+.app-card-top { display: flex; align-items: flex-start; gap: 11px; }
+.app-icon-lg {
+  width: 38px; height: 38px;
+  border-radius: 9px;
+  display: grid; place-items: center;
+  font-weight: 700; font-size: 15px; flex: none;
+}
+.app-desc-2 {
+  font-size: 12px; line-height: 17px; color: var(--label-2);
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  min-height: 34px;
+}
+.app-card-foot {
+  margin-top: auto;
+  padding-top: 10px;
+  border-top: 0.5px solid var(--hairline);
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+}
+.dot-cluster { display: flex; align-items: center; gap: 5px; }
+.mini-ag-dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+
+/* Store Hero Split */
+.hero-split {
+  display: grid;
+  grid-template-columns: 1.35fr 1fr;
+  gap: 14px;
+}
+.featured-card {
+  padding: 18px 20px;
+  border-radius: 13px;
+  background: linear-gradient(135deg, rgba(0, 122, 255, 0.12), rgba(52, 199, 89, 0.08));
+  box-shadow: var(--node-shadow);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 12px;
+}
+.direct-card {
+  padding: 18px 20px;
+  border-radius: 13px;
+  background: var(--group-bg);
+  box-shadow: var(--node-shadow);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 10px;
+}
+.cat-pills { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.cat-pill {
+  height: 26px; padding: 0 11px; border-radius: 99px;
+  font-size: 12px; font-weight: 500;
+  background: var(--fill-quaternary); color: var(--label-2);
+  transition: all 140ms var(--ease);
+}
+.cat-pill:hover { background: var(--fill-tertiary); color: var(--label); }
+.cat-pill.active { background: var(--blue); color: #ffffff; }
+
+@media (max-width: 960px) {
+  .hero-split { grid-template-columns: 1fr; }
+}
+
+:root[data-platform="windows"] {
+  --font-ui: "Segoe UI Variable", "Segoe UI", "Microsoft YaHei UI", sans-serif;
+  --font-display: "Segoe UI Variable Display", "Segoe UI", "Microsoft YaHei UI", sans-serif;
+  --font-mono: "Cascadia Mono", Consolas, ui-monospace, monospace;
+}
+
+.win-app-mark { display: none; color: var(--blue); align-items: center; justify-content: center; }
+.win-controls { display: none; align-items: stretch; height: 100%; margin-right: -18px; margin-left: 6px; }
+.win-cap-btn {
+  width: 44px; height: 100%;
+  display: grid; place-items: center;
+  color: var(--label-2);
+  transition: background 120ms, color 120ms;
+}
+.win-cap-btn:hover { background: var(--fill-tertiary); color: var(--label); }
+.win-cap-btn.close:hover { background: #c42b1c; color: #ffffff; }
+
+:root[data-platform="windows"] .mac-window { border-radius: 8px; }
+:root[data-platform="windows"] .tl { display: none; }
+:root[data-platform="windows"] .win-app-mark { display: inline-flex; }
+:root[data-platform="windows"] .win-brand { margin-left: 2px; font-weight: 600; color: var(--label); }
+:root[data-platform="windows"] .win-controls { display: inline-flex; }
+:root[data-platform="windows"] .sb-item { position: relative; border-radius: 5px; }
+:root[data-platform="windows"] .sb-item.active::before {
+  content: "";
+  position: absolute;
+  left: 0; top: 6px; bottom: 6px;
+  width: 3px;
+  border-radius: 99px;
+  background: var(--blue);
+}
+:root[data-platform="windows"] .sheet-scrim { align-items: center; padding-top: 0; }
+:root[data-platform="windows"] .sheet { border-radius: 8px; }
+:root[data-platform="windows"] .sheet-foot { flex-direction: row-reverse; justify-content: flex-start; }
+
+/* ==========================================================================
+ * macOS Sheet Modal & Toast
+ * ========================================================================== */
+.sheet-scrim {
+  position: absolute;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.24);
+  display: none;
+  align-items: flex-start;
+  justify-content: center;
+  padding-top: 48px;
+  z-index: 50;
+}
+.sheet-scrim.open { display: flex; }
+.sheet {
+  width: 480px;
+  max-width: 92%;
+  max-height: calc(100% - 80px);
+  border-radius: 12px;
+  background: var(--window-bg);
+  box-shadow: var(--popover-shadow);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  animation: sheetDrop 200ms var(--ease);
+}
+@keyframes sheetDrop { from { opacity: 0; transform: translateY(-10px); } to { opacity: 1; transform: translateY(0); } }
+.sheet-head {
+  padding: 15px 18px;
+  border-bottom: 0.5px solid var(--hairline);
+  display: flex; align-items: center; justify-content: space-between;
+}
+.sheet-head h3 { margin: 0; font-size: 15px; font-weight: 600; }
+.sheet-body { padding: 16px 18px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; }
+.sheet-foot {
+  padding: 12px 18px;
+  border-top: 0.5px solid var(--hairline);
+  display: flex; justify-content: flex-end; gap: 8px;
+}
+.field {
+  width: 100%; height: 32px; padding: 0 10px;
+  border-radius: 7px; background: var(--group-bg);
+  border: 0.5px solid var(--hairline-strong); font-size: 13px;
+}
+.preview-pre {
+  margin: 0; padding: 12px; border-radius: 8px;
+  background: var(--group-bg); border: 0.5px solid var(--hairline);
+  font-family: var(--font-mono); font-size: 11.5px; line-height: 17px;
+  white-space: pre-wrap; color: var(--label-2);
+}
+
+.toast {
+  position: absolute;
+  bottom: 16px; left: 50%; transform: translateX(-50%);
+  padding: 7px 14px;
+  border-radius: 99px;
+  background: var(--label);
+  color: var(--group-bg);
+  font-size: 12px;
+  font-weight: 500;
+  box-shadow: var(--popover-shadow);
+  z-index: 70;
+  display: none;
+}
+.toast.show { display: block; }
+</style>
+</head>
+<body>
+<div class="mac-window" id="macWindow">
+  <!-- Translucent Source List Sidebar -->
+  <aside class="sidebar">
+    <div class="traffic-row">
+      <span class="tl r"></span>
+      <span class="tl y"></span>
+      <span class="tl g"></span>
+      <span class="win-app-mark" aria-hidden="true">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3c2.5 0 4.5 1.8 4.5 4.2 0 1.6-.8 2.8-2 3.8L19 16h-4l-1.5 5h-3L9 16H5l4.5-5C8.3 10 7.5 8.8 7.5 7.2 7.5 4.8 9.5 3 12 3z"/></svg>
+      </span>
+      <span class="win-brand">Heron</span>
+    </div>
+
+    <div class="sb-section">工作台</div>
+    <div class="sb-list" id="sbNav"></div>
+
+    <div class="sb-section">本机 Agent</div>
+    <div class="sb-agents" id="sbAgents"></div>
+
+    <button class="sb-add" id="btnSidebarAddAgent">+ 添加自定义 Agent</button>
+  </aside>
+
+  <!-- Main Column -->
+  <div class="main-col">
+    <header class="toolbar">
+      <span class="tb-title" id="tbTitle">关系星图</span>
+      <span class="tb-sub" id="tbStorePath">~/.heron/skills</span>
+      <div class="spacer"></div>
+      <div class="mac-seg" id="scaleSeg" title="切换示例数据规模">
+        <button data-scale="standard" class="active">标准</button>
+        <button data-scale="stress">45+ 压测</button>
+      </div>
+      <div class="mac-seg" id="osSeg">
+        <button data-os="mac" class="active">macOS</button>
+        <button data-os="windows">Windows</button>
+      </div>
+      <button class="mac-btn" id="btnAppearance">深色</button>
+      <button class="mac-btn" id="btnScan">扫描</button>
+      <button class="mac-btn blue" id="btnAdoptSheet">收拢 4 项</button>
+      <div class="win-controls" aria-label="Windows 窗口控制">
+        <button class="win-cap-btn" onclick="showToast('Windows 窗口：最小化')" title="最小化">
+          <svg width="10" height="10" viewBox="0 0 10 10"><path d="M1 5h8" stroke="currentColor" stroke-width="1.1"/></svg>
+        </button>
+        <button class="win-cap-btn" onclick="showToast('Windows 窗口：最大化 / 还原')" title="最大化">
+          <svg width="10" height="10" viewBox="0 0 10 10"><rect x="1.5" y="1.5" width="7" height="7" fill="none" stroke="currentColor" stroke-width="1"/></svg>
+        </button>
+        <button class="win-cap-btn close" onclick="showToast('Windows 窗口：关闭（最小化到系统托盘）')" title="关闭">
+          <svg width="10" height="10" viewBox="0 0 10 10"><path d="M1.5 1.5 8.5 8.5M8.5 1.5 1.5 8.5" stroke="currentColor" stroke-width="1.1"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <div id="contentArea" style="flex:1;display:flex;min-height:0;"></div>
+  </div>
+
+  <!-- Native Sheet Overlay -->
+  <div class="sheet-scrim" id="sheetScrim">
+    <div class="sheet" id="sheetBox"></div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+</div>
+
+<script>
+// ==========================================================================
+// 1. State Model
+// ==========================================================================
+const state = {
+  appearance: "light", // light (default) | dark
+  os: "mac",           // mac | windows
+  view: "graph",       // graph | library | install | favorites
+  focusType: "agent",  // agent | skill
+  focusId: "claude",   // agent.id or skill.slug
+  openMenuId: null,    // unmanaged item overflow menu id
+  searchQ: "",
+  libFilter: "all",    // all | distributed | undistributed
+  libLayout: "grid",   // grid | list
+  libSelectedSlug: "huashu-design",
+  mktCategory: "全部",
+  mktSource: "all",
+  favFilter: "all",    // all | pending | installed
+  scaleMode: "standard", // standard | stress
+  graphQuery: "",
+  onlyConnected: false,
+  focusOnlyEdges: true,
+  showAbsentAgents: false,
+
+  agents: [
+    { id: "claude", name: "Claude Code", tint: "#d97757", detected: true, custom: false, macPath: "~/.claude/skills", winPath: "%USERPROFILE%\\.claude\\skills", defaultMode: "auto" },
+    { id: "cursor", name: "Cursor", tint: "#007aff", detected: true, custom: false, macPath: "~/.cursor/skills", winPath: "%USERPROFILE%\\.cursor\\skills", defaultMode: "auto" },
+    { id: "codex", name: "Codex", tint: "#34c759", detected: true, custom: false, macPath: "~/.codex/skills", winPath: "%USERPROFILE%\\.codex\\skills", defaultMode: "auto" },
+    { id: "trae", name: "Trae", tint: "#af52de", detected: true, custom: false, macPath: "~/.trae/skills", winPath: "%USERPROFILE%\\.trae\\skills", defaultMode: "copy" },
+    { id: "antigravity", name: "Antigravity", tint: "#ff9500", detected: true, custom: false, macPath: "~/.gemini/config/skills", winPath: "%USERPROFILE%\\.gemini\\config\\skills", defaultMode: "auto" }
+  ],
+
+  discoveredAgents: [
+    {
+      id: "windsurf",
+      name: "Windsurf",
+      tint: "#30b0c7",
+      macPath: "~/.windsurf/skills",
+      winPath: "%USERPROFILE%\\.windsurf\\skills",
+      foundSkills: [
+        { id: "u_ws", slug: "windsurf-rules", kind: "dir", desc: "Cascade 工作流规范", rawMac: "~/.windsurf/skills/windsurf-rules", rawWin: "%USERPROFILE%\\.windsurf\\skills\\windsurf-rules", md: "---\nname: windsurf-rules\n---\n\n优先保持小步原子提交。" }
+      ]
+    },
+    {
+      id: "roo",
+      name: "Roo Code",
+      tint: "#5856d6",
+      macPath: "~/.roo/skills",
+      winPath: "%USERPROFILE%\\.roo\\skills",
+      foundSkills: []
+    }
+  ],
+
+  skills: [
+    { slug: "huashu-design", tint: "#007aff", category: "设计原型", version: "v3.0.0", desc: "HTML 高保真原型、幻灯片与交互设计工作流", origin: "GitHub", md: "---\nname: huashu-design\nversion: 3.0.0\n---\n\n先出三方向初稿，选定后再展开高保真精修与交互验证。", map: { claude: "link", cursor: "link", antigravity: "link" } },
+    { slug: "ai-code-review", tint: "#34c759", category: "代码审查", version: "v1.4.2", desc: "多专家对抗代码审查与精确行号证据闸门", origin: "GitHub", md: "---\nname: ai-code-review\nversion: 1.4.2\n---\n\n覆盖 Go / Python / Java / TS 规则扫描，每条结论附精确行号。", map: { claude: "link", cursor: "link", codex: "link" } },
+    { slug: "wechat-mp", tint: "#ff9500", category: "内容创作", version: "local", desc: "微信公众号贴图渲染与长文排版工坊", origin: "本地收拢", md: "---\nname: wechat-mp\n---\n\n内置 20 套主题与无头 Chrome 贴图渲染流水线。", map: { claude: "link", trae: "copy" } },
+    { slug: "diagnosing-bugs", tint: "#af52de", category: "工程排错", version: "local", desc: "性能回归与疑难故障系统化定位闭环", origin: "本地收拢", md: "---\nname: diagnosing-bugs\n---\n\n先复现再二分定位，禁止无依据猜测修复。", map: {} }
+  ],
+
+  unmanaged: [
+    { id: "u1", agentId: "claude", slug: "code-review-checklist", kind: "dir", note: "与 Cursor 重复", rawMac: "~/.claude/skills/code-review-checklist", rawWin: "%USERPROFILE%\\.claude\\skills\\code-review-checklist", md: "---\nname: code-review-checklist\n---\n\n1. 检查密钥\n2. 核对异步边界" },
+    { id: "u2", agentId: "claude", slug: "find-skills", kind: "symlink", note: "外部软链", rawMac: "~/.claude/skills/find-skills", rawWin: "%USERPROFILE%\\.claude\\skills\\find-skills", tgtMac: "~/.agents/skills/find-skills", tgtWin: "%USERPROFILE%\\.agents\\skills\\find-skills", md: "---\nname: find-skills\n---\n\n检索开放市场与本地 Skill。" },
+    { id: "u3", agentId: "cursor", slug: "code-review-checklist", kind: "dir", note: "与 Claude 重复", rawMac: "~/.cursor/skills/code-review-checklist", rawWin: "%USERPROFILE%\\.cursor\\skills\\code-review-checklist", md: "---\nname: code-review-checklist\n---\n\n1. 检查密钥" },
+    { id: "u4", agentId: "cursor", slug: "old-prompt-helper", kind: "broken", note: "失效坏链", rawMac: "~/.cursor/skills/old-prompt-helper", rawWin: "%USERPROFILE%\\.cursor\\skills\\old-prompt-helper", tgtMac: "~/Desktop/deleted/old-prompt-helper", tgtWin: "%USERPROFILE%\\Desktop\\deleted\\old-prompt-helper", md: "目标目录已不存在。" },
+    { id: "u5", agentId: "codex", slug: "sql-migration-guard", kind: "dir", note: "本地目录", rawMac: "~/.codex/skills/sql-migration-guard", rawWin: "%USERPROFILE%\\.codex\\skills\\sql-migration-guard", md: "---\nname: sql-migration-guard\n---\n\n检查在线 DDL 锁表风险。" }
+  ],
+
+  market: [
+    { id: "m1", slug: "rust-tauri-v2", tint: "#ff6b35", category: "开发工具", market: "skills.sh", stars: "1.8k", featured: true, url: "https://github.com/tauri-apps/skill-tauri-v2", desc: "Tauri 2 IPC 安全边界、状态管理与跨平台签名打包完整指南。" },
+    { id: "m2", slug: "domain-modeling", tint: "#5856d6", category: "架构与文档", market: "ClawHub", stars: "942", featured: false, url: "https://github.com/ddd-skills/domain-modeling", desc: "领域建模术语提炼、上下文边界划分与 ADR 架构决策模板。" },
+    { id: "m3", slug: "mcp-app-dev", tint: "#007aff", category: "开发工具", market: "ModelScope", stars: "685", featured: false, url: "https://modelscope.cn/skills/mcp-app-dev", desc: "构建与调试带交互式原生 UI 面板的 MCP Server 应用。" },
+    { id: "m4", slug: "api-contract-diff", tint: "#34c759", category: "代码审查", market: "skills.sh", stars: "620", featured: false, url: "https://github.com/openapi-tools/api-contract-diff", desc: "OpenAPI / Protobuf 接口变更破坏性检测与调用方影响评估。" },
+    { id: "m5", slug: "swiftui-motion", tint: "#ff2d55", category: "开发工具", market: "ClawHub", stars: "530", featured: false, url: "https://github.com/apple-ui/swiftui-motion", desc: "macOS / iOS Spring 动画曲线、MatchedGeometry 与状态过渡规范。" },
+    { id: "m6", slug: "sql-perf-audit", tint: "#ff9500", category: "代码审查", market: "ModelScope", stars: "410", featured: false, url: "https://modelscope.cn/skills/sql-perf-audit", desc: "慢查询执行计划分析、联合索引建议与表锁风险审计。" }
+  ],
+
+  favorites: [
+    { id: "f1", slug: "domain-modeling", tint: "#5856d6", market: "ClawHub", url: "https://github.com/ddd-skills/domain-modeling", desc: "领域建模术语提炼、上下文边界划分与 ADR 架构决策模板。", note: "新项目建模时常备", addedAt: "2 天前" },
+    { id: "f2", slug: "huashu-design", tint: "#007aff", market: "GitHub", url: "https://github.com/v5note/huashu-design", desc: "HTML 高保真原型与幻灯片设计工作流", note: "三方向设计规范", addedAt: "1 周前" },
+    { id: "f3", slug: "rust-tauri-v2", tint: "#ff6b35", market: "skills.sh", url: "https://github.com/tauri-apps/skill-tauri-v2", desc: "Tauri 2 IPC 安全边界、状态管理与跨平台签名打包完整指南。", note: "桌面端升级用", addedAt: "昨天" }
+  ]
+};
+
+// ==========================================================================
+// 2. Helpers
+// ==========================================================================
+function esc(v) {
+  return String(v).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+function storePath() { return state.os === "windows" ? "%USERPROFILE%\\.heron\\skills" : "~/.heron/skills"; }
+function linkWord() { return state.os === "windows" ? "连接点" : "软链"; }
+function linkTech() { return state.os === "windows" ? "Junction" : "Symlink"; }
+function agPath(a) { return state.os === "windows" ? a.winPath : a.macPath; }
+function adoptable() { return state.unmanaged.filter(u => !u.ignored && u.kind !== "broken"); }
+function showToast(msg) {
+  const t = document.getElementById("toast");
+  t.textContent = msg;
+  t.classList.add("show");
+  clearTimeout(window._nt);
+  window._nt = setTimeout(() => t.classList.remove("show"), 2400);
+}
+
+// ==========================================================================
+// 3. Sidebar & Toolbar
+// ==========================================================================
+const NAVS = [
+  { id: "graph", label: "关系星图", svg: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="6" cy="7" r="2.5"/><circle cx="6" cy="17" r="2.5"/><circle cx="18" cy="12" r="2.5"/><path d="M8.5 7.8 15.6 11.2M8.5 16.2 15.6 12.8"/></svg>' },
+  { id: "library", label: "公共库", svg: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/></svg>' },
+  { id: "install", label: "发现与安装", svg: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 4v11m0 0-4-4m4 4 4-4M5 20h14"/></svg>' },
+  { id: "favorites", label: "我的收藏", svg: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m12 3 2.7 5.5 6 .9-4.3 4.2 1 6-5.4-2.8-5.4 2.8 1-6L3.3 9.4l6-.9L12 3z"/></svg>' }
+];
+
+function renderChrome() {
+  document.documentElement.setAttribute("data-appearance", state.appearance);
+  document.documentElement.setAttribute("data-platform", state.os);
+  document.getElementById("btnAppearance").textContent = state.appearance === "light" ? "深色" : "浅色";
+  document.getElementById("tbStorePath").textContent = storePath();
+  document.querySelectorAll("#osSeg button").forEach(b => b.classList.toggle("active", b.dataset.os === state.os));
+  document.querySelectorAll("#scaleSeg button").forEach(b => b.classList.toggle("active", b.dataset.scale === state.scaleMode));
+
+  const navEl = document.getElementById("sbNav");
+  navEl.innerHTML = NAVS.map(n => `
+    <button class="sb-item ${state.view === n.id ? "active" : ""}" data-nav="${n.id}">
+      <span class="ic">${n.svg}</span>
+      <span>${n.label}</span>
+      ${n.id === "library" ? `<span class="cnt">${state.skills.length}</span>` : ""}
+      ${n.id === "favorites" ? `<span class="cnt">${state.favorites.length}</span>` : ""}
+    </button>
+  `).join("");
+  navEl.querySelectorAll("[data-nav]").forEach(b => b.addEventListener("click", () => {
+    state.view = b.dataset.nav;
+    renderAll();
+  }));
+
+  const agEl = document.getElementById("sbAgents");
+  agEl.innerHTML = state.agents.map(a => {
+    const hasUnm = state.unmanaged.some(u => u.agentId === a.id && !u.ignored);
+    const active = state.view === "graph" && state.focusType === "agent" && state.focusId === a.id;
+    return `
+      <button class="sb-item ${active ? "active" : ""}" data-sb-ag="${esc(a.id)}">
+        <span style="width:8px;height:8px;border-radius:3px;background:${a.tint};flex:none;"></span>
+        <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(a.name)}</span>
+        ${hasUnm ? `<span class="sb-dot" title="含待处理项"></span>` : ""}
+      </button>
+    `;
+  }).join("");
+  agEl.querySelectorAll("[data-sb-ag]").forEach(b => b.addEventListener("click", () => {
+    state.view = "graph";
+    state.focusType = "agent";
+    state.focusId = b.dataset.sbAg;
+    renderAll();
+  }));
+
+  const curNav = NAVS.find(n => n.id === state.view);
+  document.getElementById("tbTitle").textContent = curNav ? curNav.label : "关系星图";
+
+  const pending = adoptable().length;
+  const adoptBtn = document.getElementById("btnAdoptSheet");
+  if (pending > 0) {
+    adoptBtn.style.display = "inline-flex";
+    adoptBtn.textContent = `收拢 ${pending} 项`;
+  } else {
+    adoptBtn.style.display = "none";
+  }
+}
+
+// ==========================================================================
+// 4. Views
+// ==========================================================================
+function renderAll() {
+  renderChrome();
+  const area = document.getElementById("contentArea");
+  if (state.view === "graph") renderGraphView(area);
+  else if (state.view === "library") renderLibraryView(area);
+  else if (state.view === "install") renderInstallView(area);
+  else if (state.view === "favorites") renderFavoritesView(area);
+}
+
+// ---------- Core View: Interactive Visual Graph + Native Inspector ----------
+const STANDARD_SNAPSHOT = {
+  agents: JSON.parse(JSON.stringify(state.agents)),
+  skills: JSON.parse(JSON.stringify(state.skills)),
+  unmanaged: JSON.parse(JSON.stringify(state.unmanaged)),
+  discoveredAgents: JSON.parse(JSON.stringify(state.discoveredAgents))
+};
+
+function applyScaleDataset(mode) {
+  state.scaleMode = mode;
+  state.graphQuery = "";
+  state.onlyConnected = false;
+  state.showAbsentAgents = false;
+  if (mode === "standard") {
+    state.agents = JSON.parse(JSON.stringify(STANDARD_SNAPSHOT.agents));
+    state.skills = JSON.parse(JSON.stringify(STANDARD_SNAPSHOT.skills));
+    state.unmanaged = JSON.parse(JSON.stringify(STANDARD_SNAPSHOT.unmanaged));
+    state.discoveredAgents = JSON.parse(JSON.stringify(STANDARD_SNAPSHOT.discoveredAgents));
+    state.focusType = "agent";
+    state.focusId = "claude";
+    showToast("已切换至标准示例（4 Skill · 5 Agent）");
+    renderAll();
+    return;
+  }
+
+  const stressAgents = [
+    { id: "claude", name: "Claude Code", tint: "#d97757", detected: true, custom: false, macPath: "~/.claude/skills", winPath: "%USERPROFILE%\\.claude\\skills", defaultMode: "auto" },
+    { id: "cursor", name: "Cursor", tint: "#007aff", detected: true, custom: false, macPath: "~/.cursor/skills", winPath: "%USERPROFILE%\\.cursor\\skills", defaultMode: "auto" },
+    { id: "codex", name: "Codex", tint: "#34c759", detected: true, custom: false, macPath: "~/.codex/skills", winPath: "%USERPROFILE%\\.codex\\skills", defaultMode: "auto" },
+    { id: "trae", name: "Trae", tint: "#af52de", detected: true, custom: false, macPath: "~/.trae/skills", winPath: "%USERPROFILE%\\.trae\\skills", defaultMode: "copy" },
+    { id: "antigravity", name: "Antigravity", tint: "#ff9500", detected: true, custom: false, macPath: "~/.gemini/config/skills", winPath: "%USERPROFILE%\\.gemini\\config\\skills", defaultMode: "auto" },
+    { id: "copilot", name: "GitHub Copilot", tint: "#5856d6", detected: true, custom: false, macPath: "~/.copilot/skills", winPath: "%USERPROFILE%\\.copilot\\skills", defaultMode: "auto" },
+    { id: "opencode", name: "opencode", tint: "#30b0c7", detected: true, custom: false, macPath: "~/.config/opencode/skills", winPath: "%USERPROFILE%\\.config\\opencode\\skills", defaultMode: "auto" },
+    { id: "agents", name: "Agents (.agents)", tint: "#64748b", detected: true, custom: false, macPath: "~/.agents/skills", winPath: "%USERPROFILE%\\.agents\\skills", defaultMode: "auto" },
+    { id: "cline", name: "Cline", tint: "#8e8e93", detected: false, custom: false, macPath: "~/.cline/skills", winPath: "%USERPROFILE%\\.cline\\skills", defaultMode: "auto" },
+    { id: "qoder", name: "Qoder", tint: "#8e8e93", detected: false, custom: false, macPath: "~/.qoder/skills", winPath: "%USERPROFILE%\\.qoder\\skills", defaultMode: "auto" },
+    { id: "trae-cn", name: "Trae CN", tint: "#8e8e93", detected: false, custom: false, macPath: "~/.trae-cn/skills", winPath: "%USERPROFILE%\\.trae-cn\\skills", defaultMode: "auto" },
+    { id: "workbuddy", name: "WorkBuddy", tint: "#8e8e93", detected: false, custom: false, macPath: "~/.workbuddy/skills", winPath: "%USERPROFILE%\\.workbuddy\\skills", defaultMode: "auto" },
+    { id: "grok", name: "Grok Build", tint: "#8e8e93", detected: false, custom: false, macPath: "~/.grok/skills", winPath: "%USERPROFILE%\\.grok\\skills", defaultMode: "auto" }
+  ];
+
+  const slugs = [
+    ["huashu-design", "#007aff", "设计原型", "HTML 高保真原型与交互选型"],
+    ["ai-code-review", "#34c759", "代码审查", "多专家对抗代码审查与行号证据"],
+    ["wechat-mp", "#ff9500", "内容创作", "微信公众号贴图渲染与排版"],
+    ["diagnosing-bugs", "#af52de", "工程排错", "疑难故障系统化定位闭环"],
+    ["rust-tauri-v2", "#ff6b35", "开发工具", "Tauri 2 IPC 安全与跨平台打包"],
+    ["domain-modeling", "#5856d6", "架构与文档", "领域模型术语与 ADR 模板"],
+    ["api-contract-diff", "#34c759", "代码审查", "OpenAPI 接口破坏性变更检测"],
+    ["mcp-app-dev", "#007aff", "开发工具", "交互式 MCP Server UI 面板开发"],
+    ["swiftui-motion", "#ff2d55", "设计原型", "Apple Spring 动画与过渡曲线"],
+    ["sql-perf-audit", "#ff9500", "代码审查", "慢查询计划与索引锁表审计"],
+    ["git-bisect-pro", "#30b0c7", "工程排错", "自动化二分定位回归提交"],
+    ["react-perf-trace", "#007aff", "工程排错", "React 渲染火焰图与重绘排查"],
+    ["k8s-pod-debug", "#5856d6", "开发工具", "Kubernetes Pod CrashLoop 诊断"],
+    ["openapi-codegen", "#34c759", "开发工具", "强类型 API SDK 自动化生成"],
+    ["drizzle-migrations", "#ff9500", "开发工具", "零停机数据库 Schema 迁移检查"],
+    ["playwright-e2e", "#34c759", "代码审查", "端到端无头浏览器回归测试"],
+    ["docker-layer-slim", "#007aff", "开发工具", "多阶段镜像体积压缩与缓存优化"],
+    ["typescript-strict", "#007aff", "代码审查", "严格类型收窄与零 any 校验"],
+    ["css-grid-master", "#af52de", "设计原型", "响应式非对称网格排版规范"],
+    ["nextjs-app-router", "#5856d6", "开发工具", "RSC 边界与流式 SSR 缓存策略"],
+    ["vite-bundle-audit", "#ff9500", "工程排错", "前端产物分包体积与 Tree-shaking"],
+    ["oauth2-pkce-guard", "#ff3b30", "代码审查", "OAuth 2.1 PKCE 认证流安全核查"],
+    ["redis-cache-pattern", "#ff6b35", "架构与文档", "缓存穿透击穿防护与过期策略"],
+    ["postgres-index-tune", "#30b0c7", "开发工具", "PG B-Tree / GIN 索引优化"],
+    ["grpc-proto-lint", "#34c759", "代码审查", "Protobuf 向后兼容性静态检查"],
+    ["terraform-state-safe", "#af52de", "开发工具", "IaC 状态锁与变更计划预检"],
+    ["github-actions-ci", "#007aff", "开发工具", "CI 矩阵缓存与最小权限 Token"],
+    ["rust-unsafe-audit", "#ff3b30", "代码审查", "Rust unsafe 块内存安全边界审查"],
+    ["tauri-updater-sign", "#ff9500", "开发工具", "minisign 公钥验签与自动发布"],
+    ["macos-notarize", "#5856d6", "开发工具", "Apple 公证与签名流程指南"],
+    ["figma-tokens-sync", "#af52de", "设计原型", "Figma 双层变量同步到 CSS"],
+    ["a11y-wcag-check", "#34c759", "代码审查", "WCAG 对比度与键盘焦点无障碍检查"],
+    ["i18n-key-verifier", "#30b0c7", "代码审查", "中英文词条完整性与插值校验"],
+    ["sentry-triage", "#ff6b35", "工程排错", "线上异常堆栈聚类与优先级分诊"],
+    ["llm-eval-harness", "#5856d6", "架构与文档", "大模型提示词回归评测集构建"],
+    ["prompt-injection-test", "#ff3b30", "代码审查", "Agent 越权与提示词注入红队测试"],
+    ["rag-chunk-eval", "#007aff", "架构与文档", "检索分块召回率与重排基准评测"],
+    ["vector-index-bench", "#30b0c7", "开发工具", "HNSW 向量索引延迟与内存压测"],
+    ["python-uv-workflow", "#34c759", "开发工具", "uv 极速依赖解析与虚拟环境规范"],
+    ["pytest-fixtures", "#ff9500", "代码审查", "可复用隔离测试夹具编写模板"],
+    ["go-race-detector", "#30b0c7", "工程排错", "Go 并发竞态与 Goroutine 泄漏排查"],
+    ["zig-cross-build", "#ff9500", "开发工具", "Zig 零依赖跨平台静态交叉编译"],
+    ["wasm-simd-opt", "#af52de", "开发工具", "WebAssembly SIMD 向量加速模式"],
+    ["electron-to-tauri", "#007aff", "架构与文档", "桌面应用从 Electron 迁移至 Tauri"],
+    ["changelog-release", "#34c759", "架构与文档", "语义化版本发布说明自动生成"]
+  ];
+
+  const stressSkills = slugs.map((item, idx) => {
+    const map = {};
+    if (idx < 14) map.claude = "link";
+    if (idx >= 3 && idx < 15) map.cursor = "link";
+    if (idx % 5 === 0) map.codex = "link";
+    if (idx % 7 === 1) map.trae = "copy";
+    if (idx % 8 === 0) map.antigravity = "link";
+    if (idx % 9 === 2) map.copilot = "link";
+    if (idx % 10 === 3) map.opencode = "link";
+    if (idx % 4 === 0) map.agents = "link";
+    return {
+      slug: item[0], tint: item[1], category: item[2],
+      version: idx % 3 === 0 ? "v2.1.0" : "v1.4.0",
+      desc: item[3],
+      origin: idx % 4 === 0 ? "本地收拢" : "GitHub",
+      md: `---\nname: ${item[0]}\n---\n\n${item[3]}。`,
+      map
+    };
+  });
+
+  state.agents = stressAgents;
+  state.skills = stressSkills;
+  state.unmanaged = JSON.parse(JSON.stringify(STANDARD_SNAPSHOT.unmanaged));
+  state.discoveredAgents = JSON.parse(JSON.stringify(STANDARD_SNAPSHOT.discoveredAgents));
+  state.focusType = "agent";
+  state.focusId = "claude";
+  showToast("已切换至压测数据：45 个 Skill · 13 个 Agent");
+  renderAll();
+}
+
+function renderGraphView(area) {
+  const isCompact = state.skills.length > 10 || state.agents.length > 8;
+  const q = state.graphQuery.trim().toLowerCase();
+
+  // Filter skills
+  let filteredSkills = state.skills.filter(s => {
+    if (q && !(s.slug + " " + s.desc).toLowerCase().includes(q)) return false;
+    if (state.onlyConnected && state.focusType === "agent" && !s.map[state.focusId]) return false;
+    return true;
+  });
+
+  // Smart Pinning for Left Column (when Agent focused, connected skills pinned to top)
+  let pinnedSkills = [];
+  let unpinnedSkills = filteredSkills;
+  if (state.focusType === "agent") {
+    pinnedSkills = filteredSkills.filter(s => !!s.map[state.focusId]);
+    unpinnedSkills = filteredSkills.filter(s => !s.map[state.focusId]);
+  }
+
+  // Right Column: Detected vs Undetected + Smart Pinning when Skill focused
+  const detectedAgs = state.agents.filter(a => a.detected !== false);
+  const absentAgs = state.agents.filter(a => a.detected === false);
+  let orderedDetected = detectedAgs;
+  if (state.focusType === "skill") {
+    const fSk = state.skills.find(s => s.slug === state.focusId);
+    if (fSk) {
+      orderedDetected = [
+        ...detectedAgs.filter(a => !!fSk.map[a.id]),
+        ...detectedAgs.filter(a => !fSk.map[a.id])
+      ];
+    }
+  }
+
+  const renderSkillNode = (s) => {
+    const cnt = Object.keys(s.map).length;
+    const isSel = state.focusType === "skill" && state.focusId === s.slug;
+    const isConnected = state.focusType === "agent" && !!s.map[state.focusId];
+    const dimmed = state.focusType === "agent" && !isConnected;
+    const tint = s.tint || "#007aff";
+    return `
+      <button class="g-node ${isCompact ? "compact" : ""} ${isSel ? "selected" : ""} ${dimmed ? "dimmed" : ""}" data-node-skill="${esc(s.slug)}">
+        <div class="node-icon" style="background:${tint}20;color:${tint};">${esc(s.slug[0].toUpperCase())}</div>
+        <div class="node-main">
+          <div class="node-title">${esc(s.slug)}</div>
+          <div class="node-sub">${esc(s.origin)}</div>
+        </div>
+        <span class="node-pill">${cnt}</span>
+      </button>
+    `;
+  };
+
+  const renderAgentNode = (a) => {
+    const eCnt = state.skills.filter(s => !!s.map[a.id]).length;
+    const hasUnm = state.unmanaged.some(u => u.agentId === a.id && !u.ignored);
+    const isSel = state.focusType === "agent" && state.focusId === a.id;
+    const skillObj = state.focusType === "skill" ? state.skills.find(s => s.slug === state.focusId) : null;
+    const isConnected = skillObj && !!skillObj.map[a.id];
+    const dimmed = state.focusType === "skill" && !isConnected;
+    return `
+      <button class="g-node ${isCompact ? "compact" : ""} ${a.detected === false ? "absent" : ""} ${isSel ? "selected" : ""} ${dimmed ? "dimmed" : ""}" data-node-agent="${esc(a.id)}">
+        <div class="node-icon" style="background:${a.tint}22;color:${a.tint};">${esc(a.name[0])}</div>
+        <div class="node-main">
+          <div class="node-title">${esc(a.name)}</div>
+          <div class="node-sub">${a.detected === false ? "未检测到" : `${eCnt} 个已连接`}</div>
+        </div>
+        ${hasUnm ? `<span class="warn-dot" title="含未收拢原有项"></span>` : ""}
+      </button>
+    `;
+  };
+
+  area.innerHTML = `
+    <div class="graph-workspace">
+      <div class="graph-stage" id="graphStage">
+        <div class="graph-board" id="graphBoard">
+          <svg class="svg-layer" id="svgEdges"></svg>
+
+          <!-- Left Column: Public Skills (Independent Scroll + Smart Pinning) -->
+          <div class="col-pane">
+            <div class="col-head">
+              <span>公共 Skill 库（${state.skills.length}）</span>
+              ${isCompact ? `<span style="color:var(--blue);">紧凑视图</span>` : ""}
+            </div>
+            <div class="col-search-row">
+              <label class="mini-search">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="var(--label-3)" stroke-width="1.8"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+                <input id="graphSkillQ" type="search" value="${esc(state.graphQuery)}" placeholder="过滤 Skill..." />
+              </label>
+              <button class="mac-btn sm ${state.onlyConnected ? "tint" : ""}" id="btnOnlyConn" title="仅显示与当前焦点相连的 Skill">已连接</button>
+            </div>
+            <button class="col-anchor" id="skillTopAnchor">↑ 上方还有 0 条连接</button>
+            <div class="node-col" id="skillNodesCol">
+              ${state.focusType === "agent" ? `
+                ${pinnedSkills.length ? `<div class="col-group-hdr"><span>已连接当前 Agent</span><span>${pinnedSkills.length}</span></div>` : ""}
+                ${pinnedSkills.map(renderSkillNode).join("")}
+                ${unpinnedSkills.length ? `<div class="col-group-hdr" style="margin-top:4px;"><span>未连接</span><span>${unpinnedSkills.length}</span></div>` : ""}
+                ${unpinnedSkills.map(renderSkillNode).join("")}
+              ` : filteredSkills.map(renderSkillNode).join("")}
+            </div>
+            <button class="col-anchor" id="skillBotAnchor">↓ 下方还有 0 条连接</button>
+          </div>
+
+          <!-- Right Column: Agents (Independent Scroll + Undetected Collapse) -->
+          <div class="col-pane">
+            <div class="col-head">
+              <span>本机 Agent（${detectedAgs.length}/${state.agents.length}）</span>
+              ${absentAgs.length ? `<button class="mac-btn sm" id="btnToggleAbsent">${state.showAbsentAgents ? "收起未检测" : `未检测 ${absentAgs.length}`}</button>` : ""}
+            </div>
+            <button class="col-anchor" id="agentTopAnchor">↑ 上方还有 0 条连接</button>
+            <div class="node-col" id="agentNodesCol">
+              ${orderedDetected.map(renderAgentNode).join("")}
+              ${state.discoveredAgents.map(d => `
+                <div class="g-node discovered ${isCompact ? "compact" : ""}">
+                  <div class="node-icon" style="background:${d.tint}22;color:${d.tint};">${esc(d.name[0])}</div>
+                  <div class="node-main">
+                    <div class="node-title">${esc(d.name)}</div>
+                    <div class="node-sub">发现新目录 · ${d.foundSkills.length} 项</div>
+                  </div>
+                  <button class="mac-btn tint sm" data-onboard="${esc(d.id)}">+ 接入</button>
+                </div>
+              `).join("")}
+              ${(absentAgs.length && state.showAbsentAgents) ? `
+                <div class="col-group-hdr" style="margin-top:6px;"><span>本机未检测到</span><span>${absentAgs.length}</span></div>
+                ${absentAgs.map(renderAgentNode).join("")}
+              ` : ""}
+            </div>
+            <button class="col-anchor" id="agentBotAnchor">↓ 下方还有 0 条连接</button>
+          </div>
+        </div>
+
+        <div class="graph-legend">
+          <span><i class="leg-line solid"></i>${linkTech()} 软连接（自动识别）</span>
+          <span><i class="leg-line dashed"></i>Copy 受管副本（.heron-projection.json）</span>
+          <span><span class="warn-dot" style="display:inline-block;margin-right:5px;"></span>含原目录未收拢项</span>
+          <label style="margin-left:auto;display:inline-flex;align-items:center;gap:5px;cursor:pointer;">
+            <input type="checkbox" id="chkFocusOnlyEdges" ${state.focusOnlyEdges ? "checked" : ""} />
+            <span>仅显示当前焦点连线（防蜘蛛网）</span>
+          </label>
+        </div>
+      </div>
+
+      <aside class="inspector" id="inspectorPanel"></aside>
+    </div>
+  `;
+
+  document.getElementById("graphSkillQ")?.addEventListener("input", e => {
+    state.graphQuery = e.target.value; renderGraphView(area);
+    const inp = document.getElementById("graphSkillQ"); inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length);
+  });
+  document.getElementById("btnOnlyConn")?.addEventListener("click", () => { state.onlyConnected = !state.onlyConnected; renderGraphView(area); });
+  document.getElementById("btnToggleAbsent")?.addEventListener("click", () => { state.showAbsentAgents = !state.showAbsentAgents; renderGraphView(area); });
+  document.getElementById("chkFocusOnlyEdges")?.addEventListener("change", e => { state.focusOnlyEdges = e.target.checked; drawGraphEdges(); });
+
+  const sCol = document.getElementById("skillNodesCol");
+  const aCol = document.getElementById("agentNodesCol");
+  let rafId = 0;
+  const onColScroll = () => {
+    if (rafId) return;
+    rafId = requestAnimationFrame(() => { rafId = 0; drawGraphEdges(); });
+  };
+  sCol?.addEventListener("scroll", onColScroll, { passive: true });
+  aCol?.addEventListener("scroll", onColScroll, { passive: true });
+
+  document.getElementById("skillTopAnchor")?.addEventListener("click", () => sCol?.scrollTo({ top: 0, behavior: "smooth" }));
+  document.getElementById("skillBotAnchor")?.addEventListener("click", () => sCol?.scrollBy({ top: 180, behavior: "smooth" }));
+  document.getElementById("agentTopAnchor")?.addEventListener("click", () => aCol?.scrollTo({ top: 0, behavior: "smooth" }));
+  document.getElementById("agentBotAnchor")?.addEventListener("click", () => aCol?.scrollBy({ top: 180, behavior: "smooth" }));
+
+  area.querySelectorAll("[data-node-skill]").forEach(b => b.addEventListener("click", () => {
+    state.focusType = "skill"; state.focusId = b.dataset.nodeSkill; state.openMenuId = null; renderAll();
+  }));
+  area.querySelectorAll("[data-node-agent]").forEach(b => b.addEventListener("click", () => {
+    state.focusType = "agent"; state.focusId = b.dataset.nodeAgent; state.openMenuId = null; renderAll();
+  }));
+  area.querySelectorAll("[data-onboard]").forEach(b => b.addEventListener("click", e => {
+    e.stopPropagation();
+    const idx = state.discoveredAgents.findIndex(x => x.id === b.dataset.onboard);
+    if (idx < 0) return;
+    const d = state.discoveredAgents.splice(idx, 1)[0];
+    state.agents.push({ id: d.id, name: d.name, tint: d.tint, detected: true, custom: true, macPath: d.macPath, winPath: d.winPath, defaultMode: "auto" });
+    d.foundSkills.forEach(s => state.unmanaged.push({ ...s, agentId: d.id }));
+    state.focusType = "agent"; state.focusId = d.id;
+    showToast(`已将 ${d.name} 接入星图`);
+    renderAll();
+  }));
+
+  renderInspector();
+  requestAnimationFrame(drawGraphEdges);
+}
+
+function drawGraphEdges() {
+  const board = document.getElementById("graphBoard");
+  const svg = document.getElementById("svgEdges");
+  const sCol = document.getElementById("skillNodesCol");
+  const aCol = document.getElementById("agentNodesCol");
+  if (!board || !svg || !sCol || !aCol) return;
+
+  const bRect = board.getBoundingClientRect();
+  const sColRect = sCol.getBoundingClientRect();
+  const aColRect = aCol.getBoundingClientRect();
+  svg.setAttribute("viewBox", `0 0 ${bRect.width} ${bRect.height}`);
+
+  let sTopClip = 0, sBotClip = 0, aTopClip = 0, aBotClip = 0;
+  const paths = [];
+
+  state.skills.forEach(sk => {
+    const sEl = board.querySelector(`[data-node-skill="${CSS.escape(sk.slug)}"]`);
+    if (!sEl) return;
+    const sRect = sEl.getBoundingClientRect();
+    const x1 = sRect.right - bRect.left;
+    let rawY1 = sRect.top + sRect.height / 2;
+
+    Object.entries(sk.map).forEach(([aid, mode]) => {
+      const highlighted = (state.focusType === "agent" && state.focusId === aid) ||
+                          (state.focusType === "skill" && state.focusId === sk.slug);
+      if (state.focusOnlyEdges && !highlighted) return;
+
+      const aEl = board.querySelector(`[data-node-agent="${CSS.escape(aid)}"]`);
+      if (!aEl) return;
+      const aRect = aEl.getBoundingClientRect();
+      const x2 = aRect.left - bRect.left;
+      let rawY2 = aRect.top + aRect.height / 2;
+
+      let y1 = rawY1;
+      if (rawY1 < sColRect.top + 6) { y1 = sColRect.top + 6; if (highlighted) sTopClip++; }
+      else if (rawY1 > sColRect.bottom - 6) { y1 = sColRect.bottom - 6; if (highlighted) sBotClip++; }
+
+      let y2 = rawY2;
+      if (rawY2 < aColRect.top + 6) { y2 = aColRect.top + 6; if (highlighted) aTopClip++; }
+      else if (rawY2 > aColRect.bottom - 6) { y2 = aColRect.bottom - 6; if (highlighted) aBotClip++; }
+
+      const cy1 = y1 - bRect.top;
+      const cy2 = y2 - bRect.top;
+      const dx = Math.max(40, (x2 - x1) * 0.5);
+      const d = `M ${x1} ${cy1} C ${x1 + dx} ${cy1}, ${x2 - dx} ${cy2}, ${x2} ${cy2}`;
+
+      const color = mode === "copy" ? "var(--orange)" : "var(--blue)";
+      const opacity = highlighted ? "0.90" : "0.14";
+      const width = highlighted ? "2.1" : "1.1";
+      const dash = mode === "copy" ? 'stroke-dasharray="5 4"' : "";
+
+      paths.push(`<path d="${d}" fill="none" stroke="${color}" stroke-width="${width}" stroke-opacity="${opacity}" ${dash} />`);
+    });
+  });
+
+  svg.innerHTML = paths.join("");
+
+  const setAnchor = (id, n, label) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.classList.toggle("show", n > 0);
+    if (n > 0) el.textContent = label.replace("{n}", n);
+  };
+  setAnchor("skillTopAnchor", sTopClip, "↑ 上方还有 {n} 条连接");
+  setAnchor("skillBotAnchor", sBotClip, "↓ 下方还有 {n} 条连接");
+  setAnchor("agentTopAnchor", aTopClip, "↑ 上方还有 {n} 条连接");
+  setAnchor("agentBotAnchor", aBotClip, "↓ 下方还有 {n} 条连接");
+}
+
+function renderInspector() {
+  const panel = document.getElementById("inspectorPanel");
+  if (!panel) return;
+
+  if (state.focusType === "skill") {
+    const sk = state.skills.find(s => s.slug === state.focusId) || state.skills[0];
+    panel.innerHTML = `
+      <div class="insp-head">
+        <div class="insp-title-row">
+          <div class="node-icon" style="background:var(--blue-soft);color:var(--blue);">${esc(sk.slug[0].toUpperCase())}</div>
+          <div>
+            <div style="font-size:15px;font-weight:600;">${esc(sk.slug)}</div>
+            <div class="mono" style="color:var(--label-3);">${esc(storePath())}/${esc(sk.slug)}</div>
+          </div>
+        </div>
+        <div style="font-size:12px;color:var(--label-2);">${esc(sk.desc)}</div>
+      </div>
+
+      <div>
+        <div class="insp-group-label"><span>启用到以下 Agent</span><span>${Object.keys(sk.map).length}/${state.agents.length}</span></div>
+        <div class="inset-group">
+          ${state.agents.map(a => {
+            const on = !!sk.map[a.id];
+            const mode = sk.map[a.id];
+            return `
+              <div class="inset-row">
+                <div class="row-left">
+                  <span style="width:8px;height:8px;border-radius:3px;background:${a.tint};flex:none;"></span>
+                  <div style="min-width:0;">
+                    <div class="row-name">${esc(a.name)}</div>
+                    <div class="row-meta mono">${esc(agPath(a))}</div>
+                  </div>
+                </div>
+                ${on ? `<button class="mode-link-tag ${mode === "copy" ? "copy" : ""}" data-sk-mode="${esc(a.id)}" title="点击切换同步方式">${mode === "copy" ? "副本" : linkWord()}</button>` : ""}
+                <button class="apple-switch ${on ? "on" : ""}" data-sk-sw="${esc(a.id)}" aria-label="开关"></button>
+              </div>
+            `;
+          }).join("")}
+        </div>
+      </div>
+    `;
+    panel.querySelectorAll("[data-sk-sw]").forEach(b => b.addEventListener("click", () => {
+      const aid = b.dataset.skSw;
+      if (sk.map[aid]) delete sk.map[aid];
+      else {
+        const ag = state.agents.find(x => x.id === aid);
+        sk.map[aid] = ag?.defaultMode === "copy" ? "copy" : "link";
+      }
+      renderAll();
+    }));
+    panel.querySelectorAll("[data-sk-mode]").forEach(b => b.addEventListener("click", () => {
+      const aid = b.dataset.skMode;
+      sk.map[aid] = sk.map[aid] === "copy" ? "link" : "copy";
+      renderAll();
+    }));
+    return;
+  }
+
+  // Agent Inspector
+  const ag = state.agents.find(a => a.id === state.focusId) || state.agents[0];
+  const connected = state.skills.filter(s => !!s.map[ag.id]);
+  const unms = state.unmanaged.filter(u => u.agentId === ag.id && !u.ignored);
+  const avail = state.skills.filter(s => !s.map[ag.id]);
+
+  panel.innerHTML = `
+    <div class="insp-head">
+      <div class="insp-title-row">
+        <div class="node-icon" style="background:${ag.tint}22;color:${ag.tint};">${esc(ag.name[0])}</div>
+        <div style="min-width:0;flex:1;">
+          <div style="font-size:15px;font-weight:600;display:flex;align-items:center;gap:6px;">
+            <span>${esc(ag.name)}</span>
+            ${ag.custom ? `<span class="node-pill">自定义</span>` : ""}
+          </div>
+          <div class="mono" style="color:var(--label-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(agPath(ag))}</div>
+        </div>
+      </div>
+      <div style="display:flex;align-items:center;gap:8px;">
+        <div class="mac-seg" style="flex:1;display:grid;grid-template-columns:1fr 1fr;">
+          <button class="${ag.defaultMode === "auto" ? "active" : ""}" data-def-mode="auto">${linkTech()} 软连接</button>
+          <button class="${ag.defaultMode === "copy" ? "active" : ""}" data-def-mode="copy">Copy 副本</button>
+        </div>
+        ${ag.custom ? `<button class="mac-btn sm" id="btnEditAg">编辑</button><button class="mac-btn sm" style="color:var(--red);" id="btnDelAg">移除</button>` : ""}
+      </div>
+    </div>
+
+    <!-- Group 1: Connected (Auto-recognized, no adopt) -->
+    <div>
+      <div class="insp-group-label">
+        <span>已连接公共库</span>
+        <span>${connected.length} 项 · 自动识别</span>
+      </div>
+      <div class="inset-group">
+        ${connected.length ? connected.map(s => {
+          const mode = s.map[ag.id];
+          return `
+            <div class="inset-row">
+              <div class="row-left">
+                <div style="min-width:0;">
+                  <div class="row-name">${esc(s.slug)}</div>
+                  <div class="row-meta">${mode === "copy" ? ".heron-projection.json 已标记" : "链接指向公共库"}</div>
+                </div>
+              </div>
+              <button class="mode-link-tag ${mode === "copy" ? "copy" : ""}" data-ag-mode="${esc(s.slug)}" title="点击切换软链/副本">${mode === "copy" ? "副本" : linkWord()}</button>
+              <button class="apple-switch on" data-ag-off="${esc(s.slug)}" aria-label="停用"></button>
+            </div>
+          `;
+        }).join("") : `<div class="inset-row"><span class="row-meta">尚未连接公共库 Skill</span></div>`}
+      </div>
+    </div>
+
+    <!-- Group 2: Unmanaged local items (clean 1 primary + ··· menu) -->
+    ${unms.length ? `
+      <div>
+        <div class="insp-group-label">
+          <span style="color:var(--orange-text);">未收拢（原目录）</span>
+          <span>${unms.length} 项</span>
+        </div>
+        <div class="inset-group">
+          ${unms.map(u => {
+            const iconSvg = u.kind === "symlink"
+              ? '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--blue)" stroke-width="1.8"><path d="M10 13a5 5 0 0 0 7.5.5l2.5-2.5a5 5 0 0 0-7-7L11.5 5.5"/><path d="M14 11a5 5 0 0 0-7.5-.5L4 13a5 5 0 0 0 7 7l1.5-1.5"/></svg>'
+              : u.kind === "broken"
+                ? '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--red)" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="m15 9-6 6m0-6 6 6"/></svg>'
+                : '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--orange)" stroke-width="1.8"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg>';
+            const menuOpen = state.openMenuId === u.id;
+            return `
+              <div class="inset-row">
+                <div class="row-left">
+                  <span style="display:grid;place-items:center;flex:none;">${iconSvg}</span>
+                  <div style="min-width:0;">
+                    <div class="row-name">${esc(u.slug)}</div>
+                    <div class="row-meta">${esc(u.note)}</div>
+                  </div>
+                </div>
+                ${u.kind !== "broken"
+                  ? `<button class="mac-btn tint sm" data-unm-adopt="${esc(u.id)}">收拢</button>`
+                  : `<button class="mac-btn sm" style="color:var(--red);" data-unm-rm="${esc(u.id)}">清理</button>`}
+                <button class="more-btn" data-unm-more="${esc(u.id)}" aria-label="更多操作">···</button>
+                ${menuOpen ? `
+                  <div class="pop-menu">
+                    <button class="pop-item" data-menu-view="${esc(u.id)}">查看 SKILL.md</button>
+                    ${u.kind === "symlink" ? `<button class="pop-item" data-menu-live="${esc(u.id)}">就地绑定 (live-bind)</button>` : ""}
+                    <button class="pop-item" data-menu-ign="${esc(u.id)}">忽略此项</button>
+                    <button class="pop-item danger" data-menu-rm="${esc(u.id)}">${u.kind === "dir" ? "移至回收站" : "移除软链接"}</button>
+                  </div>
+                ` : ""}
+              </div>
+            `;
+          }).join("")}
+        </div>
+      </div>
+    ` : ""}
+
+    <!-- Group 3: Quick Enable -->
+    ${avail.length ? `
+      <div>
+        <div class="insp-group-label"><span>从公共库快速启用</span></div>
+        <div class="inset-group">
+          ${avail.map(s => `
+            <div class="inset-row">
+              <div class="row-left"><div class="row-name">${esc(s.slug)}</div></div>
+              <button class="apple-switch" data-ag-on="${esc(s.slug)}" aria-label="启用"></button>
+            </div>
+          `).join("")}
+        </div>
+      </div>
+    ` : ""}
+  `;
+
+  panel.querySelectorAll("[data-def-mode]").forEach(b => b.addEventListener("click", () => {
+    ag.defaultMode = b.dataset.defMode; showToast(`${ag.name} 默认同步方式已切换`); renderInspector();
+  }));
+  panel.querySelectorAll("[data-ag-mode]").forEach(b => b.addEventListener("click", () => {
+    const sk = state.skills.find(s => s.slug === b.dataset.agMode);
+    if (sk) { sk.map[ag.id] = sk.map[ag.id] === "copy" ? "link" : "copy"; renderAll(); }
+  }));
+  panel.querySelectorAll("[data-ag-off]").forEach(b => b.addEventListener("click", () => {
+    const sk = state.skills.find(s => s.slug === b.dataset.agOff);
+    if (sk) { delete sk.map[ag.id]; renderAll(); }
+  }));
+  panel.querySelectorAll("[data-ag-on]").forEach(b => b.addEventListener("click", () => {
+    const sk = state.skills.find(s => s.slug === b.dataset.agOn);
+    if (sk) { sk.map[ag.id] = ag.defaultMode === "copy" ? "copy" : "link"; renderAll(); }
+  }));
+  panel.querySelectorAll("[data-unm-adopt]").forEach(b => b.addEventListener("click", () => adoptOne(b.dataset.unmAdopt, "auto")));
+  panel.querySelectorAll("[data-unm-rm]").forEach(b => b.addEventListener("click", () => openSafeRmSheet(b.dataset.unmRm)));
+  panel.querySelectorAll("[data-unm-more]").forEach(b => b.addEventListener("click", e => {
+    e.stopPropagation();
+    state.openMenuId = state.openMenuId === b.dataset.unmMore ? null : b.dataset.unmMore;
+    renderInspector();
+  }));
+  panel.querySelectorAll("[data-menu-view]").forEach(b => b.addEventListener("click", () => { state.openMenuId = null; openPreviewSheet(b.dataset.menuView); }));
+  panel.querySelectorAll("[data-menu-live]").forEach(b => b.addEventListener("click", () => { state.openMenuId = null; adoptOne(b.dataset.menuLive, "liveBind"); }));
+  panel.querySelectorAll("[data-menu-ign]").forEach(b => b.addEventListener("click", () => {
+    state.openMenuId = null;
+    const it = state.unmanaged.find(u => u.id === b.dataset.menuIgn);
+    if (it) { it.ignored = true; showToast(`已忽略 ${it.slug}`); renderAll(); }
+  }));
+  panel.querySelectorAll("[data-menu-rm]").forEach(b => b.addEventListener("click", () => { state.openMenuId = null; openSafeRmSheet(b.dataset.menuRm); }));
+  document.getElementById("btnEditAg")?.addEventListener("click", () => openCustomAgentSheet(ag.id));
+  document.getElementById("btnDelAg")?.addEventListener("click", () => {
+    state.agents = state.agents.filter(a => a.id !== ag.id);
+    state.skills.forEach(s => { delete s.map[ag.id]; });
+    state.unmanaged = state.unmanaged.filter(u => u.agentId !== ag.id);
+    state.focusId = state.agents[0]?.id || "claude";
+    showToast(`已移除自定义 Agent「${ag.name}」`);
+    renderAll();
+  });
+}
+
+// ---------- Rich Views: Finder Library / App Store Install / Setapp Favorites ----------
+function renderLibraryView(area) {
+  const q = state.searchQ.trim().toLowerCase();
+  const rows = state.skills.filter(s => {
+    const cnt = Object.keys(s.map).length;
+    if (state.libFilter === "distributed" && cnt === 0) return false;
+    if (state.libFilter === "undistributed" && cnt > 0) return false;
+    if (!q) return true;
+    return (s.slug + " " + s.desc + " " + (s.category || "")).toLowerCase().includes(q);
+  });
+  const selSkill = state.skills.find(s => s.slug === state.libSelectedSlug) || rows[0] || state.skills[0];
+
+  area.innerHTML = `
+    <div class="graph-workspace">
+      <div class="center-scroll" style="padding:20px 22px 36px;">
+        <div style="display:flex;flex-direction:column;gap:16px;">
+          <div class="gallery-toolbar">
+            <label class="search-field" style="flex:1;">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="var(--label-3)" stroke-width="1.8"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+              <input id="libQ" type="search" value="${esc(state.searchQ)}" placeholder="搜索公共库 Skill、分类或描述..." />
+            </label>
+            <div class="mac-seg" id="libFilterSeg">
+              <button class="${state.libFilter === "all" ? "active" : ""}" data-lf="all">全部 (${state.skills.length})</button>
+              <button class="${state.libFilter === "distributed" ? "active" : ""}" data-lf="distributed">已分发</button>
+              <button class="${state.libFilter === "undistributed" ? "active" : ""}" data-lf="undistributed">未分发</button>
+            </div>
+            <div class="mac-seg" id="libLayoutSeg">
+              <button class="${state.libLayout === "grid" ? "active" : ""}" data-ll="grid">卡片</button>
+              <button class="${state.libLayout === "list" ? "active" : ""}" data-ll="list">列表</button>
+            </div>
+          </div>
+
+          ${state.libLayout === "grid" ? `
+            <div class="cards-grid">
+              ${rows.map(s => {
+                const isSel = selSkill && s.slug === selSkill.slug;
+                const distEntries = Object.entries(s.map);
+                const tint = s.tint || "#007aff";
+                return `
+                  <button class="app-card ${isSel ? "selected" : ""}" data-lib-pick="${esc(s.slug)}">
+                    <div class="app-card-top">
+                      <div class="app-icon-lg" style="background:${tint}1f;color:${tint};">${esc(s.slug[0].toUpperCase())}</div>
+                      <div style="min-width:0;flex:1;">
+                        <div style="font-size:13.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(s.slug)}</div>
+                        <div style="font-size:11px;color:var(--label-3);margin-top:2px;">${esc(s.category || "通用")} · ${esc(s.origin)} · <span class="mono">${esc(s.version || "main")}</span></div>
+                      </div>
+                    </div>
+                    <div class="app-desc-2">${esc(s.desc)}</div>
+                    <div class="app-card-foot">
+                      <div class="dot-cluster">
+                        ${distEntries.length ? distEntries.map(([aid]) => {
+                          const ag = state.agents.find(a => a.id === aid);
+                          return `<span class="mini-ag-dot" style="background:${ag ? ag.tint : "var(--blue)"};" title="${esc(ag ? ag.name : aid)}"></span>`;
+                        }).join("") : `<span style="font-size:11px;color:var(--label-3);">暂未启用到 Agent</span>`}
+                      </div>
+                      <span class="node-pill">${distEntries.length} Agent</span>
+                    </div>
+                  </button>
+                `;
+              }).join("")}
+            </div>
+          ` : `
+            <div class="inset-group">
+              ${rows.map(s => {
+                const tint = s.tint || "#007aff";
+                const isSel = selSkill && s.slug === selSkill.slug;
+                return `
+                  <button class="inset-row" style="width:100%;text-align:left;${isSel ? "background:var(--blue-soft);" : ""}" data-lib-pick="${esc(s.slug)}">
+                    <div class="row-left">
+                      <div class="node-icon" style="background:${tint}22;color:${tint};">${esc(s.slug[0].toUpperCase())}</div>
+                      <div style="min-width:0;">
+                        <div class="row-name">${esc(s.slug)} <span class="row-meta" style="margin-left:6px;">${esc(s.category || "通用")} · ${esc(s.version || "main")}</span></div>
+                        <div class="row-meta">${esc(s.desc)}</div>
+                      </div>
+                    </div>
+                    <span class="node-pill">${Object.keys(s.map).length} Agent</span>
+                  </button>
+                `;
+              }).join("")}
+            </div>
+          `}
+        </div>
+      </div>
+
+      <!-- Right Finder Inspector -->
+      <aside class="inspector">
+        ${selSkill ? `
+          <div class="insp-head">
+            <div class="insp-title-row">
+              <div class="app-icon-lg" style="background:${(selSkill.tint || "#007aff")}22;color:${selSkill.tint || "#007aff"};">${esc(selSkill.slug[0].toUpperCase())}</div>
+              <div style="min-width:0;flex:1;">
+                <div style="font-size:15px;font-weight:600;">${esc(selSkill.slug)}</div>
+                <div class="mono" style="color:var(--label-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(storePath())}/${esc(selSkill.slug)}</div>
+              </div>
+            </div>
+            <div style="font-size:12px;color:var(--label-2);">${esc(selSkill.desc)}</div>
+            <button class="mac-btn tint sm" style="align-self:flex-start;" id="btnLibToGraph">在关系星图中高亮连线 →</button>
+          </div>
+
+          <div>
+            <div class="insp-group-label"><span>分发到本机 Agent</span><span>${Object.keys(selSkill.map).length}/${state.agents.length}</span></div>
+            <div class="inset-group">
+              ${state.agents.map(a => {
+                const on = !!selSkill.map[a.id];
+                const mode = selSkill.map[a.id];
+                return `
+                  <div class="inset-row">
+                    <div class="row-left">
+                      <span style="width:8px;height:8px;border-radius:3px;background:${a.tint};flex:none;"></span>
+                      <span class="row-name">${esc(a.name)}</span>
+                    </div>
+                    ${on ? `<button class="mode-link-tag ${mode === "copy" ? "copy" : ""}" data-lib-mode="${esc(a.id)}">${mode === "copy" ? "副本" : linkWord()}</button>` : ""}
+                    <button class="apple-switch ${on ? "on" : ""}" data-lib-sw="${esc(a.id)}" aria-label="开关"></button>
+                  </div>
+                `;
+              }).join("")}
+            </div>
+          </div>
+
+          <div>
+            <div class="insp-group-label"><span>SKILL.md 摘要</span></div>
+            <pre class="preview-pre">${esc(selSkill.md || selSkill.desc)}</pre>
+          </div>
+        ` : ""}
+      </aside>
+    </div>
+  `;
+
+  document.getElementById("libQ")?.addEventListener("input", e => {
+    state.searchQ = e.target.value; renderLibraryView(area);
+    const inp = document.getElementById("libQ"); inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length);
+  });
+  area.querySelectorAll("[data-lf]").forEach(b => b.addEventListener("click", () => { state.libFilter = b.dataset.lf; renderLibraryView(area); }));
+  area.querySelectorAll("[data-ll]").forEach(b => b.addEventListener("click", () => { state.libLayout = b.dataset.ll; renderLibraryView(area); }));
+  area.querySelectorAll("[data-lib-pick]").forEach(b => b.addEventListener("click", () => { state.libSelectedSlug = b.dataset.libPick; renderLibraryView(area); }));
+  document.getElementById("btnLibToGraph")?.addEventListener("click", () => {
+    state.view = "graph"; state.focusType = "skill"; state.focusId = selSkill.slug; renderAll();
+  });
+  area.querySelectorAll("[data-lib-sw]").forEach(b => b.addEventListener("click", () => {
+    const aid = b.dataset.libSw;
+    if (selSkill.map[aid]) delete selSkill.map[aid];
+    else {
+      const ag = state.agents.find(x => x.id === aid);
+      selSkill.map[aid] = ag?.defaultMode === "copy" ? "copy" : "link";
+    }
+    renderAll();
+  }));
+  area.querySelectorAll("[data-lib-mode]").forEach(b => b.addEventListener("click", () => {
+    const aid = b.dataset.libMode;
+    selSkill.map[aid] = selSkill.map[aid] === "copy" ? "link" : "copy";
+    renderAll();
+  }));
+}
+
+function renderInstallView(area) {
+  const featured = state.market.find(m => m.featured) || state.market[0];
+  const q = state.searchQ.trim().toLowerCase();
+  const list = state.market.filter(m => {
+    if (state.mktCategory !== "全部" && m.category !== state.mktCategory) return false;
+    if (state.mktSource !== "all" && m.market !== state.mktSource) return false;
+    if (!q) return true;
+    return (m.slug + " " + m.desc + " " + m.category).toLowerCase().includes(q);
+  });
+  const featInst = state.skills.some(s => s.slug === featured.slug);
+
+  area.innerHTML = `
+    <div class="center-scroll">
+      <div class="wide-wrap">
+        <!-- Store Hero Split -->
+        <div class="hero-split">
+          <div class="featured-card">
+            <div style="display:flex;align-items:center;gap:12px;">
+              <div class="app-icon-lg" style="background:${featured.tint};color:#fff;width:44px;height:44px;font-size:18px;">${esc(featured.slug[0].toUpperCase())}</div>
+              <div>
+                <div style="font-size:11px;font-weight:600;color:var(--blue);letter-spacing:0.04em;">本周精选 · ${esc(featured.market)}</div>
+                <div style="font-size:18px;font-weight:700;">${esc(featured.slug)}</div>
+              </div>
+              <span class="node-pill" style="margin-left:auto;">★ ${esc(featured.stars)}</span>
+            </div>
+            <div style="font-size:13px;color:var(--label-2);">${esc(featured.desc)}</div>
+            <div style="display:flex;align-items:center;justify-content:space-between;">
+              <span class="mono" style="color:var(--label-3);">${esc(featured.url)}</span>
+              ${featInst
+                ? `<button class="mac-btn" data-manage-m="${esc(featured.slug)}">已入库 · 管理</button>`
+                : `<button class="mac-btn blue" data-inst-m="${esc(featured.id)}">获取并分发</button>`}
+            </div>
+          </div>
+
+          <div class="direct-card">
+            <div>
+              <div style="font-size:14px;font-weight:600;">从 Git 仓库或本地目录安装</div>
+              <div style="font-size:12px;color:var(--label-3);margin-top:3px;">支持 GitHub / ModelScope 链接、owner/repo 简写或本地路径，入库后可直接勾选分发给多个 Agent。</div>
+            </div>
+            <input id="repoUrlInp" class="field mono" placeholder="https://github.com/owner/my-skill" />
+            <div style="display:flex;justify-content:flex-end;">
+              <button class="mac-btn blue" id="btnQuickInstall">解析并安装分发</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Filter & Categories -->
+        <div class="gallery-toolbar">
+          <label class="search-field" style="flex:1;">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="var(--label-3)" stroke-width="1.8"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+            <input id="mktQ" type="search" value="${esc(state.searchQ)}" placeholder="搜索开放市场 Skill..." />
+          </label>
+          <div class="cat-pills">
+            ${["全部", "开发工具", "代码审查", "架构与文档"].map(c => `<button class="cat-pill ${state.mktCategory === c ? "active" : ""}" data-mc="${c}">${c}</button>`).join("")}
+          </div>
+          <div class="mac-seg">
+            ${["all", "skills.sh", "ClawHub", "ModelScope"].map(s => `<button class="${state.mktSource === s ? "active" : ""}" data-ms="${s}">${s === "all" ? "全部源" : s}</button>`).join("")}
+          </div>
+        </div>
+
+        <!-- Store Cards Grid -->
+        <div class="cards-grid">
+          ${list.map(m => {
+            const inst = state.skills.some(s => s.slug === m.slug);
+            const faved = state.favorites.some(f => f.slug === m.slug);
+            return `
+              <div class="app-card">
+                <div class="app-card-top">
+                  <div class="app-icon-lg" style="background:${m.tint}22;color:${m.tint};">${esc(m.slug[0].toUpperCase())}</div>
+                  <div style="min-width:0;flex:1;">
+                    <div style="font-size:13.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(m.slug)}</div>
+                    <div style="font-size:11px;color:var(--label-3);margin-top:2px;">${esc(m.market)} · ★ ${esc(m.stars)} · ${esc(m.category)}</div>
+                  </div>
+                  <button class="more-btn" data-fav-m="${esc(m.id)}" title="${faved ? "取消收藏" : "加入收藏"}" style="color:${faved ? "var(--orange)" : "var(--label-3)"};">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="${faved ? "currentColor" : "none"}" stroke="currentColor" stroke-width="1.8"><path d="m12 3 2.7 5.5 6 .9-4.3 4.2 1 6-5.4-2.8-5.4 2.8 1-6L3.3 9.4l6-.9L12 3z"/></svg>
+                  </button>
+                </div>
+                <div class="app-desc-2">${esc(m.desc)}</div>
+                <div class="app-card-foot">
+                  <span class="mono" style="color:var(--label-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:140px;">${esc(m.url.replace("https://", ""))}</span>
+                  ${inst
+                    ? `<button class="mac-btn sm" data-manage-m="${esc(m.slug)}">已入库 · 管理</button>`
+                    : `<button class="mac-btn blue sm" data-inst-m="${esc(m.id)}">获取并分发</button>`}
+                </div>
+              </div>
+            `;
+          }).join("")}
+        </div>
+      </div>
+    </div>
+  `;
+
+  document.getElementById("mktQ")?.addEventListener("input", e => {
+    state.searchQ = e.target.value; renderInstallView(area);
+    const inp = document.getElementById("mktQ"); inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length);
+  });
+  area.querySelectorAll("[data-mc]").forEach(b => b.addEventListener("click", () => { state.mktCategory = b.dataset.mc; renderInstallView(area); }));
+  area.querySelectorAll("[data-ms]").forEach(b => b.addEventListener("click", () => { state.mktSource = b.dataset.ms; renderInstallView(area); }));
+  document.getElementById("btnQuickInstall")?.addEventListener("click", () => {
+    const val = document.getElementById("repoUrlInp").value.trim();
+    if (!val) return showToast("请输入仓库地址");
+    const slug = (val.split("/").filter(Boolean).pop() || "new-skill").replace(/\.git$/, "");
+    openInstallSheet({ slug, desc: `来自 ${val}`, url: val, tint: "#007aff" });
+  });
+  area.querySelectorAll("[data-fav-m]").forEach(b => b.addEventListener("click", () => {
+    const m = state.market.find(x => x.id === b.dataset.favM);
+    const idx = state.favorites.findIndex(f => f.slug === m.slug);
+    if (idx >= 0) { state.favorites.splice(idx, 1); showToast(`已取消收藏 ${m.slug}`); }
+    else { state.favorites.unshift({ id: "f_" + Date.now(), slug: m.slug, tint: m.tint, market: m.market, url: m.url, desc: m.desc, note: "从市场收藏", addedAt: "刚刚" }); showToast(`已收藏 ${m.slug}`); }
+    renderAll();
+  }));
+  area.querySelectorAll("[data-inst-m]").forEach(b => b.addEventListener("click", () => openInstallSheet(state.market.find(x => x.id === b.dataset.instM))));
+  area.querySelectorAll("[data-manage-m]").forEach(b => b.addEventListener("click", () => {
+    state.view = "graph"; state.focusType = "skill"; state.focusId = b.dataset.manageM; renderAll();
+  }));
+}
+
+function renderFavoritesView(area) {
+  const pendingFavs = state.favorites.filter(f => !state.skills.some(s => s.slug === f.slug));
+  const list = state.favorites.filter(f => {
+    const inst = state.skills.some(s => s.slug === f.slug);
+    if (state.favFilter === "pending" && inst) return false;
+    if (state.favFilter === "installed" && !inst) return false;
+    return true;
+  });
+
+  area.innerHTML = `
+    <div class="center-scroll">
+      <div class="wide-wrap">
+        <div class="gallery-toolbar">
+          <div class="mac-seg">
+            <button class="${state.favFilter === "all" ? "active" : ""}" data-ff="all">全部收藏 (${state.favorites.length})</button>
+            <button class="${state.favFilter === "pending" ? "active" : ""}" data-ff="pending">待安装 (${pendingFavs.length})</button>
+            <button class="${state.favFilter === "installed" ? "active" : ""}" data-ff="installed">已入库 (${state.favorites.length - pendingFavs.length})</button>
+          </div>
+          <div class="spacer"></div>
+          <button class="mac-btn" id="btnAddFav">+ 手动收藏仓库</button>
+          ${pendingFavs.length ? `<button class="mac-btn blue" id="btnInstAllFavs">一键安装全部待装项 (${pendingFavs.length})</button>` : ""}
+        </div>
+
+        <div class="cards-grid">
+          ${list.map(f => {
+            const sk = state.skills.find(s => s.slug === f.slug);
+            const tint = f.tint || "#5856d6";
+            return `
+              <div class="app-card">
+                <div class="app-card-top">
+                  <div class="app-icon-lg" style="background:${tint}22;color:${tint};">${esc(f.slug[0].toUpperCase())}</div>
+                  <div style="min-width:0;flex:1;">
+                    <div style="font-size:13.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(f.slug)}</div>
+                    <div style="font-size:11px;color:var(--label-3);margin-top:2px;">${esc(f.market)} · ${esc(f.addedAt || "最近")}</div>
+                  </div>
+                  ${sk
+                    ? `<span class="node-pill" style="background:var(--green-soft);color:var(--green-text);">已入库</span>`
+                    : `<span class="node-pill">未安装</span>`}
+                </div>
+                <div class="app-desc-2">${esc(f.desc)}</div>
+                ${f.note ? `<div style="font-size:11.5px;color:var(--blue);background:var(--blue-soft);padding:4px 8px;border-radius:6px;">备注：${esc(f.note)}</div>` : ""}
+                <div class="app-card-foot">
+                  <button class="mac-btn sm" style="color:var(--red);" data-rm-f="${esc(f.id)}">移除</button>
+                  ${sk
+                    ? `<button class="mac-btn sm" data-go-f="${esc(f.slug)}">在星图管理 (${Object.keys(sk.map).length})</button>`
+                    : `<button class="mac-btn blue sm" data-in-f="${esc(f.id)}">安装并分发</button>`}
+                </div>
+              </div>
+            `;
+          }).join("")}
+        </div>
+      </div>
+    </div>
+  `;
+
+  area.querySelectorAll("[data-ff]").forEach(b => b.addEventListener("click", () => { state.favFilter = b.dataset.ff; renderFavoritesView(area); }));
+  document.getElementById("btnAddFav")?.addEventListener("click", openAddFavSheet);
+  document.getElementById("btnInstAllFavs")?.addEventListener("click", () => {
+    pendingFavs.forEach(f => {
+      state.skills.unshift({ slug: f.slug, tint: f.tint || "#007aff", category: "收藏安装", version: "v1.0.0", desc: f.desc, origin: f.market, md: `---\nname: ${f.slug}\n---\n\n${f.desc}`, map: { claude: "link", cursor: "link" } });
+    });
+    showToast(`已将 ${pendingFavs.length} 个收藏 Skill 安装入公共库并默认分发`);
+    renderAll();
+  });
+  area.querySelectorAll("[data-rm-f]").forEach(b => b.addEventListener("click", () => {
+    state.favorites = state.favorites.filter(x => x.id !== b.dataset.rmF); renderAll();
+  }));
+  area.querySelectorAll("[data-in-f]").forEach(b => b.addEventListener("click", () => openInstallSheet(state.favorites.find(x => x.id === b.dataset.inF))));
+  area.querySelectorAll("[data-go-f]").forEach(b => b.addEventListener("click", () => {
+    state.view = "graph"; state.focusType = "skill"; state.focusId = b.dataset.goF; renderAll();
+  }));
+}
+
+// ==========================================================================
+// 5. Native Sheets & Actions
+// ==========================================================================
+function closeSheet() { document.getElementById("sheetScrim").classList.remove("open"); }
+function openSheet(html) {
+  const box = document.getElementById("sheetBox");
+  box.innerHTML = html;
+  document.getElementById("sheetScrim").classList.add("open");
+  return box;
+}
+
+function adoptOne(id, mode) {
+  const u = state.unmanaged.find(x => x.id === id);
+  if (!u || u.kind === "broken") return;
+  const same = state.unmanaged.filter(x => x.slug === u.slug && x.kind !== "broken" && !x.ignored);
+  state.unmanaged = state.unmanaged.filter(x => !(x.slug === u.slug && x.kind !== "broken" && !x.ignored));
+  let sk = state.skills.find(s => s.slug === u.slug);
+  if (!sk) {
+    sk = { slug: u.slug, desc: u.note, origin: mode === "liveBind" ? "就地绑定" : "本地收拢", map: {} };
+    state.skills.unshift(sk);
+  }
+  same.forEach(item => {
+    const ag = state.agents.find(a => a.id === item.agentId);
+    sk.map[item.agentId] = ag?.defaultMode === "copy" ? "copy" : "link";
+  });
+  showToast(mode === "liveBind" ? `已就地绑定 ${u.slug}` : `已收拢 ${u.slug} 并更新连线`);
+  renderAll();
+}
+
+function openPreviewSheet(id) {
+  const u = state.unmanaged.find(x => x.id === id);
+  if (!u) return;
+  const raw = state.os === "windows" ? u.rawWin : u.rawMac;
+  const tgt = state.os === "windows" ? u.tgtWin : u.tgtMac;
+  openSheet(`
+    <div class="sheet-head"><h3>${esc(u.slug)}</h3><button class="mac-btn sm" onclick="closeSheet()">关闭</button></div>
+    <div class="sheet-body">
+      <div class="mono" style="color:var(--label-2);">${esc(raw)}${tgt ? ` → ${esc(tgt)}` : ""}</div>
+      <pre class="preview-pre">${esc(u.md)}</pre>
+    </div>
+    <div class="sheet-foot">
+      <button class="mac-btn" onclick="showToast('已复制路径');closeSheet()">复制路径</button>
+      ${u.kind !== "broken" ? `<button class="mac-btn blue" id="shAdoptBtn">收拢进公共库</button>` : ""}
+    </div>
+  `);
+  document.getElementById("shAdoptBtn")?.addEventListener("click", () => { closeSheet(); adoptOne(u.id, "auto"); });
+}
+
+function openSafeRmSheet(id) {
+  const u = state.unmanaged.find(x => x.id === id);
+  if (!u) return;
+  const isLink = u.kind === "symlink" || u.kind === "broken";
+  openSheet(`
+    <div class="sheet-head"><h3>${isLink ? "移除软链接" : "移至回收站"}</h3><button class="mac-btn sm" onclick="closeSheet()">关闭</button></div>
+    <div class="sheet-body">
+      <div>${isLink ? `确定移除 <b>${esc(u.slug)}</b> 吗？只会删除该 Agent 目录下的链接，绝不删除原文件。` : `确定将 <b>${esc(u.slug)}</b> 先备份并移至 Heron 回收站（trash/）吗？`}</div>
+      <div class="mono" style="color:var(--label-3);">${esc(state.os === "windows" ? u.rawWin : u.rawMac)}</div>
+    </div>
+    <div class="sheet-foot">
+      <button class="mac-btn" onclick="closeSheet()">取消</button>
+      <button class="mac-btn" style="color:var(--red);" id="shConfirmRm">确认</button>
+    </div>
+  `);
+  document.getElementById("shConfirmRm")?.addEventListener("click", () => {
+    state.unmanaged = state.unmanaged.filter(x => x.id !== id);
+    closeSheet();
+    showToast(isLink ? "已安全移除链接" : "已移至 Heron 回收站");
+    renderAll();
+  });
+}
+
+function openCustomAgentSheet(editId) {
+  const ex = editId ? state.agents.find(a => a.id === editId) : null;
+  openSheet(`
+    <div class="sheet-head"><h3>${ex ? "编辑自定义 Agent" : "添加自定义 Agent"}</h3><button class="mac-btn sm" onclick="closeSheet()">关闭</button></div>
+    <div class="sheet-body">
+      <input id="shAgName" class="field" value="${ex ? esc(ex.name) : ""}" placeholder="Agent 名称（如 Kiro / Augment）" />
+      <input id="shAgPath" class="field mono" value="${ex ? esc(agPath(ex)) : ""}" placeholder="${state.os === "windows" ? "%USERPROFILE%\\.kiro\\skills" : "~/.kiro/skills"}" />
+    </div>
+    <div class="sheet-foot">
+      <button class="mac-btn" onclick="closeSheet()">取消</button>
+      <button class="mac-btn blue" id="shAgSave">${ex ? "保存" : "添加"}</button>
+    </div>
+  `);
+  document.getElementById("shAgSave")?.addEventListener("click", () => {
+    const name = document.getElementById("shAgName").value.trim();
+    const path = document.getElementById("shAgPath").value.trim();
+    if (!name || !path) return showToast("请填写完整");
+    if (ex) {
+      ex.name = name;
+      if (state.os === "windows") ex.winPath = path; else ex.macPath = path;
+    } else {
+      const id = "ag_" + Date.now();
+      state.agents.push({ id, name, tint: "#5ac8fa", custom: true, macPath: path, winPath: path, defaultMode: "auto" });
+      state.focusType = "agent"; state.focusId = id;
+    }
+    closeSheet(); showToast(ex ? `已更新 ${name}` : `已添加 ${name}`); renderAll();
+  });
+}
+
+function openAdoptSheet() {
+  const cands = adoptable();
+  if (!cands.length) return showToast("全部可收拢 Skill 已纳入公共库");
+  const picked = new Set(cands.map(c => c.id));
+  const box = openSheet(`
+    <div class="sheet-head"><h3>一键收拢进公共库</h3><button class="mac-btn sm" onclick="closeSheet()">关闭</button></div>
+    <div class="sheet-body">
+      <div style="font-size:12.5px;color:var(--label-2);">以下散落 Skill 将先备份并去重收拢至 <span class="mono">${esc(storePath())}</span>，原位置自动替换为${linkWord()}。</div>
+      <div class="inset-group">
+        ${cands.map(u => `
+          <label class="inset-row" style="cursor:pointer;">
+            <div class="row-left">
+              <input type="checkbox" data-sh-wz="${esc(u.id)}" checked />
+              <div><div class="row-name">${esc(u.slug)}</div><div class="row-meta">${esc(u.agentId)} · ${esc(u.note)}</div></div>
+            </div>
+          </label>
+        `).join("")}
+      </div>
+    </div>
+    <div class="sheet-foot">
+      <button class="mac-btn" onclick="closeSheet()">取消</button>
+      <button class="mac-btn blue" id="shWzGo">立即收拢并建立连线</button>
+    </div>
+  `);
+  box.querySelectorAll("[data-sh-wz]").forEach(i => i.addEventListener("change", () => {
+    if (i.checked) picked.add(i.dataset.shWz); else picked.delete(i.dataset.shWz);
+  }));
+  document.getElementById("shWzGo")?.addEventListener("click", () => {
+    Array.from(picked).forEach(id => adoptOne(id, "auto"));
+    closeSheet();
+    state.view = "graph";
+    renderAll();
+  });
+}
+
+function openInstallSheet(item) {
+  const picks = new Set(state.agents.slice(0, 3).map(a => a.id));
+  const box = openSheet(`
+    <div class="sheet-head"><h3>安装并分发 · ${esc(item.slug)}</h3><button class="mac-btn sm" onclick="closeSheet()">关闭</button></div>
+    <div class="sheet-body">
+      <div style="font-size:12px;color:var(--label-2);">存入公共库后立即连接到以下 Agent：</div>
+      <div class="inset-group">
+        ${state.agents.map(a => `
+          <label class="inset-row" style="cursor:pointer;">
+            <div class="row-left">
+              <input type="checkbox" data-in-sh="${esc(a.id)}" ${picks.has(a.id) ? "checked" : ""} />
+              <span class="row-name">${esc(a.name)}</span>
+            </div>
+            <span class="row-meta mono">${esc(agPath(a))}</span>
+          </label>
+        `).join("")}
+      </div>
+    </div>
+    <div class="sheet-foot">
+      <button class="mac-btn" onclick="closeSheet()">取消</button>
+      <button class="mac-btn blue" id="shDoInst">确认安装</button>
+    </div>
+  `);
+  box.querySelectorAll("[data-in-sh]").forEach(i => i.addEventListener("change", () => {
+    if (i.checked) picks.add(i.dataset.inSh); else picks.delete(i.dataset.inSh);
+  }));
+  document.getElementById("shDoInst")?.addEventListener("click", () => {
+    const map = {};
+    picks.forEach(aid => { map[aid] = "link"; });
+    if (!state.skills.some(s => s.slug === item.slug)) {
+      state.skills.unshift({ slug: item.slug, tint: item.tint || "#007aff", category: item.category || "扩展", version: "v1.0.0", desc: item.desc, origin: item.market || "GitHub", md: `---\nname: ${item.slug}\n---\n\n${item.desc}`, map });
+    }
+    closeSheet();
+    state.view = "graph"; state.focusType = "skill"; state.focusId = item.slug;
+    showToast(`已安装 ${item.slug} 并连线到 ${picks.size} 个 Agent`);
+    renderAll();
+  });
+}
+
+function openAddFavSheet() {
+  openSheet(`
+    <div class="sheet-head"><h3>收藏 Git 仓库</h3><button class="mac-btn sm" onclick="closeSheet()">关闭</button></div>
+    <div class="sheet-body">
+      <input id="shFavUrl" class="field mono" placeholder="https://github.com/owner/my-skill" />
+      <input id="shFavNote" class="field" placeholder="备注说明（可选，例如：新项目脚手架）" />
+    </div>
+    <div class="sheet-foot">
+      <button class="mac-btn" onclick="closeSheet()">取消</button>
+      <button class="mac-btn blue" id="shFavSave">保存收藏</button>
+    </div>
+  `);
+  document.getElementById("shFavSave")?.addEventListener("click", () => {
+    const url = document.getElementById("shFavUrl").value.trim();
+    const note = document.getElementById("shFavNote").value.trim();
+    if (!url) return showToast("请输入仓库地址");
+    const slug = (url.split("/").filter(Boolean).pop() || "custom-skill").replace(/\.git$/, "");
+    state.favorites.unshift({ id: "f_" + Date.now(), slug, tint: "#007aff", market: "GitHub", url, desc: `来自 ${url}`, note, addedAt: "刚刚" });
+    closeSheet(); showToast(`已收藏 ${slug}`); renderAll();
+  });
+}
+
+// ==========================================================================
+// 6. Boot & Global Listeners
+// ==========================================================================
+document.querySelectorAll("#scaleSeg button").forEach(b => b.addEventListener("click", () => {
+  applyScaleDataset(b.dataset.scale);
+}));
+document.querySelectorAll("#osSeg button").forEach(b => b.addEventListener("click", () => {
+  state.os = b.dataset.os;
+  showToast(`切换平台视图：${state.os === "windows" ? "Windows (Junction)" : "macOS (Symlink)"}`);
+  renderAll();
+}));
+document.getElementById("btnAppearance").addEventListener("click", () => {
+  state.appearance = state.appearance === "light" ? "dark" : "light";
+  renderAll();
+});
+document.getElementById("btnScan").addEventListener("click", () => {
+  showToast("扫描完成：已自动识别全部公共库链接与副本");
+  renderAll();
+});
+document.getElementById("btnAdoptSheet").addEventListener("click", openAdoptSheet);
+document.getElementById("btnSidebarAddAgent").addEventListener("click", () => openCustomAgentSheet(null));
+document.getElementById("sheetScrim").addEventListener("click", e => { if (e.target.id === "sheetScrim") closeSheet(); });
+window.addEventListener("click", () => {
+  if (state.openMenuId) { state.openMenuId = null; renderInspector(); }
+});
+window.addEventListener("resize", () => { if (state.view === "graph") drawGraphEdges(); });
+
+renderAll();
+</script>
+</body>
+</html>

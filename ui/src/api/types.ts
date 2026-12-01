@@ -210,6 +210,37 @@ export interface ClientRow {
   detected_at: string | null;
   /** Probe hits, e.g. `["dir:~/.claude"]`; shown in tooltips so a miss is explainable. */
   detect_evidence: string[];
+  /** True when registered manually or from an unknown-agent directory scan. */
+  is_custom?: boolean;
+}
+
+export interface UnknownAgentCandidate {
+  suggestedId: string;
+  displayName: string;
+  skillsPath: string;
+  skillCount: number;
+}
+
+export interface CustomClientInput {
+  id?: string | null;
+  displayName: string;
+  skillsPath: string;
+  linkModes?: string[];
+}
+
+export interface DetectedPreview {
+  path: string;
+  skillDir: string;
+  entryKind: "dir" | "foreign_link" | "broken_link" | "file";
+  linkTarget: string | null;
+  content: string;
+  truncated: boolean;
+}
+
+export interface RemoveDetectedOutcome {
+  path: string;
+  action: "unlinked" | "trashed" | "missing";
+  trash: string | null;
 }
 
 export interface VisibilityReport {

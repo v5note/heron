@@ -63,6 +63,13 @@ pub fn run() {
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             None,
         ))
+        .setup(|_app| {
+            #[cfg(target_os = "windows")]
+            if let Some(win) = _app.get_webview_window("main") {
+                let _ = win.set_decorations(false);
+            }
+            Ok(())
+        })
         .manage(AppState {
             ctx: Mutex::new(ctx),
             home,
@@ -118,6 +125,13 @@ pub fn run() {
             star_now,
             star_snooze,
             star_dismiss,
+            unknown_agents_discover,
+            custom_client_add,
+            custom_client_update,
+            custom_client_remove,
+            detected_preview,
+            detected_set_state,
+            detected_remove_safe,
             tray_install,
         ])
         .on_window_event(|window, event| {

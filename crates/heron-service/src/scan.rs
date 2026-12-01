@@ -136,9 +136,11 @@ pub fn prepare_with_detection(
         .into_iter()
         .map(|row| PathBuf::from(row.path))
         .collect();
+    let store_hashes = collect_store_hashes(ctx);
     let classifier = Classifier::new(specs, projects)
         .with_projections(projected)
-        .with_store_root(ctx.store_root());
+        .with_store_root(ctx.store_root())
+        .with_store_hashes(store_hashes);
 
     let mut options = ScanOptions {
         extra_excludes: req.extra_excludes.clone(),
@@ -172,6 +174,7 @@ pub fn without_projection_outputs(ctx: &Ctx, rows: Vec<DetectedRow>) -> Result<V
     let store = std::fs::canonicalize(ctx.store_root()).unwrap_or(ctx.store_root());
     let store = heron_platform::paths::normalize(&store);
     let projected = projection::list_all(ctx.db.conn())?;
+    let store_hashes = collect_store_hashes(ctx);
     Ok(rows
         .into_iter()
         .filter(|row| {
@@ -182,11 +185,51 @@ pub fn without_projection_outputs(ctx: &Ctx, rows: Vec<DetectedRow>) -> Result<V
             if heron_platform::paths::is_same_or_inside(&store, &dir) {
                 return false;
             }
+            if Classifier::has_projection_marker(&dir) {
+                return false;
+            }
+            if !store_hashes.is_empty() && row.kind == HitKind::Skill.as_str() {
+                if let Ok(hash) = heron_scan::fingerprint::fingerprint_default(&dir) {
+                    if store_hashes.contains(hash.as_str()) {
+                        return false;
+                    }
+                }
+            }
             !projected
                 .iter()
                 .any(|p| heron_platform::paths::same_path_ci(std::path::Path::new(&p.path), &dir))
         })
         .collect())
+}
+
+/// Compute normalized Blake3 fingerprints for all skills currently stored under `~/.heron/skills`
+/// or externally live-bound (`storage_path`), so copied projections are recognized even without
+/// projection DB rows or `.heron-projection.json`.
+fn collect_store_hashes(ctx: &Ctx) -> HashSet<String> {
+    let mut hashes = HashSet::new();
+    let mut candidate_dirs: Vec<PathBuf> = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(ctx.store_root()) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.is_dir() && p.join("SKILL.md").is_file() {
+                candidate_dirs.push(p);
+            }
+        }
+    }
+    if let Ok(skills) = heron_store::repos::skill::list(ctx.db.conn(), false) {
+        for s in skills {
+            let p = ctx.skill_dir(&s);
+            if p.is_dir() && p.join("SKILL.md").is_file() {
+                candidate_dirs.push(p);
+            }
+        }
+    }
+    for dir in candidate_dirs {
+        if let Ok(hash) = heron_scan::fingerprint::fingerprint_default(&dir) {
+            hashes.insert(hash.as_str().to_owned());
+        }
+    }
+    hashes
 }
 
 /// Stage 3: write what the walk found.
@@ -315,5 +358,79 @@ pub fn list_detected(ctx: &Ctx, state_filter: Option<&str>) -> Result<Vec<Detect
     } else {
         let rows = detected::list_by_state(ctx.db.conn(), wanted)?;
         without_projection_outputs(ctx, rows)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::project::{apply as apply_project, plan as plan_project, ProjectRequest};
+    use heron_core::ProjectionMode;
+    use heron_platform::dirs::Dirs;
+    use heron_store::db::Db;
+    use heron_store::models::SkillRow;
+    use heron_store::repos::skill;
+
+    #[test]
+    fn copied_projection_not_rediscovered_after_projection_table_clear() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path();
+        let dirs = Dirs::resolve_with_override("heron-test", Some(home)).unwrap();
+        dirs.ensure().unwrap();
+        let mut ctx = Ctx::new(dirs, Db::open_in_memory().unwrap(), "cli");
+
+        crate::clients::bootstrap(&mut ctx.db, home).unwrap();
+        let store_skill = ctx.store_root().join("alpha-skill");
+        std::fs::create_dir_all(&store_skill).unwrap();
+        std::fs::write(
+            store_skill.join("SKILL.md"),
+            "---\nname: alpha-skill\ndescription: demo\n---\n# alpha\n",
+        )
+        .unwrap();
+        ctx.db
+            .write(|tx| {
+                skill::insert(
+                    tx,
+                    &SkillRow {
+                        slug: "alpha-skill".into(),
+                        display_name: "alpha-skill".into(),
+                        description: "demo".into(),
+                        tags: vec![],
+                        status: "active".into(),
+                        origin: "store".into(),
+                        storage_path: None,
+                        subpath: None,
+                        created_at: "2026-12-01T00:00:00Z".into(),
+                        updated_at: "2026-12-01T00:00:00Z".into(),
+                    },
+                )
+            })
+            .unwrap();
+
+        let req = ProjectRequest {
+            slug: "alpha-skill".into(),
+            target_id: "claude:global".into(),
+            mode: Some(ProjectionMode::Copy),
+            link_name: None,
+        };
+        let (plan, proj_req) = plan_project(&ctx, &req).unwrap();
+        apply_project(&mut ctx, &req, &plan, &proj_req).unwrap();
+
+        // Simulate DB projection table reset.
+        ctx.db
+            .write(|tx| {
+                tx.conn()
+                    .execute("DELETE FROM projection", [])
+                    .map_err(heron_store::sql_err)?;
+                Ok(())
+            })
+            .unwrap();
+
+        let _ = run(&mut ctx, home, &ScanRequest::default()).unwrap();
+        let candidates = list_detected(&ctx, Some("candidate")).unwrap();
+        assert!(
+            candidates.is_empty(),
+            "copied projection must not reappear in detected candidates: {candidates:?}"
+        );
     }
 }
