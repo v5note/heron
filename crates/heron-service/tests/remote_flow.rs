@@ -688,3 +688,265 @@ fn a_skill_that_needs_its_repository_installs_the_whole_tree() {
 
     let _ = remote.tmp;
 }
+
+/// A collection repository shaped by hand: `(directory, frontmatter name)` per skill.
+///
+/// The batch tests need names that collide across directories, which `Remote` deliberately
+/// does not have.
+#[allow(dead_code)]
+struct MultiRemote {
+    tmp: tempfile::TempDir,
+    bare: PathBuf,
+}
+
+impl MultiRemote {
+    fn new(repo: &str, skills: &[(&str, &str)]) -> Self {
+        let tmp = tempfile::tempdir().unwrap();
+        let work = tmp.path().join("work");
+        fs::create_dir_all(&work).unwrap();
+        git(&work, &["init", "-q", "-b", "main"]);
+        git(&work, &["config", "user.email", "t@example.com"]);
+        git(&work, &["config", "user.name", "Test"]);
+        for (dir, name) in skills {
+            write(
+                &work.join(dir).join("SKILL.md"),
+                &format!(
+                    "---\nname: {name}\ndescription: {name} skill\nmetadata:\n  version: \"1.0.0\"\n---\n"
+                ),
+            );
+        }
+        git(&work, &["add", "-A"]);
+        git(&work, &["commit", "-qm", "v1"]);
+        let bare = tmp.path().join(format!("{repo}.git"));
+        git(
+            tmp.path(),
+            &[
+                "clone",
+                "-q",
+                "--bare",
+                work.to_str().unwrap(),
+                bare.to_str().unwrap(),
+            ],
+        );
+        Self { tmp, bare }
+    }
+
+    fn url(&self) -> String {
+        self.bare.to_str().unwrap().to_owned()
+    }
+}
+
+/// The slugs a preview hands out, keyed by directory, for comparing against expectations.
+fn priced(preview: &install::InstallPreview) -> Vec<(String, String, bool, bool)> {
+    preview
+        .candidates
+        .iter()
+        .map(|c| (c.path.clone(), c.slug.clone(), c.whole_repo, c.existing))
+        .collect()
+}
+
+#[test]
+fn preview_prices_every_candidate_of_an_ambiguous_repo() {
+    if !git_available() {
+        return;
+    }
+    let remote = Remote::new("x");
+    let env = Env::new();
+    let ctx = env.ctx();
+    let req = InstallRequest {
+        input: remote.url(),
+        ..Default::default()
+    };
+    let preview = install::preview(&ctx, &req).unwrap();
+    let rows = priced(&preview);
+    // One row per offered directory, in the same order: the panel renders this table verbatim.
+    assert_eq!(
+        rows.iter().map(|r| r.0.clone()).collect::<Vec<_>>(),
+        preview.available,
+        "every candidate the preview offers must be priced"
+    );
+    // Nothing collides here, so nothing gets a suffix — the names match a plain `npx skills` install.
+    assert_eq!(
+        rows,
+        vec![
+            ("skills/tdd".into(), "tdd".into(), false, false),
+            ("skills/wechat-mp".into(), "wechat-mp".into(), false, false),
+        ],
+        "a batch that cannot collide must not rename anything"
+    );
+}
+
+#[test]
+fn an_installed_skill_marks_only_its_own_row() {
+    if !git_available() {
+        return;
+    }
+    let remote = Remote::new("x");
+    let env = Env::new();
+    let mut ctx = env.ctx();
+    install::install(
+        &mut ctx,
+        &InstallRequest {
+            input: remote.url(),
+            subpath_override: Some("skills/tdd".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+
+    let preview = install::preview(
+        &ctx,
+        &InstallRequest {
+            input: remote.url(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let rows = priced(&preview);
+    // A name already in the library is an upgrade, not a reason to rename around it: the row is
+    // flagged so the batch skips it, and its sibling keeps its plain name either way.
+    assert_eq!(
+        rows,
+        vec![
+            ("skills/tdd".into(), "tdd".into(), false, true),
+            ("skills/wechat-mp".into(), "wechat-mp".into(), false, false),
+        ],
+        "only the taken row is marked, and nothing is renamed"
+    );
+}
+
+#[test]
+fn installing_every_candidate_lands_them_all_under_their_priced_names() {
+    if !git_available() {
+        return;
+    }
+    let remote = Remote::new("x");
+    let env = Env::new();
+    let mut ctx = env.ctx();
+    let preview = install::preview(
+        &ctx,
+        &InstallRequest {
+            input: remote.url(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    // What `heron install --all` and the multi-select panel both do: replay the table as
+    // single-target installs, each pinned to the slug the table priced it with.
+    for cand in &preview.candidates {
+        let report = install::install(
+            &mut ctx,
+            &InstallRequest {
+                input: remote.url(),
+                subpath_override: Some(cand.path.clone()),
+                as_slug: Some(cand.slug.clone()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(report.slug, cand.slug, "the priced name is the landed name");
+    }
+    for slug in ["tdd", "wechat-mp"] {
+        assert!(
+            ctx.skill_dir_of(slug).join("SKILL.md").is_file(),
+            "{slug} should be in the library"
+        );
+    }
+}
+
+#[test]
+fn candidates_that_collide_borrow_a_parent_within_the_batch() {
+    if !git_available() {
+        return;
+    }
+    let remote = MultiRemote::new(
+        "design-collection",
+        &[("skills/a/design", "design"), ("skills/b/design", "design")],
+    );
+    let env = Env::new();
+    let mut ctx = env.ctx();
+    let req = InstallRequest {
+        input: remote.url(),
+        ..Default::default()
+    };
+    let preview = install::preview(&ctx, &req).unwrap();
+    // Only the row that would land twice is told apart, and it borrows its nearest parent. The
+    // first candidate keeps the plain name, so a collection whose skills happen to share a name
+    // still installs one of them exactly as `npx skills` would.
+    assert_eq!(
+        priced(&preview),
+        vec![
+            ("skills/a/design".into(), "design".into(), false, false),
+            ("skills/b/design".into(), "b-design".into(), false, false),
+        ],
+        "a collision inside one batch is resolved by the nearest parent"
+    );
+    for cand in &preview.candidates {
+        install::install(
+            &mut ctx,
+            &InstallRequest {
+                input: remote.url(),
+                subpath_override: Some(cand.path.clone()),
+                as_slug: Some(cand.slug.clone()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    }
+    for slug in ["design", "b-design"] {
+        assert!(ctx.skill_dir_of(slug).join("SKILL.md").is_file());
+    }
+}
+
+#[test]
+fn a_single_pick_out_of_a_colliding_repo_keeps_the_plain_name() {
+    if !git_available() {
+        return;
+    }
+    let remote = MultiRemote::new(
+        "design-collection",
+        &[("skills/a/design", "design"), ("skills/b/design", "design")],
+    );
+    let env = Env::new();
+    let ctx = env.ctx();
+    let preview = install::preview(
+        &ctx,
+        &InstallRequest {
+            input: remote.url(),
+            subpath_override: Some("skills/a/design".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    // The suffix exists to keep a batch apart, not to decorate a name. Ask for one directory and
+    // it lands as `design`, exactly like installing it by hand.
+    assert_eq!(preview.slug, "design");
+    assert_eq!(
+        priced(&preview),
+        vec![("skills/a/design".into(), "design".into(), false, false)]
+    );
+}
+
+#[test]
+fn a_skill_that_cannot_travel_alone_is_priced_as_whole_repo() {
+    if !git_available() {
+        return;
+    }
+    let remote = CompoundRemote::new();
+    let env = Env::new();
+    let ctx = env.ctx();
+    let preview = install::preview(
+        &ctx,
+        &InstallRequest {
+            input: remote.url(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    // `--all` cannot include this row alongside its siblings: exporting one directory would leave
+    // the shim pointing at nothing. The table says so, and the caller skips or installs it alone.
+    assert_eq!(
+        priced(&preview),
+        vec![("skills/hm".into(), "motion-project".into(), true, false)]
+    );
+}

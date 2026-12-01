@@ -199,6 +199,10 @@
     "Microsoft YaHei", system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
   --font-serif: "EB Garamond", "Songti SC", Georgia, serif;
+  /* One body-text measure for every page: window widths run past 1600px, and an uncapped lead
+     or summary turns into a single line the eye has to walk back along. `ch` tracks the font,
+     so 80 stays ~80 characters wherever it is applied. */
+  --measure: 80ch;
   font-family: var(--font-sans);
   font-size: 14px;
   -webkit-font-smoothing: antialiased;
@@ -338,7 +342,7 @@ a { color: var(--accent); }
 
 .page-head { display: flex; align-items: flex-end; gap: 14px; margin-bottom: 18px; flex-wrap: wrap; }
 .page-head h1 { font-size: 22px; font-weight: 700; letter-spacing: -0.01em; }
-.page-head .lead { margin-top: 6px; color: var(--dim); font-size: 14px; }
+.page-head .lead { margin-top: 6px; color: var(--dim); font-size: 14px; max-width: var(--measure); }
 .page-head .actions { margin-left: auto; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 /* A count that sits inside an action group is metadata, not a control: it goes last, anchored on
    the page's right edge so it does not shuffle every time the button label changes. */

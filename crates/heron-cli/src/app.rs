@@ -92,9 +92,13 @@ pub enum Command {
         input: String,
         #[arg(long = "ref")]
         ref_override: Option<String>,
-        #[arg(long)]
-        subpath: Option<String>,
-        #[arg(long = "as")]
+        /// Which skill directory of the repository to install; repeat for several.
+        #[arg(long = "subpath")]
+        subpath: Vec<String>,
+        /// Install every skill of the repository that can stand on its own.
+        #[arg(long, conflicts_with_all = ["subpath", "as_slug"])]
+        all: bool,
+        #[arg(long = "as", conflicts_with = "all")]
         as_slug: Option<String>,
         #[arg(long)]
         dry_run: bool,
@@ -249,6 +253,7 @@ pub fn run() -> Result<ExitCode> {
             input,
             ref_override,
             subpath,
+            all,
             as_slug,
             dry_run,
         } => cmd_install(
@@ -256,6 +261,7 @@ pub fn run() -> Result<ExitCode> {
             input,
             ref_override,
             subpath,
+            all,
             as_slug,
             dry_run,
             cli.json,
@@ -684,15 +690,26 @@ fn cmd_install(
     ctx: &mut Ctx,
     input: String,
     ref_override: Option<String>,
-    subpath: Option<String>,
+    subpath: Vec<String>,
+    all: bool,
     as_slug: Option<String>,
     dry_run: bool,
     json: bool,
 ) -> Result<ExitCode> {
+    if subpath.len() > 1 && as_slug.is_some() {
+        return Err(ErrorCode::SourceAmbiguous
+            .msg()
+            .with("reason", "as_slug_needs_one_target")
+            .with("count", subpath.len().to_string())
+            .into());
+    }
+    if all || subpath.len() > 1 {
+        return cmd_install_many(ctx, input, ref_override, subpath, all, dry_run, json);
+    }
     let req = InstallRequest {
         input,
         ref_override,
-        subpath_override: subpath,
+        subpath_override: subpath.into_iter().next(),
         as_slug,
     };
     let preview = install::preview(ctx, &req)?;
@@ -716,7 +733,7 @@ fn cmd_install(
             if preview.selected.is_none() {
                 // Several genuinely different skills share the repository. Listing them beats
                 // guessing, and beats telling the user to go find the directory name by hand.
-                println!("choose one with --subpath:");
+                println!("choose with --subpath <path> (repeatable) or --all:");
                 for item in &preview.available {
                     println!("  {}", if item.is_empty() { "." } else { item });
                 }
@@ -753,6 +770,266 @@ fn cmd_install(
         println!("next: heron project {}", report.slug);
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// One row of a batch install: the directory, the name it lands under, and why it may not run.
+struct Planned {
+    path: String,
+    slug: String,
+    skip: Option<&'static str>,
+}
+
+/// Why a batch row was not installed. `already_installed` is a satisfied request; the others mean
+/// the repository cannot give the user what they asked for, which is a failure worth a nonzero exit.
+fn is_soft(reason: &str) -> bool {
+    reason == "already_installed"
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+struct BatchSkipped {
+    path: String,
+    slug: String,
+    reason: &'static str,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+struct BatchFailed {
+    path: String,
+    error: heron_core::Msg,
+}
+
+/// Several skills from one source: `--all`, or a repeated `--subpath`.
+///
+/// Each row goes through the ordinary single install, because the staging, frontmatter check,
+/// baseline repository and rollback there are already the whole job. What a batch adds is a naming
+/// decision taken once for every row together (`InstallPreview::candidates`, so the CLI and the GUI
+/// cannot invent different names) and a report that admits partial success.
+fn cmd_install_many(
+    ctx: &mut Ctx,
+    input: String,
+    ref_override: Option<String>,
+    subpath: Vec<String>,
+    all: bool,
+    dry_run: bool,
+    json: bool,
+) -> Result<ExitCode> {
+    // The table only exists for an unpicked preview: choosing a directory narrows the preview to it,
+    // and a batch needs every sibling's name to settle its own.
+    let scout = install::preview(
+        ctx,
+        &InstallRequest {
+            input: input.clone(),
+            ref_override: ref_override.clone(),
+            ..Default::default()
+        },
+    )?;
+    if scout.candidates.is_empty() {
+        // Nothing to enumerate: let the single path report the real cause (a repository with no
+        // skills, an unreadable catalog) instead of paraphrasing it here.
+        return cmd_install(ctx, input, ref_override, Vec::new(), false, None, dry_run, json);
+    }
+    let planned: Vec<Planned> = if all {
+        let liftable = scout.candidates.iter().filter(|c| !c.whole_repo).count();
+        if liftable == 0 {
+            // Not "several skills, pick one" — picking one would not help, because none of them
+            // travels alone. A batch would book the same checkout under several names.
+            let paths: Vec<&str> = scout.candidates.iter().map(|c| c.path.as_str()).collect();
+            return Err(ErrorCode::SourceAmbiguous
+                .msg()
+                .with("reason", "whole_repository_layout")
+                .with("count", scout.candidates.len().to_string())
+                .with(
+                    "examples",
+                    paths.iter().copied().take(5).collect::<Vec<_>>().join(", "),
+                )
+                .into());
+        }
+        let exclusive = scout.candidates.len() > 1 && liftable < scout.candidates.len();
+        scout
+            .candidates
+            .iter()
+            .map(|c| Planned {
+                path: c.path.clone(),
+                slug: c.slug.clone(),
+                skip: if exclusive && c.whole_repo {
+                    // A single `--subpath` of this row would still install it; the batch cannot.
+                    Some("needs_whole_repository")
+                } else if c.existing {
+                    Some("already_installed")
+                } else {
+                    None
+                },
+            })
+            .collect()
+    } else {
+        let mut seen: Vec<String> = Vec::with_capacity(subpath.len());
+        subpath
+            .iter()
+            .map(|p| p.trim_matches('/'))
+            .filter(|p| !p.is_empty())
+            .filter(|p| {
+                if seen.iter().any(|s| s == p) {
+                    false
+                } else {
+                    seen.push((*p).to_owned());
+                    true
+                }
+            })
+            .map(|p| match scout.candidates.iter().find(|c| c.path == p) {
+                // A path the catalog does not list is still installable when it holds a `SKILL.md`,
+                // so leave its naming to the install itself rather than rejecting it here.
+                Some(c) => Planned {
+                    path: c.path.clone(),
+                    slug: c.slug.clone(),
+                    skip: if c.existing { Some("already_installed") } else { None },
+                },
+                None => Planned {
+                    path: (*p).to_owned(),
+                    slug: String::new(),
+                    skip: None,
+                },
+            })
+            .collect()
+    };
+
+    if dry_run {
+        if json {
+            let rows: Vec<_> = planned
+                .iter()
+                .map(|r| {
+                    serde_json::json!({
+                        "path": r.path,
+                        "slug": r.slug,
+                        "skip": r.skip,
+                    })
+                })
+                .collect();
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&serde_json::json!({
+                    "source": heron_source::url::describe(&scout.source),
+                    "commit": scout.commit,
+                    "planned": rows,
+                }))
+                .unwrap()
+            );
+        } else {
+            println!("source   {}", heron_source::url::describe(&scout.source));
+            println!(
+                "commit   {}",
+                &scout.commit[..8.min(scout.commit.len())]
+            );
+            println!("skills   {} from this repository:", planned.len());
+            for row in &planned {
+                let name = if row.slug.is_empty() { "(derived)" } else { row.slug.as_str() };
+                match row.skip {
+                    Some(reason) => println!("  skip  {name:<24} {} [{reason}]", row.path),
+                    None => println!("  take  {name:<24} {}", row.path),
+                }
+            }
+            if planned.iter().any(|r| r.skip == Some("needs_whole_repository")) {
+                println!();
+                println!("  skipped rows need the whole repository; install one of them alone");
+            }
+        }
+        return Ok(ExitCode::SUCCESS);
+    }
+
+    let mut installed: Vec<install::InstallReport> = Vec::new();
+    let mut skipped: Vec<BatchSkipped> = Vec::new();
+    let mut failed: Vec<BatchFailed> = Vec::new();
+    for row in planned {
+        if let Some(reason) = row.skip {
+            skipped.push(BatchSkipped {
+                path: row.path,
+                slug: row.slug,
+                reason,
+            });
+            continue;
+        }
+        let req = InstallRequest {
+            input: input.clone(),
+            ref_override: ref_override.clone(),
+            subpath_override: Some(row.path.clone()),
+            // The batch already settled the name; passing it keeps a colliding sibling from being
+            // reported as a conflict with an installed skill.
+            as_slug: (!row.slug.is_empty()).then_some(row.slug.clone()),
+        };
+        match install::install(ctx, &req) {
+            Ok(report) => installed.push(report),
+            Err(err) => failed.push(BatchFailed {
+                path: row.path,
+                error: error_msg(&err),
+            }),
+        }
+    }
+
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "installed": installed,
+                "skipped": skipped,
+                "failed": failed,
+            }))
+            .unwrap()
+        );
+    } else {
+        for report in &installed {
+            println!(
+                "installed {} {} from {}",
+                report.slug, report.version, report.source
+            );
+            println!("  at {}", report.path);
+        }
+        for row in &skipped {
+            println!(
+                "skipped   {} [{}] {}",
+                row.path,
+                row.reason,
+                if row.slug.is_empty() { &row.path } else { &row.slug }
+            );
+        }
+        for row in &failed {
+            println!(
+                "failed    {}: error[{}] {}",
+                row.path,
+                row.error.code,
+                serde_json::to_string(&row.error.params).unwrap_or_default()
+            );
+        }
+        println!();
+        println!(
+            "summary   {} installed, {} skipped, {} failed",
+            installed.len(),
+            skipped.len(),
+            failed.len()
+        );
+        if installed.len() == 1 {
+            println!("next: heron project {}", installed[0].slug);
+        } else if !installed.is_empty() {
+            println!("next: heron project <slug>, once for each skill installed");
+        }
+    }
+
+    // Same convention as `heron upgrade`: 3 means the run did not do everything it could. An
+    // already-installed row is the request being satisfied, so it does not fail the command — a
+    // repeated `--all` in a script stays green.
+    let hard = !failed.is_empty() || skipped.iter().any(|s| !is_soft(s.reason));
+    Ok(if hard {
+        ExitCode::from(3)
+    } else {
+        ExitCode::SUCCESS
+    })
+}
+
+/// The structured form of an error, as `main` renders it. A batch reports per row, so it needs the
+/// same view without ending the process.
+fn error_msg(err: &HeronError) -> heron_core::Msg {
+    match err {
+        HeronError::Msg(m) => m.clone(),
+        HeronError::Io(e) => ErrorCode::Internal.msg().with("detail", e.to_string()),
+    }
 }
 
 fn cmd_outdated(ctx: &Ctx, json: bool) -> Result<ExitCode> {

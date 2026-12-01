@@ -90,7 +90,7 @@
 
 ## 安装与升级
 
-### `heron install <输入> [--ref <分支/标签>] [--subpath <路径>] [--as <slug>] [--dry-run]`
+### `heron install <输入> [--ref <分支/标签>] [--subpath <路径>]… [--all] [--as <slug>] [--dry-run]`
 
 支持的输入形式：
 
@@ -104,6 +104,21 @@
 | 本地 git 仓库 | `/path/to/repo.git` 或 `file:///path/to/repo.git` |
 
 GitLab 的多级子组会产生歧义，Heron 会列出候选而不是猜。
+
+#### 一个仓库里有多个 Skill
+
+仓库里有多个 Skill 时，`--subpath` 可以重复，`--all` 一次装完：
+
+```bash
+heron install elayadesign/ai-design-skills --all
+heron install elayadesign/ai-design-skills --subpath skills/figma-designer --subpath skills/landing-page-design
+```
+
+- `--all` 装的是仓库里**能独立运行**的全部候选；必须连着整仓才能跑的 Skill 会被跳过并说明原因（退出码 3）。
+  若整仓一个都拎不出来，`--all` 直接报 `E_SOURCE_AMBIGUOUS`（`reason=whole_repository_layout`），改用单装。
+- 同批候选撞名时，后一个自动借用它的父目录加后缀（`skills/a/design` 与 `skills/b/design` → `design` 与 `b-design`）；不撞名的仓库仍然与官方 `npx skills` 的命名完全一致。
+- 库里已存在的 Skill 只让**它自己那一行**跳过，不影响同批其它行，所以重复跑 `--all` 是幂等的（退出码 0）。
+- `--as` 与批量互斥：一次装多个 Skill 时没法只起一个名字。
 
 ### `heron outdated`
 
@@ -201,7 +216,7 @@ GitLab 的多级子组会产生歧义，Heron 会列出候选而不是猜。
 |---|---|---|
 | `E_GIT_MISSING` | 找不到 git | 安装 git（macOS: `xcode-select --install`；Windows: `winget install Git.Git`） |
 | `E_NETWORK` | 网络/认证失败 | 检查代理、SSH key；可重试 |
-| `E_SOURCE_AMBIGUOUS` | 地址有歧义 | 用 `--subpath` 或带 `#ref:path` 的显式形式 |
+| `E_SOURCE_AMBIGUOUS` | 地址有歧义 | 用 `--subpath`（可重复）、`--all` 或带 `#ref:path` 的显式形式 |
 | `E_SLUG_CONFLICT` | 同名 Skill 已存在 | 换 `--as`，或改用 `upgrade` |
 | `E_REF_NOT_FOUND` | 分支/标签/路径不存在 | 核对仓库结构 |
 | `E_DRIFTED` | 目标被外部改动 | 先备份再决定是否覆盖 |

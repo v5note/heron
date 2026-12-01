@@ -183,10 +183,19 @@ source   github.com/anthropics/skills (main)
 skill    (not chosen - 2 in this repository)
 slug     skills
 commit   c7a91442
-choose one with --subpath:
+choose with --subpath <path> (repeatable) or --all:
   skills/tdd
   skills/wechat-mp
 ```
+
+想要整个仓库的 Skill，一次全装上：
+
+```bash
+heron install https://github.com/anthropics/skills --all
+```
+
+只要其中几个，`--subpath` 重复写即可。撞名的候选会自动加父目录后缀，已经装过的行只会跳过，
+所以同一条命令重复跑是安全的。
 
 真正执行安装时则**明确报错并列出候选**：
 

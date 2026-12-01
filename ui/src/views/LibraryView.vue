@@ -703,7 +703,8 @@ const drawerLive = computed(() => {
 .desc { font-size: 11.5px; margin-top: 2px; }
 /* The name column is the one flexible column, so a clipped summary would still run the whole
    width of a wide window and every row reads as a paragraph. The cap keeps the glanceable part
-   near the name; the `title` on the same element carries the rest on hover. */
+   near the name; the `title` on the same element carries the rest on hover. Tighter than the
+   shared `--measure` on purpose — a table row is scanned, not read. */
 .lib-card .desc { max-width: 34em; }
 /* The answer to "有问题 — 问题是什么？". Ten 8px dots asked the user to hover each one and read
    the legend to find the fault; this line names the client and the state that fired the filter.

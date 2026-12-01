@@ -74,7 +74,11 @@ pub fn detect(
 
 /// A repository can pin the answer, which is the escape hatch for layouts none of the rules
 /// below can infer: `layout = "repo"` or `layout = "skill"` in `heron.source.toml`.
-fn declared(files: &[String], read: &dyn Fn(&str) -> Option<String>) -> Option<SkillLayout> {
+///
+/// Public because it is a **repository-wide** verdict: a collection that declares `repo` makes
+/// every skill inside it un-liftable, and a caller offering a choice between those skills has to
+/// say so instead of letting the user discover it through a failed install.
+pub fn declared(files: &[String], read: &dyn Fn(&str) -> Option<String>) -> Option<SkillLayout> {
     if !files.iter().any(|p| p == "heron.source.toml") {
         return None;
     }

@@ -182,6 +182,104 @@ fn is_reserved(slug: &str) -> bool {
         || WINDOWS_RESERVED.contains(&slug.to_ascii_lowercase().as_str())
 }
 
+/// One candidate in a batch slug assignment.
+///
+/// `raw` is the leading name for the skill (usually the directory tail); `parents`
+/// are its ancestor directory segments ordered **nearest first**, used to break a tie
+/// when two candidates in the same batch want the same slug.
+#[derive(Debug, Clone)]
+pub struct SlugCandidate {
+    pub raw: String,
+    pub parents: Vec<String>,
+}
+
+impl SlugCandidate {
+    /// Build a candidate from a repository-relative skill directory and its leading name.
+    /// `skills/b/design` + `"design"` yields parents `["b", "skills"]`.
+    pub fn from_path(dir: &str, raw: &str) -> Self {
+        let parents = dir
+            .split('/')
+            .filter(|s| !s.is_empty())
+            .rev()
+            .skip(1)
+            .map(|s| normalize(s))
+            .filter(|s| !s.is_empty())
+            .collect();
+        Self {
+            raw: raw.to_owned(),
+            parents,
+        }
+    }
+}
+
+/// What a batch assignment resolved to for one candidate.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SlugAssignment {
+    /// The slug to use. Identical to the plain derivation whenever it does not collide
+    /// with another candidate in the same batch, so a batch of self-named skills keeps
+    /// the same slugs its single-skill install would have produced.
+    Unique(Slug),
+    /// Every attempt (plain name, then each extra parent segment) still collided with a
+    /// name already taken in this batch. The caller must report this candidate rather
+    /// than guess.
+    Collided,
+}
+
+/// Assign a case-insensitively unique slug to every candidate **within one batch**.
+///
+/// Candidates are processed in order; the first to claim a name keeps it, later ones get
+/// their nearest parent directory prepended (`design` -> `b-design`), then the next
+/// segment out, until the batch is unique or the parents run out.
+///
+/// This deliberately does *not* know about the library: colliding with an already
+/// installed skill is a different case (`E_SLUG_CONFLICT`, pointing at `upgrade`) and is
+/// the caller's decision.
+///
+/// Attempts are checked *after* `MAX_SLUG_LEN` truncation, because truncation can fuse two
+/// distinct names back together; such an attempt is simply rejected and the next parent
+/// segment is tried.
+pub fn derive_unique_slugs(candidates: &[SlugCandidate]) -> Vec<SlugAssignment> {
+    let mut taken: Vec<String> = Vec::with_capacity(candidates.len());
+    candidates
+        .iter()
+        .map(|c| {
+            for depth in 0..=c.parents.len() {
+                let Some(slug) = attempt(c, depth) else {
+                    continue;
+                };
+                let key = slug.key_ci();
+                if taken.iter().any(|t| *t == key) {
+                    continue;
+                }
+                taken.push(key);
+                return SlugAssignment::Unique(slug);
+            }
+            SlugAssignment::Collided
+        })
+        .collect()
+}
+
+/// Derive the slug for `depth` prepended parent segments (0 = just the leading name).
+/// `None` when the combination cannot form a valid slug at all.
+fn attempt(c: &SlugCandidate, depth: usize) -> Option<Slug> {
+    let raw = if depth == 0 {
+        c.raw.clone()
+    } else {
+        if depth > c.parents.len() {
+            return None;
+        }
+        // Outermost segment first: parents are nearest-first, so reverse the slice.
+        let mut s = c.parents[..depth].iter().rev().fold(String::new(), |mut acc, p| {
+            acc.push_str(p);
+            acc.push('-');
+            acc
+        });
+        s.push_str(&c.raw);
+        s
+    };
+    Slug::derive(&raw, SlugPolicy::Lenient).ok()
+}
+
 /// Windows-invalid characters plus trailing dot/space, which cannot be truncated away.
 fn platform_hazards(slug: &str) -> Vec<&'static str> {
     let mut out = Vec::new();
@@ -304,5 +402,93 @@ mod tests {
         assert!(is_reserved("con"));
         assert!(is_reserved("NUL"));
         assert!(!is_reserved("console"));
+    }
+
+    fn cand(dir: &str, raw: &str) -> SlugCandidate {
+        SlugCandidate::from_path(dir, raw)
+    }
+
+    fn assigned(list: &[SlugCandidate]) -> Vec<String> {
+        derive_unique_slugs(list)
+            .into_iter()
+            .map(|a| match a {
+                SlugAssignment::Unique(s) => s.to_string(),
+                SlugAssignment::Collided => "<collided>".to_owned(),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn from_path_orders_parents_nearest_first() {
+        let c = cand("skills/b/design", "design");
+        assert_eq!(c.raw, "design");
+        assert_eq!(c.parents, vec!["b".to_owned(), "skills".to_owned()]);
+        // A root-level directory has no parent to borrow.
+        assert!(cand("design", "design").parents.is_empty());
+    }
+
+    #[test]
+    fn batch_without_collision_keeps_plain_names() {
+        let list = [cand("skills/figma-designer", "figma-designer"), cand("skills/tdd", "tdd")];
+        assert_eq!(assigned(&list), ["figma-designer", "tdd"]);
+    }
+
+    #[test]
+    fn single_candidate_never_gets_a_suffix() {
+        assert_eq!(assigned(&[cand("skills/a/design", "design")]), ["design"]);
+    }
+
+    #[test]
+    fn collision_borrows_the_nearest_parent() {
+        let list = [cand("skills/a/design", "design"), cand("skills/b/design", "design")];
+        assert_eq!(assigned(&list), ["design", "b-design"]);
+    }
+
+    #[test]
+    fn collision_is_resolved_case_insensitively() {
+        let list = [cand("skills/a/design", "Design"), cand("skills/b/design", "design")];
+        assert_eq!(assigned(&list), ["design", "b-design"]);
+    }
+
+    #[test]
+    fn walks_outwards_when_parents_also_collide() {
+        // The nearest segment (`aa`) is already part of a name claimed by an earlier
+        // candidate, so the third one has to borrow the segment above it too.
+        let list = [
+            cand("root/aa/design", "design"),
+            cand("other/aa-design", "aa-design"),
+            cand("deep/aa/design", "design"),
+        ];
+        assert_eq!(assigned(&list), ["design", "aa-design", "deep-aa-design"]);
+    }
+
+    #[test]
+    fn reports_collided_when_parents_run_out() {
+        let list = [cand("design", "design"), cand("design", "design")];
+        assert_eq!(assigned(&list), ["design", "<collided>"]);
+    }
+
+    #[test]
+    fn suffix_is_compared_after_length_truncation() {
+        // Names that differ only past the 64-char limit truncate to the same slug, so the
+        // first attempt must be rejected and the parent segment tried next.
+        let leaf = "a".repeat(MAX_SLUG_LEN);
+        let one = format!("{leaf}-1");
+        let two = format!("{leaf}-2");
+        let list = [
+            cand(&format!("x/{one}"), &one),
+            cand(&format!("y/{two}"), &two),
+        ];
+        let out = assigned(&list);
+        assert_eq!(out[0], leaf);
+        assert_ne!(out[0], out[1], "truncation must not hand out the same slug twice");
+        assert!(out[1].starts_with("y-"), "got {}", out[1]);
+        assert!(out[1].len() <= MAX_SLUG_LEN);
+    }
+
+    #[test]
+    fn reserved_name_is_avoided_by_borrowing_a_parent() {
+        let list = [cand("skills/con", "con")];
+        assert_eq!(assigned(&list), ["skills-con"]);
     }
 }

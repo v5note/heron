@@ -670,7 +670,7 @@ function stagger(i: number): string {
   margin-bottom: 14px;
 }
 .h-h1 { font-size: 22px; font-weight: 700; letter-spacing: -0.01em; margin: 0; }
-.h-lead { margin-top: 6px; color: var(--dim); font-size: 14px; max-width: 80ch; }
+.h-lead { margin-top: 6px; color: var(--dim); font-size: 14px; max-width: var(--measure); }
 .h-actions { margin-left: auto; display: flex; gap: 8px; flex-wrap: wrap; }
 
 /* —— 统一搜索框 —— */
@@ -761,7 +761,7 @@ function stagger(i: number): string {
 .h-res .stat { grid-area: stat; display: inline-flex; align-items: center; gap: 5px; font-family: var(--font-mono); font-size: 12.5px; color: var(--dim); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .h-res .stat svg { width: 13px; height: 13px; stroke: currentColor; fill: none; stroke-width: 1.6; }
 .h-res .acts { grid-area: acts; display: flex; gap: 7px; align-items: center; }
-.h-res .sum { grid-area: sum; font-size: 14px; color: var(--dim); line-height: 1.5; max-width: 88ch; }
+.h-res .sum { grid-area: sum; font-size: 14px; color: var(--dim); line-height: 1.5; max-width: var(--measure); }
 .h-plan { grid-column: 1 / -1; margin-top: 8px; padding: 11px 13px; background: var(--raised); border: 1px solid var(--line); border-radius: 8px; font-family: var(--font-mono); font-size: 12.5px; line-height: 1.7; color: var(--dim); white-space: pre-wrap; overflow-wrap: anywhere; }
 .h-plan :deep(b) { color: var(--text); }
 .h-plan :deep(.hl) { color: var(--text); }

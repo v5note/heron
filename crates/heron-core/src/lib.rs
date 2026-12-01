@@ -21,5 +21,5 @@ pub use hash::Hash;
 pub use ids::{ClientId, MarketId, SourceId, TargetId};
 pub use platform_kind::PlatformKind;
 pub use policy::{ConflictPolicy, PinPolicy, ProjectionMode, UpgradeLane};
-pub use slug::{Slug, SlugPolicy};
+pub use slug::{derive_unique_slugs, Slug, SlugAssignment, SlugCandidate, SlugPolicy};
 pub use version::Version;

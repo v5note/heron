@@ -10,6 +10,6 @@ pub mod url;
 
 pub use catalog::{Catalog, CatalogItem, CatalogSource};
 pub use heron_core::{HeronError, Msg, Result};
-pub use layout::{detect as detect_layout, SkillLayout};
+pub use layout::{declared as declared_layout, detect as detect_layout, SkillLayout};
 pub use market::{adapter, Capability, InstallPlan, MarketAdapter, MarketInfo, MARKETS};
 pub use url::{parse_source, ParsedSource, SourceKind};

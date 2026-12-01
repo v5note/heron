@@ -283,6 +283,22 @@ export interface FavoriteRow {
   created_at: string;
 }
 
+/**
+ * One installable skill directory of a repository, priced out for a batch.
+ * The naming is decided in the backend (`derive_unique_slugs`), so the CLI's `--all`
+ * and this panel always land a repository's skills under the same slugs.
+ */
+export interface InstallCandidate {
+  /** Repository-relative directory; pass it back as `subpath` to install this row. */
+  path: string;
+  /** The slug this row gets when the whole batch goes in together. */
+  slug: string;
+  /** Needs the repository around it, so it cannot share an install with its siblings. */
+  whole_repo: boolean;
+  /** A skill under this slug is already in the library. */
+  existing: boolean;
+}
+
 export interface InstallPreview {
   source: unknown;
   available: string[];
@@ -293,6 +309,8 @@ export interface InstallPreview {
   existing: boolean;
   /** True when the store entry is the whole repository: the skill needs the tree around it. */
   whole_repo: boolean;
+  /** One row per entry of `available`, in the same order; empty on older responses. */
+  candidates: InstallCandidate[];
 }
 
 export interface LockFile {

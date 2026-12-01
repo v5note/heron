@@ -10,7 +10,7 @@ import { useI18n } from "vue-i18n";
 import { useRoute } from "vue-router";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { api } from "../api";
-import type { FavoriteRow, InstallPreview } from "../api/types";
+import type { FavoriteRow, InstallCandidate, InstallPreview } from "../api/types";
 import { useAppStore } from "../stores/app";
 import { routeSearchSeed } from "../utils/routeQuery";
 import { normUrl, parseUrl, type Parsed } from "../utils/url";
@@ -90,6 +90,11 @@ const openPlan = ref<Set<string>>(new Set());
 const busyKey = ref<string | null>(null);
 /** 收藏行 dry-run 预览缓存：id → 后端算出的真实落点（slug / commit / 子路径）。 */
 const favPreviews = reactive<Record<number, InstallPreview>>({});
+/**
+ * 候选面板里的勾选：favId → 勾选的仓库内目录。空即「没选」，安装按钮随之禁用。
+ * 只存路径，slug 一律取自后端的候选表，前端不参与命名，两条门面不会装出两个名字。
+ */
+const favPicks = reactive<Record<number, string[]>>({});
 /** 哪一行正在真装（区分「解析中」与「安装中」两种按钮态）。 */
 const installingFav = ref<number | null>(null);
 
@@ -153,27 +158,25 @@ async function openExternal(url: string) {
   }
 }
 
-async function doInstall(url: string, subpath?: string, label?: string) {
-  const res = await api.install(url, { subpath: subpath || undefined, dryRun: false });
+async function doInstall(url: string, label?: string) {
+  const res = await api.install(url, { dryRun: false });
   store.toast("ok", t("sources.installed", { name: label || url }));
   // 落点进了库，侧栏「我的 Skill」与本页的「已装」都要跟着变。
   await store.refreshAll();
   return res;
 }
 
-async function installFavorite(fav: FavoriteRow, subpath?: string) {
+async function installFavorite(fav: FavoriteRow) {
   busyKey.value = `fav:${fav.id}`;
   installingFav.value = fav.id;
   try {
-    const res = await doInstall(fav.url, subpath, fav.name);
+    const res = await doInstall(fav.url, fav.name);
     const cached = favPreviews[fav.id];
     const slug = (res as { slug?: string })?.slug;
     if (cached)
       favPreviews[fav.id] = {
         ...cached,
         slug: slug ?? cached.slug,
-        // 选定后要立刻把落点画进计划，否则用户看不出自己刚点了哪一个。
-        selected: subpath ?? cached.selected,
         existing: true,
       };
   } catch (e) {
@@ -197,6 +200,111 @@ async function installFavorite(fav: FavoriteRow, subpath?: string) {
     busyKey.value = null;
     installingFav.value = null;
   }
+}
+
+/** 候选表：后端为 `available` 的每个目录算好的批内落点。旧响应没这个字段，退回空表。 */
+function candidatesOf(fav: FavoriteRow): InstallCandidate[] {
+  return favPreviews[fav.id]?.candidates ?? [];
+}
+
+/**
+ * 「全选」该勾哪些行——面板与全选框共用这一个答案，免得两处口径漂移。
+ * 已装的行不勾（再装只是重写一遍）；整仓行和其它行互斥，所以只有「全是整仓」时
+ * 才退回到勾第一条整仓，那本质上就是单装一个整仓 skill。
+ */
+function defaultPicks(fav: FavoriteRow): string[] {
+  const open = candidatesOf(fav).filter((c) => !c.existing);
+  const liftable = open.filter((c) => !c.whole_repo);
+  if (liftable.length) return liftable.map((c) => c.path);
+  return open.length ? [open[0].path] : [];
+}
+
+const pickedPaths = (fav: FavoriteRow) => favPicks[fav.id] ?? [];
+
+function pickedRows(fav: FavoriteRow): InstallCandidate[] {
+  return candidatesOf(fav).filter((c) => pickedPaths(fav).includes(c.path));
+}
+
+function allPicked(fav: FavoriteRow): boolean {
+  const want = defaultPicks(fav);
+  const have = pickedPaths(fav);
+  return want.length > 0 && want.every((p) => have.includes(p)) && have.length === want.length;
+}
+
+const somePicked = (fav: FavoriteRow) => pickedPaths(fav).length > 0 && !allPicked(fav);
+
+/** 勾一行：整仓行清掉其它，普通行清掉整仓——两者装法不同，不能同批。 */
+function togglePick(fav: FavoriteRow, cand: InstallCandidate) {
+  const cur = pickedPaths(fav);
+  if (cur.includes(cand.path)) {
+    favPicks[fav.id] = cur.filter((p) => p !== cand.path);
+    return;
+  }
+  const others = cur.filter((p) => {
+    const row = candidatesOf(fav).find((c) => c.path === p);
+    return cand.whole_repo ? row && !row.whole_repo : !row?.whole_repo;
+  });
+  favPicks[fav.id] = cand.whole_repo ? [cand.path] : [...others, cand.path];
+}
+
+function togglePickAll(fav: FavoriteRow) {
+  favPicks[fav.id] = allPicked(fav) ? [] : defaultPicks(fav);
+}
+
+/** 按钮上报的是「会真装几个」，已装的行勾不动，也不该算进数量。 */
+const pickCount = (fav: FavoriteRow) => pickedRows(fav).filter((c) => !c.existing).length;
+
+/** 勾不动的行要给个说法，否则只剩一个灰框。 */
+function pickHint(cand: InstallCandidate): string {
+  if (cand.existing) return t("sources.installedShort");
+  if (cand.whole_repo) return t("sources.pickExclusive");
+  return cand.slug;
+}
+
+/** 路径叶子名与落点 slug 不一致时才标出来：批内撞名加后缀，正是用户最容易看漏的地方。 */
+function renamed(cand: InstallCandidate): boolean {
+  const leaf = cand.path.split("/").filter(Boolean).pop() ?? cand.path;
+  return !!cand.slug && cand.slug.toLowerCase() !== leaf.toLowerCase();
+}
+
+/**
+ * 批量安装：逐候选打一次 `install_skill`，把「一次只装一个」的老语义留在后端，
+ * 前端只负责扇出与汇总——和 CLI 的 `--all` 同一套做法，落点名字也来自同一张候选表。
+ */
+async function installPicked(fav: FavoriteRow) {
+  const rows = pickedRows(fav).filter((c) => !c.existing);
+  if (!rows.length || busyKey.value) return;
+  busyKey.value = `fav:${fav.id}`;
+  installingFav.value = fav.id;
+  const done: string[] = [];
+  let firstError: unknown = null;
+  for (const row of rows) {
+    try {
+      await api.install(fav.url, { subpath: row.path, asSlug: row.slug || undefined, dryRun: false });
+      done.push(row.path);
+    } catch (e) {
+      if (!firstError) firstError = e;
+    }
+  }
+  favPicks[fav.id] = [];
+  installingFav.value = null;
+  busyKey.value = null;
+  await store.refreshAll();
+  // 装成功的行就地标记已装，用户不必重新 dry-run 就能看到面板变灰。
+  const p = favPreviews[fav.id];
+  if (p)
+    favPreviews[fav.id] = {
+      ...p,
+      existing: true,
+      candidates: p.candidates.map((c) => (done.includes(c.path) ? { ...c, existing: true } : c)),
+    };
+  const failed = rows.length - done.length;
+  if (failed) {
+    if (firstError) store.fail(firstError);
+    store.toast("warn", t("sources.pickFailed", { failed, done: done.length }));
+    return;
+  }
+  store.toast("ok", t("sources.pickDone", { n: done.length }));
 }
 
 /**
@@ -420,13 +528,23 @@ function favPlanHtml(fav: FavoriteRow): string {
     : p.available.length > 1
       ? ` · <b>${t("sources.planUnchosen", { n: p.available.length })}</b>`
       : "";
+  // 勾选是多选：计划里的命令行也跟着列全 `--subpath`，用户看到的预览就是这一批要跑的东西。
+  const batch = pickedRows(fav).filter((c) => !c.existing);
+  const batchCmd = batch
+    .map((c) => ` --subpath <b>${esc(c.path)}</b>`)
+    .join("");
+  const slugRows = batch.length
+    ? batch.map((c) => R(t("sources.planSlug"), c.slug)).join("")
+    : R(t("sources.planSlug"), p.slug);
   // 整仓安装：这个 skill 的代码会回到仓库根去找同级目录（huashu-motion 的 bin/om 就引用
   // ../../../cli/om.js），只导出 skill 目录会装出一个跑不起来的东西。
   const whole = p.whole_repo ? R(t("sources.planScope"), t("sources.planWholeRepo")) : "";
   return (
-    `<span class="mut">${t("sources.planCmd")}</span> heron install <b>${esc(fav.url)}</b>${ref}${sub} <span class="mut">${t("sources.planNote")}</span>\n` +
-    R(t("sources.planSlug"), p.slug) +
-    R(t("sources.vStoreDir"), "~/.heron/skills/" + p.slug, "to") +
+    `<span class="mut">${t("sources.planCmd")}</span> heron install <b>${esc(fav.url)}</b>${ref}${
+      batch.length ? batchCmd : sub
+    } <span class="mut">${t("sources.planNote")}</span>\n` +
+    slugRows +
+    R(t("sources.vStoreDir"), "~/.heron/skills/" + (batch.length ? "" : p.slug), "to") +
     whole +
     R(t("sources.planCommit"), p.commit.slice(0, 8)) +
     (p.existing
@@ -565,18 +683,53 @@ function stagger(i: number): string {
           class="h-plan"
           v-html="favPlanHtml(r.fav)"
         ></div>
-        <!-- 仓库里有多个候选而作者没声明源：让用户点一下，而不是手写子路径 -->
+        <!-- 仓库里有多个候选而作者没声明源：勾几个装几个，全选一次装完，不再只能挑一个 -->
         <div v-if="openPlan.has(`fav:${r.fav.id}`) && favNeedsChoice(r.fav)" class="h-pick">
-          <span class="h-pick-hint">{{ t("sources.pickSkill") }}</span>
-          <button
-            v-for="cand in favPreviews[r.fav.id].available"
-            :key="cand"
-            class="btn sm"
-            :disabled="busyKey === `fav:${r.fav.id}`"
-            @click="installFavorite(r.fav, cand)"
-          >
-            {{ cand || "." }}
-          </button>
+          <div class="h-pick-head">
+            <label class="h-pick-row h-pick-all">
+              <input
+                type="checkbox"
+                :checked="allPicked(r.fav)"
+                :indeterminate="somePicked(r.fav)"
+                :disabled="!defaultPicks(r.fav).length || busyKey === `fav:${r.fav.id}`"
+                :aria-label="t('sources.pickAll')"
+                @change="togglePickAll(r.fav)"
+              />
+              <span class="h-pick-hint">{{ t("sources.pickSkill") }}</span>
+            </label>
+            <button
+              class="btn sm primary"
+              :disabled="!pickCount(r.fav) || busyKey === `fav:${r.fav.id}`"
+              @click="installPicked(r.fav)"
+            >
+              <svg viewBox="0 0 24 24"><path d="M12 4v12m0 0l-4-4m4 4l4-4" /><path d="M5 20h14" /></svg>
+              {{
+                installingFav === r.fav.id
+                  ? t("sources.installing")
+                  : t("sources.pickInstall", { n: pickCount(r.fav) })
+              }}
+            </button>
+          </div>
+          <div class="h-pick-list">
+            <label
+              v-for="cand in candidatesOf(r.fav)"
+              :key="cand.path"
+              class="h-pick-row mono"
+              :class="{ off: cand.existing }"
+              :title="pickHint(cand)"
+            >
+              <input
+                type="checkbox"
+                :checked="pickedPaths(r.fav).includes(cand.path)"
+                :disabled="cand.existing || busyKey === `fav:${r.fav.id}`"
+                @change="togglePick(r.fav, cand)"
+              />
+              <span class="h-pick-path">{{ cand.path || "." }}</span>
+              <span v-if="renamed(cand)" class="h-pick-slug">→ {{ cand.slug }}</span>
+              <span v-if="cand.whole_repo" class="chip warn">{{ t("sources.pickWholeRepo") }}</span>
+              <span v-if="cand.existing" class="chip neutral plain">{{ t("sources.installedShort") }}</span>
+            </label>
+          </div>
         </div>
       </div>
       <div v-if="!rows.length" class="h-empty">
@@ -671,7 +824,13 @@ function stagger(i: number): string {
 </template>
 
 <style scoped>
-.h-view { max-width: 1180px; }
+/* `.h-view` 和 SourcesView 一致，只负责把页头、工具栏、列表竖着排成一列。
+   整页铺满内容列：全屏时卡片右缘与工具栏的汇总行对齐，而不是停在 1180px 之后空出一大块；
+   行长交给共享的 `--measure`，不需要在页面里再套一层宽度。 */
+.h-view {
+  display: flex;
+  flex-direction: column;
+}
 
 /* —— 搜索与筛选工具栏 —— */
 .toolbar {
@@ -753,7 +912,7 @@ function stagger(i: number): string {
 .h-fav:hover { background: color-mix(in srgb, var(--raised) 55%, transparent); }
 .h-fav .fk { grid-column: 1; display: flex; align-items: baseline; gap: 9px; flex-wrap: wrap; min-width: 0; }
 .h-fav .fk b { font-size: 14px; font-weight: 600; }
-.h-fav .fd { grid-column: 1; font-size: 14px; color: var(--dim); line-height: 1.5; max-width: 88ch; }
+.h-fav .fd { grid-column: 1; font-size: 14px; color: var(--dim); line-height: 1.5; max-width: var(--measure); }
 .h-fav .fu { grid-column: 1; display: flex; align-items: center; gap: 9px; flex-wrap: wrap; margin-top: 2px; }
 .h-fav .fu .fm { font-family: var(--font-mono); font-size: 12px; color: var(--faint); white-space: nowrap; }
 .h-fav .fu .h-path { flex: 1 1 100%; min-width: 0; }
@@ -773,10 +932,18 @@ function stagger(i: number): string {
 .h-plan :deep(.v) { color: var(--text); }
 .h-plan :deep(.bad) { color: var(--bad); }
 
-/* 候选选择器：仓库里有多个 skill 时用真按钮排开，v-html 里的计划文本挂不了事件 */
-.h-pick { grid-column: 1 / -1; margin-top: 8px; padding: 10px 12px; display: flex; flex-wrap: wrap; align-items: center; gap: 7px; background: var(--raised); border: 1px dashed color-mix(in srgb, var(--accent) 42%, var(--line)); border-radius: 8px; }
+/* 候选选择器：多选 + 全选。计划文本在 v-html 里挂不了事件，勾选行必须是真 DOM。 */
+.h-pick { grid-column: 1 / -1; margin-top: 8px; padding: 10px 12px; display: flex; flex-direction: column; gap: 9px; background: var(--raised); border: 1px dashed color-mix(in srgb, var(--accent) 42%, var(--line)); border-radius: 8px; }
+.h-pick-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .h-pick-hint { font-size: 12.5px; color: var(--dim); margin-right: 2px; }
-.h-pick .btn { font-family: var(--font-mono); font-size: 12px; }
+/* 一行一个候选；label 包住整行，点目录名就等于勾选。 */
+.h-pick-list { display: flex; flex-direction: column; gap: 2px; max-height: 268px; overflow-y: auto; }
+.h-pick-row { display: flex; align-items: center; gap: 8px; font-size: 12px; cursor: pointer; min-width: 0; }
+.h-pick-row.off { cursor: not-allowed; color: var(--faint); }
+.h-pick-row .h-pick-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.h-pick-slug { color: var(--accent); flex: none; }
+.h-pick-all { cursor: pointer; }
+.h-pick .chip { height: 19px; padding: 0 7px; font-size: 11px; flex: none; }
 
 .h-empty { padding: 30px 16px; text-align: center; color: var(--dim); font-size: 14px; }
 .h-empty-acts { display: inline-flex; align-items: center; gap: 8px; margin-top: 12px; }
