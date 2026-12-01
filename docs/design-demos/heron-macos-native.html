@@ -591,6 +591,76 @@ button { background: none; border: 0; padding: 0; cursor: pointer; }
   gap: 8px;
 }
 .insp-title-row { display: flex; align-items: center; gap: 10px; }
+.insp-sticky-search {
+  position: sticky;
+  top: -18px;
+  z-index: 12;
+  margin: -6px -16px -4px;
+  padding: 10px 16px;
+  background: color-mix(in srgb, var(--inspector-bg) 88%, transparent);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border-bottom: 0.5px solid transparent;
+  transition: border-color .15s ease, box-shadow .15s ease;
+}
+.insp-sticky-search.is-stuck {
+  border-bottom-color: var(--hairline);
+}
+.insp-search-box {
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 7px;
+  background: var(--fill-quaternary);
+  border: 0.5px solid var(--hairline);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  transition: border-color .15s, box-shadow .15s, background .15s;
+}
+.insp-search-box:focus-within {
+  background: var(--group-bg);
+  border-color: var(--blue);
+  box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--blue) 20%, transparent);
+}
+.insp-search-box input {
+  border: 0;
+  outline: 0;
+  background: transparent;
+  width: 100%;
+  font-size: 12px;
+  color: var(--label);
+}
+.insp-search-clear {
+  width: 16px;
+  height: 16px;
+  border-radius: 99px;
+  background: var(--fill-secondary);
+  color: var(--label-2);
+  font-size: 11px;
+  line-height: 1;
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+.insp-search-clear:hover {
+  background: var(--fill-tertiary);
+  color: var(--label);
+}
+.insp-search-empty {
+  padding: 20px 14px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--label-3);
+}
+.insp-list-body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
 .insp-group-label {
   font-size: 11.5px;
   font-weight: 600;
@@ -1122,6 +1192,7 @@ const state = {
   favFilter: "all",    // all | pending | installed
   scaleMode: "standard", // standard | stress
   graphQuery: "",
+  inspectorQuery: "",
   onlyConnected: false,
   focusOnlyEdges: true,
   showAbsentAgents: false,
@@ -1723,7 +1794,7 @@ function renderGraphView(area) {
     state.focusType = "skill"; state.focusId = b.dataset.nodeSkill; state.openMenuId = null; renderAll();
   }));
   area.querySelectorAll("[data-node-agent]").forEach(b => b.addEventListener("click", () => {
-    state.focusType = "agent"; state.focusId = b.dataset.nodeAgent; state.openMenuId = null; renderAll();
+    state.focusType = "agent"; state.focusId = b.dataset.nodeAgent; state.openMenuId = null; state.inspectorQuery = ""; renderAll();
   }));
   area.querySelectorAll("[data-onboard]").forEach(b => b.addEventListener("click", e => {
     e.stopPropagation();
@@ -1732,7 +1803,7 @@ function renderGraphView(area) {
     const d = state.discoveredAgents.splice(idx, 1)[0];
     state.agents.push({ id: d.id, name: d.name, tint: d.tint, detected: true, custom: true, macPath: d.macPath, winPath: d.winPath, defaultMode: "auto" });
     d.foundSkills.forEach(s => state.unmanaged.push({ ...s, agentId: d.id }));
-    state.focusType = "agent"; state.focusId = d.id;
+    state.focusType = "agent"; state.focusId = d.id; state.inspectorQuery = "";
     showToast(`已将 ${d.name} 接入星图`);
     renderAll();
   }));
@@ -1815,6 +1886,7 @@ function renderInspector() {
   if (!panel) return;
 
   if (state.focusType === "skill") {
+    panel.onscroll = null;
     const sk = state.skills.find(s => s.slug === state.focusId) || state.skills[0];
     panel.innerHTML = `
       <div class="insp-head">
@@ -1895,120 +1967,209 @@ function renderInspector() {
       </div>
     </div>
 
-    <!-- Group 1: Connected (Auto-recognized, no adopt) -->
-    <div>
-      <div class="insp-group-label">
-        <span>已连接公共库</span>
-        <span>${connected.length} 项 · 自动识别</span>
-      </div>
-      <div class="inset-group">
-        ${connected.length ? connected.map(s => {
-          const mode = s.map[ag.id];
-          return `
-            <div class="inset-row">
-              <div class="row-left">
-                <div style="min-width:0;">
-                  <div class="row-name">${esc(s.slug)}</div>
-                  <div class="row-meta">${mode === "copy" ? ".heron-projection.json 已标记" : "链接指向公共库"}</div>
-                </div>
-              </div>
-              <button class="mode-link-tag ${mode === "copy" ? "copy" : ""}" data-ag-mode="${esc(s.slug)}" title="点击切换软链/副本">${mode === "copy" ? "副本" : linkWord()}</button>
-              <button class="apple-switch on" data-ag-off="${esc(s.slug)}" aria-label="停用"></button>
-            </div>
-          `;
-        }).join("") : `<div class="inset-row"><span class="row-meta">尚未连接公共库 Skill</span></div>`}
-      </div>
+    <div class="insp-sticky-search" id="inspStickySearch">
+      <label class="insp-search-box">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="var(--label-3)" stroke-width="2" style="flex:none;"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <input id="inspSkillQ" type="text" value="${esc(state.inspectorQuery)}" placeholder="筛选 ${esc(ag.name)} 的 Skill…" autocomplete="off" />
+        <button type="button" class="insp-search-clear" id="inspSkillClear" aria-label="清空筛选" style="display:${state.inspectorQuery ? "grid" : "none"}">×</button>
+      </label>
     </div>
 
-    <!-- Group 2: Unmanaged local items (clean 1 primary + ··· menu) -->
-    ${unms.length ? `
-      <div>
-        <div class="insp-group-label">
-          <span style="color:var(--orange-text);">未收拢（原目录）</span>
-          <span>${unms.length} 项</span>
-        </div>
-        <div class="inset-group">
-          ${unms.map(u => {
-            const iconSvg = u.kind === "symlink"
-              ? '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--blue)" stroke-width="1.8"><path d="M10 13a5 5 0 0 0 7.5.5l2.5-2.5a5 5 0 0 0-7-7L11.5 5.5"/><path d="M14 11a5 5 0 0 0-7.5-.5L4 13a5 5 0 0 0 7 7l1.5-1.5"/></svg>'
-              : u.kind === "broken"
-                ? '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--red)" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="m15 9-6 6m0-6 6 6"/></svg>'
-                : '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--orange)" stroke-width="1.8"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg>';
-            const menuOpen = state.openMenuId === u.id;
-            return `
-              <div class="inset-row">
-                <div class="row-left">
-                  <span style="display:grid;place-items:center;flex:none;">${iconSvg}</span>
-                  <div style="min-width:0;">
-                    <div class="row-name">${esc(u.slug)}</div>
-                    <div class="row-meta">${esc(u.note)}</div>
-                  </div>
-                </div>
-                ${u.kind !== "broken"
-                  ? `<button class="mac-btn tint sm" data-unm-adopt="${esc(u.id)}">收拢</button>`
-                  : `<button class="mac-btn sm" style="color:var(--red);" data-unm-rm="${esc(u.id)}">清理</button>`}
-                <button class="more-btn" data-unm-more="${esc(u.id)}" aria-label="更多操作">···</button>
-                ${menuOpen ? `
-                  <div class="pop-menu">
-                    <button class="pop-item" data-menu-view="${esc(u.id)}">查看 SKILL.md</button>
-                    ${u.kind === "symlink" ? `<button class="pop-item" data-menu-live="${esc(u.id)}">就地绑定 (live-bind)</button>` : ""}
-                    <button class="pop-item" data-menu-ign="${esc(u.id)}">忽略此项</button>
-                    <button class="pop-item danger" data-menu-rm="${esc(u.id)}">${u.kind === "dir" ? "移至回收站" : "移除软链接"}</button>
-                  </div>
-                ` : ""}
-              </div>
-            `;
-          }).join("")}
-        </div>
-      </div>
-    ` : ""}
-
-    <!-- Group 3: Quick Enable -->
-    ${avail.length ? `
-      <div>
-        <div class="insp-group-label"><span>从公共库快速启用</span></div>
-        <div class="inset-group">
-          ${avail.map(s => `
-            <div class="inset-row">
-              <div class="row-left"><div class="row-name">${esc(s.slug)}</div></div>
-              <button class="apple-switch" data-ag-on="${esc(s.slug)}" aria-label="启用"></button>
-            </div>
-          `).join("")}
-        </div>
-      </div>
-    ` : ""}
+    <div class="insp-list-body" id="inspListBody"></div>
   `;
+
+  function renderAgentInspectorGroups() {
+    const body = document.getElementById("inspListBody");
+    if (!body) return;
+
+    const q = state.inspectorQuery.trim().toLowerCase();
+    const matchSkill = s => !q || `${s.slug} ${s.desc || ""} ${s.category || ""}`.toLowerCase().includes(q);
+    const matchUnm = u => !q || `${u.slug} ${u.note || ""}`.toLowerCase().includes(q);
+
+    const connectedFiltered = connected.filter(matchSkill);
+    const unmsFiltered = unms.filter(matchUnm);
+    const availFiltered = avail.filter(matchSkill);
+
+    const showEmpty = Boolean(q) && !connectedFiltered.length && !unmsFiltered.length && !availFiltered.length;
+
+    if (showEmpty) {
+      body.innerHTML = `
+        <div class="inset-group">
+          <div class="insp-search-empty">
+            <div>未找到匹配「${esc(state.inspectorQuery.trim())}」的 Skill</div>
+            <button type="button" class="mac-btn sm" id="inspResetSearch">清空筛选</button>
+          </div>
+        </div>
+      `;
+      document.getElementById("inspResetSearch")?.addEventListener("click", () => {
+        state.inspectorQuery = "";
+        const inp = document.getElementById("inspSkillQ");
+        const clr = document.getElementById("inspSkillClear");
+        if (inp) { inp.value = ""; inp.focus(); }
+        if (clr) clr.style.display = "none";
+        renderAgentInspectorGroups();
+      });
+      return;
+    }
+
+    const showConnected = !q || connectedFiltered.length > 0;
+    const showUnms = unmsFiltered.length > 0;
+    const showAvail = availFiltered.length > 0;
+
+    body.innerHTML = `
+      <!-- Group 1: Connected (Auto-recognized, no adopt) -->
+      ${showConnected ? `
+        <div>
+          <div class="insp-group-label">
+            <span>已连接公共库</span>
+            <span>${q ? `${connectedFiltered.length} / ${connected.length} 项` : `${connected.length} 项 · 自动识别`}</span>
+          </div>
+          <div class="inset-group">
+            ${connectedFiltered.length ? connectedFiltered.map(s => {
+              const mode = s.map[ag.id];
+              return `
+                <div class="inset-row">
+                  <div class="row-left">
+                    <div style="min-width:0;">
+                      <div class="row-name">${esc(s.slug)}</div>
+                      <div class="row-meta">${mode === "copy" ? ".heron-projection.json 已标记" : "链接指向公共库"}</div>
+                    </div>
+                  </div>
+                  <button class="mode-link-tag ${mode === "copy" ? "copy" : ""}" data-ag-mode="${esc(s.slug)}" title="点击切换软链/副本">${mode === "copy" ? "副本" : linkWord()}</button>
+                  <button class="apple-switch on" data-ag-off="${esc(s.slug)}" aria-label="停用"></button>
+                </div>
+              `;
+            }).join("") : `<div class="inset-row"><span class="row-meta">尚未连接公共库 Skill</span></div>`}
+          </div>
+        </div>
+      ` : ""}
+
+      <!-- Group 2: Unmanaged local items (clean 1 primary + ··· menu) -->
+      ${showUnms ? `
+        <div>
+          <div class="insp-group-label">
+            <span style="color:var(--orange-text);">未收拢（原目录）</span>
+            <span>${q ? `${unmsFiltered.length} / ${unms.length} 项` : `${unms.length} 项`}</span>
+          </div>
+          <div class="inset-group">
+            ${unmsFiltered.map(u => {
+              const iconSvg = u.kind === "symlink"
+                ? '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--blue)" stroke-width="1.8"><path d="M10 13a5 5 0 0 0 7.5.5l2.5-2.5a5 5 0 0 0-7-7L11.5 5.5"/><path d="M14 11a5 5 0 0 0-7.5-.5L4 13a5 5 0 0 0 7 7l1.5-1.5"/></svg>'
+                : u.kind === "broken"
+                  ? '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--red)" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="m15 9-6 6m0-6 6 6"/></svg>'
+                  : '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--orange)" stroke-width="1.8"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg>';
+              const menuOpen = state.openMenuId === u.id;
+              return `
+                <div class="inset-row">
+                  <div class="row-left">
+                    <span style="display:grid;place-items:center;flex:none;">${iconSvg}</span>
+                    <div style="min-width:0;">
+                      <div class="row-name">${esc(u.slug)}</div>
+                      <div class="row-meta">${esc(u.note)}</div>
+                    </div>
+                  </div>
+                  ${u.kind !== "broken"
+                    ? `<button class="mac-btn tint sm" data-unm-adopt="${esc(u.id)}">收拢</button>`
+                    : `<button class="mac-btn sm" style="color:var(--red);" data-unm-rm="${esc(u.id)}">清理</button>`}
+                  <button class="more-btn" data-unm-more="${esc(u.id)}" aria-label="更多操作">···</button>
+                  ${menuOpen ? `
+                    <div class="pop-menu">
+                      <button class="pop-item" data-menu-view="${esc(u.id)}">查看 SKILL.md</button>
+                      ${u.kind === "symlink" ? `<button class="pop-item" data-menu-live="${esc(u.id)}">就地绑定 (live-bind)</button>` : ""}
+                      <button class="pop-item" data-menu-ign="${esc(u.id)}">忽略此项</button>
+                      <button class="pop-item danger" data-menu-rm="${esc(u.id)}">${u.kind === "dir" ? "移至回收站" : "移除软链接"}</button>
+                    </div>
+                  ` : ""}
+                </div>
+              `;
+            }).join("")}
+          </div>
+        </div>
+      ` : ""}
+
+      <!-- Group 3: Quick Enable -->
+      ${showAvail ? `
+        <div>
+          <div class="insp-group-label">
+            <span>从公共库快速启用</span>
+            <span>${q ? `${availFiltered.length} / ${avail.length} 项` : `${avail.length} 项`}</span>
+          </div>
+          <div class="inset-group">
+            ${availFiltered.map(s => `
+              <div class="inset-row">
+                <div class="row-left"><div class="row-name">${esc(s.slug)}</div></div>
+                <button class="apple-switch" data-ag-on="${esc(s.slug)}" aria-label="启用"></button>
+              </div>
+            `).join("")}
+          </div>
+        </div>
+      ` : ""}
+    `;
+
+    body.querySelectorAll("[data-ag-mode]").forEach(b => b.addEventListener("click", () => {
+      const sk = state.skills.find(s => s.slug === b.dataset.agMode);
+      if (sk) { sk.map[ag.id] = sk.map[ag.id] === "copy" ? "link" : "copy"; renderAll(); }
+    }));
+    body.querySelectorAll("[data-ag-off]").forEach(b => b.addEventListener("click", () => {
+      const sk = state.skills.find(s => s.slug === b.dataset.agOff);
+      if (sk) { delete sk.map[ag.id]; renderAll(); }
+    }));
+    body.querySelectorAll("[data-ag-on]").forEach(b => b.addEventListener("click", () => {
+      const sk = state.skills.find(s => s.slug === b.dataset.agOn);
+      if (sk) { sk.map[ag.id] = ag.defaultMode === "copy" ? "copy" : "link"; renderAll(); }
+    }));
+    body.querySelectorAll("[data-unm-adopt]").forEach(b => b.addEventListener("click", () => adoptOne(b.dataset.unmAdopt, "auto")));
+    body.querySelectorAll("[data-unm-rm]").forEach(b => b.addEventListener("click", () => openSafeRmSheet(b.dataset.unmRm)));
+    body.querySelectorAll("[data-unm-more]").forEach(b => b.addEventListener("click", e => {
+      e.stopPropagation();
+      state.openMenuId = state.openMenuId === b.dataset.unmMore ? null : b.dataset.unmMore;
+      renderAgentInspectorGroups();
+    }));
+    body.querySelectorAll("[data-menu-view]").forEach(b => b.addEventListener("click", () => { state.openMenuId = null; openPreviewSheet(b.dataset.menuView); }));
+    body.querySelectorAll("[data-menu-live]").forEach(b => b.addEventListener("click", () => { state.openMenuId = null; adoptOne(b.dataset.menuLive, "liveBind"); }));
+    body.querySelectorAll("[data-menu-ign]").forEach(b => b.addEventListener("click", () => {
+      state.openMenuId = null;
+      const it = state.unmanaged.find(u => u.id === b.dataset.menuIgn);
+      if (it) { it.ignored = true; showToast(`已忽略 ${it.slug}`); renderAll(); }
+    }));
+    body.querySelectorAll("[data-menu-rm]").forEach(b => b.addEventListener("click", () => { state.openMenuId = null; openSafeRmSheet(b.dataset.menuRm); }));
+  }
+
+  renderAgentInspectorGroups();
+
+  const inspInput = document.getElementById("inspSkillQ");
+  const inspClear = document.getElementById("inspSkillClear");
+  inspInput?.addEventListener("input", e => {
+    state.inspectorQuery = e.target.value;
+    if (inspClear) inspClear.style.display = state.inspectorQuery ? "grid" : "none";
+    renderAgentInspectorGroups();
+  });
+  inspInput?.addEventListener("keydown", e => {
+    if (e.key === "Escape" && state.inspectorQuery) {
+      e.preventDefault();
+      state.inspectorQuery = "";
+      inspInput.value = "";
+      if (inspClear) inspClear.style.display = "none";
+      renderAgentInspectorGroups();
+    }
+  });
+  inspClear?.addEventListener("click", () => {
+    state.inspectorQuery = "";
+    if (inspInput) { inspInput.value = ""; inspInput.focus(); }
+    inspClear.style.display = "none";
+    renderAgentInspectorGroups();
+  });
+
+  const updateStickyBorder = () => {
+    const bar = document.getElementById("inspStickySearch");
+    if (bar) bar.classList.toggle("is-stuck", panel.scrollTop > 76);
+  };
+  panel.onscroll = updateStickyBorder;
+  updateStickyBorder();
 
   panel.querySelectorAll("[data-def-mode]").forEach(b => b.addEventListener("click", () => {
     ag.defaultMode = b.dataset.defMode; showToast(`${ag.name} 默认同步方式已切换`); renderInspector();
   }));
-  panel.querySelectorAll("[data-ag-mode]").forEach(b => b.addEventListener("click", () => {
-    const sk = state.skills.find(s => s.slug === b.dataset.agMode);
-    if (sk) { sk.map[ag.id] = sk.map[ag.id] === "copy" ? "link" : "copy"; renderAll(); }
-  }));
-  panel.querySelectorAll("[data-ag-off]").forEach(b => b.addEventListener("click", () => {
-    const sk = state.skills.find(s => s.slug === b.dataset.agOff);
-    if (sk) { delete sk.map[ag.id]; renderAll(); }
-  }));
-  panel.querySelectorAll("[data-ag-on]").forEach(b => b.addEventListener("click", () => {
-    const sk = state.skills.find(s => s.slug === b.dataset.agOn);
-    if (sk) { sk.map[ag.id] = ag.defaultMode === "copy" ? "copy" : "link"; renderAll(); }
-  }));
-  panel.querySelectorAll("[data-unm-adopt]").forEach(b => b.addEventListener("click", () => adoptOne(b.dataset.unmAdopt, "auto")));
-  panel.querySelectorAll("[data-unm-rm]").forEach(b => b.addEventListener("click", () => openSafeRmSheet(b.dataset.unmRm)));
-  panel.querySelectorAll("[data-unm-more]").forEach(b => b.addEventListener("click", e => {
-    e.stopPropagation();
-    state.openMenuId = state.openMenuId === b.dataset.unmMore ? null : b.dataset.unmMore;
-    renderInspector();
-  }));
-  panel.querySelectorAll("[data-menu-view]").forEach(b => b.addEventListener("click", () => { state.openMenuId = null; openPreviewSheet(b.dataset.menuView); }));
-  panel.querySelectorAll("[data-menu-live]").forEach(b => b.addEventListener("click", () => { state.openMenuId = null; adoptOne(b.dataset.menuLive, "liveBind"); }));
-  panel.querySelectorAll("[data-menu-ign]").forEach(b => b.addEventListener("click", () => {
-    state.openMenuId = null;
-    const it = state.unmanaged.find(u => u.id === b.dataset.menuIgn);
-    if (it) { it.ignored = true; showToast(`已忽略 ${it.slug}`); renderAll(); }
-  }));
-  panel.querySelectorAll("[data-menu-rm]").forEach(b => b.addEventListener("click", () => { state.openMenuId = null; openSafeRmSheet(b.dataset.menuRm); }));
   document.getElementById("btnEditAg")?.addEventListener("click", () => openCustomAgentSheet(ag.id));
   document.getElementById("btnDelAg")?.addEventListener("click", () => {
     state.agents = state.agents.filter(a => a.id !== ag.id);

@@ -412,3 +412,18 @@ export interface StarPrompt {
   repo: string;
   repo_url: string;
 }
+
+/** Resolved Heron directories returned by `preflight`. */
+export interface AppPaths {
+  store: string;
+  data: string;
+  sourcesCache: string;
+  trash: string;
+}
+
+/** One parked skill directory inside `dirs.trash()`. */
+export interface TrashEntry {
+  id: string;
+  slug: string;
+  path: string;
+}

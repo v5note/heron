@@ -131,6 +131,10 @@ pub fn run() {
             detected_preview,
             detected_set_state,
             detected_remove_safe,
+            open_app_dir,
+            open_dir,
+            trash_list,
+            trash_empty,
             tray_install,
         ])
         .on_window_event(|window, event| {

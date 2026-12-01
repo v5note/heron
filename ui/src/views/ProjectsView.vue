@@ -3,7 +3,6 @@
 // them over nor writes anything for them: this page reads the disk and shows what is there.
 import { computed, onMounted, reactive, ref } from "vue";
 import { useI18n } from "vue-i18n";
-import { openPath } from "@tauri-apps/plugin-opener";
 import AppIcon from "../components/AppIcon.vue";
 import { api } from "../api";
 import type { DiscoveredProject, ProjectSkill } from "../api/types";
@@ -82,10 +81,15 @@ async function loadSkills(root: string) {
 async function openFolder(path: string) {
   const target = path.replace(/[/\\]SKILL\.md$/i, "");
   try {
-    await openPath(target);
+    await api.openDir(target);
   } catch (e) {
-    store.toast("warn", t("settings.openFailed"));
-    console.error(e);
+    const err = e as { code?: string } | null;
+    if (err?.code === "E_NO_HOST") {
+      store.fail(e);
+    } else {
+      store.toast("warn", t("settings.openFailed"));
+      console.error(e);
+    }
   }
 }
 

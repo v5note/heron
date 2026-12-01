@@ -17,8 +17,12 @@ const { t } = useI18n();
 const boardRef = ref<HTMLElement | null>(null);
 const leftScrollRef = ref<HTMLElement | null>(null);
 const rightScrollRef = ref<HTMLElement | null>(null);
+const inspectorRef = ref<HTMLElement | null>(null);
+const inspectorSearchInputRef = ref<HTMLInputElement | null>(null);
 
 const skillSearch = ref("");
+const inspectorSearch = ref("");
+const inspectorStuck = ref(false);
 const connectedOnly = ref(false);
 const focusOnly = ref(false);
 const showAbsent = ref(false);
@@ -268,6 +272,67 @@ const selectedAgentQuickEnable = computed(() => {
 
 const selectedAgentUnmanaged = computed(() =>
   selectedAgent.value ? agentUnmanaged(selectedAgent.value.id) : [],
+);
+
+const inspectorQueryNormalized = computed(() => inspectorSearch.value.trim().toLowerCase());
+
+function matchesSkillQuery(s: SkillRow, q: string): boolean {
+  if (!q) return true;
+  return `${s.slug} ${s.display_name || ""} ${s.description || ""}`.toLowerCase().includes(q);
+}
+
+const filteredAgentConnections = computed(() => {
+  const q = inspectorQueryNormalized.value;
+  if (!q) return selectedAgentConnections.value;
+  return selectedAgentConnections.value.filter(
+    (item) =>
+      item.slug.toLowerCase().includes(q) ||
+      (item.skill ? matchesSkillQuery(item.skill, q) : false),
+  );
+});
+
+const filteredAgentUnmanaged = computed(() => {
+  const q = inspectorQueryNormalized.value;
+  if (!q) return selectedAgentUnmanaged.value;
+  return selectedAgentUnmanaged.value.filter((row) =>
+    `${row.observed_slug || ""} ${detectedLeafName(row.path)} ${displayPath(row.path, store.home)}`
+      .toLowerCase()
+      .includes(q),
+  );
+});
+
+const filteredAgentQuickEnable = computed(() => {
+  const q = inspectorQueryNormalized.value;
+  if (!q) return selectedAgentQuickEnable.value;
+  return selectedAgentQuickEnable.value.filter((s) => matchesSkillQuery(s, q));
+});
+
+const inspectorSearchHasNoResults = computed(
+  () =>
+    Boolean(inspectorQueryNormalized.value) &&
+    filteredAgentConnections.value.length === 0 &&
+    filteredAgentUnmanaged.value.length === 0 &&
+    filteredAgentQuickEnable.value.length === 0,
+);
+
+function onInspectorScroll() {
+  inspectorStuck.value = (inspectorRef.value?.scrollTop ?? 0) > 76;
+}
+
+function clearInspectorSearch(focus = false) {
+  inspectorSearch.value = "";
+  if (focus) {
+    nextTick(() => inspectorSearchInputRef.value?.focus());
+  }
+}
+
+watch(
+  () => selectedAgent.value?.id,
+  () => {
+    inspectorSearch.value = "";
+    inspectorStuck.value = false;
+    if (inspectorRef.value) inspectorRef.value.scrollTop = 0;
+  },
 );
 
 function currentAgentMode(client: ClientRow): "symlink" | "copy" {
@@ -742,7 +807,7 @@ onBeforeUnmount(() => {
     </section>
 
     <!-- Right Native Inspector -->
-    <aside class="inspector">
+    <aside ref="inspectorRef" class="inspector" @scroll="onInspectorScroll">
       <!-- Agent Inspector -->
       <template v-if="selectedAgent">
         <div class="insp-head">
@@ -792,98 +857,144 @@ onBeforeUnmount(() => {
           </div>
         </div>
 
-        <!-- Connected Skills -->
-        <div>
-          <div class="insp-group-label">
-            <span>{{ t("graph.connectedSkills") }}</span>
-            <span>{{ selectedAgentConnections.length }}</span>
-          </div>
-          <div v-if="selectedAgentConnections.length" class="inset-group">
-            <div v-for="item in selectedAgentConnections" :key="item.targetId + item.slug" class="inset-row">
-              <div class="row-left" @click="store.selectGraphSkill(item.slug)" style="cursor: pointer">
-                <div style="min-width: 0">
-                  <div class="row-name">{{ item.skill?.display_name || item.slug }}</div>
-                  <div class="row-meta mono">{{ item.slug }}</div>
-                </div>
-              </div>
-              <span class="mode-tag" :class="{ copy: item.mode === 'copy' }">
-                {{ item.mode === "copy" ? t("graph.tagCopy") : t("graph.tagSymlink") }}
-              </span>
-              <button
-                type="button"
-                class="native-switch on"
-                :disabled="Boolean(busyKeys[`${item.slug}:${item.targetId}`])"
-                @click="toggleConnection(item.slug, selectedAgent.id, false)"
-              />
-            </div>
-          </div>
-          <div v-else class="inset-group">
-            <div class="inset-row muted" style="font-size: 12px">{{ t("graph.noneConnected") }}</div>
+        <div class="insp-sticky-search" :class="{ 'is-stuck': inspectorStuck }">
+          <label class="insp-search-box">
+            <AppIcon name="search" :size="12" />
+            <input
+              ref="inspectorSearchInputRef"
+              v-model="inspectorSearch"
+              type="text"
+              :placeholder="t('graph.inspectorSearchPlaceholder', { agent: selectedAgent.display_name })"
+              autocomplete="off"
+              @keydown.esc.prevent="inspectorSearch && clearInspectorSearch(false)"
+            />
+            <button
+              v-if="inspectorSearch"
+              type="button"
+              class="insp-search-clear"
+              :aria-label="t('graph.inspectorClearSearch')"
+              @click="clearInspectorSearch(true)"
+            >
+              ×
+            </button>
+          </label>
+        </div>
+
+        <div v-if="inspectorSearchHasNoResults" class="inset-group">
+          <div class="insp-search-empty">
+            <div>{{ t("graph.inspectorSearchEmpty", { q: inspectorSearch.trim() }) }}</div>
+            <button type="button" class="btn sm" @click="clearInspectorSearch(true)">
+              {{ t("graph.inspectorClearSearch") }}
+            </button>
           </div>
         </div>
 
-        <!-- Unmanaged Items in this Agent -->
-        <div v-if="selectedAgentUnmanaged.length">
-          <div class="insp-group-label">
-            <span>{{ t("graph.unmanagedSection") }}</span>
-            <span>{{ t("graph.unmanagedCount", { n: selectedAgentUnmanaged.length }) }}</span>
+        <template v-else>
+          <!-- Connected Skills -->
+          <div v-if="!inspectorQueryNormalized || filteredAgentConnections.length > 0">
+            <div class="insp-group-label">
+              <span>{{ t("graph.connectedSkills") }}</span>
+              <span>{{
+                inspectorQueryNormalized
+                  ? `${filteredAgentConnections.length} / ${selectedAgentConnections.length}`
+                  : selectedAgentConnections.length
+              }}</span>
+            </div>
+            <div v-if="filteredAgentConnections.length" class="inset-group">
+              <div v-for="item in filteredAgentConnections" :key="item.targetId + item.slug" class="inset-row">
+                <div class="row-left" @click="store.selectGraphSkill(item.slug)" style="cursor: pointer">
+                  <div style="min-width: 0">
+                    <div class="row-name">{{ item.skill?.display_name || item.slug }}</div>
+                    <div class="row-meta mono">{{ item.slug }}</div>
+                  </div>
+                </div>
+                <span class="mode-tag" :class="{ copy: item.mode === 'copy' }">
+                  {{ item.mode === "copy" ? t("graph.tagCopy") : t("graph.tagSymlink") }}
+                </span>
+                <button
+                  type="button"
+                  class="native-switch on"
+                  :disabled="Boolean(busyKeys[`${item.slug}:${item.targetId}`])"
+                  @click="toggleConnection(item.slug, selectedAgent.id, false)"
+                />
+              </div>
+            </div>
+            <div v-else class="inset-group">
+              <div class="inset-row muted" style="font-size: 12px">{{ t("graph.noneConnected") }}</div>
+            </div>
           </div>
-          <div class="inset-group">
-            <div v-for="row in selectedAgentUnmanaged" :key="row.path" class="inset-row unmanaged-menu-wrap">
-              <div style="min-width: 0; flex: 1">
-                <div class="row-name">{{ row.observed_slug || detectedLeafName(row.path) }}</div>
-                <div class="row-meta mono" style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap">
-                  {{ displayPath(row.path, store.home) }}
+
+          <!-- Unmanaged Items in this Agent -->
+          <div v-if="filteredAgentUnmanaged.length">
+            <div class="insp-group-label">
+              <span>{{ t("graph.unmanagedSection") }}</span>
+              <span>{{
+                inspectorQueryNormalized
+                  ? `${filteredAgentUnmanaged.length} / ${selectedAgentUnmanaged.length}`
+                  : t("graph.unmanagedCount", { n: selectedAgentUnmanaged.length })
+              }}</span>
+            </div>
+            <div class="inset-group">
+              <div v-for="row in filteredAgentUnmanaged" :key="row.path" class="inset-row unmanaged-menu-wrap">
+                <div style="min-width: 0; flex: 1">
+                  <div class="row-name">{{ row.observed_slug || detectedLeafName(row.path) }}</div>
+                  <div class="row-meta mono" style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap">
+                    {{ displayPath(row.path, store.home) }}
+                  </div>
+                </div>
+                <button type="button" class="btn sm tint" @click="quickAdopt(row.path, 'replace')">
+                  {{ t("graph.adoptBtn") }}
+                </button>
+                <button type="button" class="more-btn" @click.stop="openOverflowMenu(row)">···</button>
+                <div v-if="openMenuPath === row.path" class="pop-menu" @click.stop>
+                  <button type="button" class="pop-item" @click="openPreview(row)">
+                    {{ t("graph.previewSkillMd") }}
+                  </button>
+                  <button type="button" class="pop-item" @click="quickAdopt(row.path, 'replace')">
+                    {{ t("graph.adoptHere") }}
+                  </button>
+                  <button type="button" class="pop-item" @click="quickAdopt(row.path, 'liveBind')">
+                    {{ t("graph.liveBind") }}
+                  </button>
+                  <button type="button" class="pop-item" @click="quickIgnore(row.path)">
+                    {{ t("graph.ignoreItem") }}
+                  </button>
+                  <button type="button" class="pop-item danger" @click="quickSafeRemove(row.path)">
+                    {{ isSymlinkEntry(row) ? t("graph.removeSymlink") : t("graph.moveToTrash") }}
+                  </button>
                 </div>
               </div>
-              <button type="button" class="btn sm tint" @click="quickAdopt(row.path, 'replace')">
-                {{ t("graph.adoptBtn") }}
-              </button>
-              <button type="button" class="more-btn" @click.stop="openOverflowMenu(row)">···</button>
-              <div v-if="openMenuPath === row.path" class="pop-menu" @click.stop>
-                <button type="button" class="pop-item" @click="openPreview(row)">
-                  {{ t("graph.previewSkillMd") }}
-                </button>
-                <button type="button" class="pop-item" @click="quickAdopt(row.path, 'replace')">
-                  {{ t("graph.adoptHere") }}
-                </button>
-                <button type="button" class="pop-item" @click="quickAdopt(row.path, 'liveBind')">
-                  {{ t("graph.liveBind") }}
-                </button>
-                <button type="button" class="pop-item" @click="quickIgnore(row.path)">
-                  {{ t("graph.ignoreItem") }}
-                </button>
-                <button type="button" class="pop-item danger" @click="quickSafeRemove(row.path)">
-                  {{ isSymlinkEntry(row) ? t("graph.removeSymlink") : t("graph.moveToTrash") }}
-                </button>
-              </div>
             </div>
           </div>
-        </div>
 
-        <!-- Quick Enable from Library -->
-        <div>
-          <div class="insp-group-label">
-            <span>{{ t("graph.quickEnableSection") }}</span>
-            <span>{{ selectedAgentQuickEnable.length }}</span>
-          </div>
-          <div v-if="selectedAgentQuickEnable.length" class="inset-group">
-            <div v-for="s in selectedAgentQuickEnable" :key="s.slug" class="inset-row">
-              <div style="min-width: 0; flex: 1">
-                <div class="row-name">{{ s.display_name || s.slug }}</div>
+          <!-- Quick Enable from Library -->
+          <div v-if="!inspectorQueryNormalized || filteredAgentQuickEnable.length > 0">
+            <div class="insp-group-label">
+              <span>{{ t("graph.quickEnableSection") }}</span>
+              <span>{{
+                inspectorQueryNormalized
+                  ? `${filteredAgentQuickEnable.length} / ${selectedAgentQuickEnable.length}`
+                  : selectedAgentQuickEnable.length
+              }}</span>
+            </div>
+            <div v-if="filteredAgentQuickEnable.length" class="inset-group">
+              <div v-for="s in filteredAgentQuickEnable" :key="s.slug" class="inset-row">
+                <div style="min-width: 0; flex: 1">
+                  <div class="row-name">{{ s.display_name || s.slug }}</div>
+                </div>
+                <button
+                  type="button"
+                  class="native-switch"
+                  :disabled="!globalTargetFor(selectedAgent.id) || Boolean(busyKeys[`${s.slug}:${globalTargetFor(selectedAgent.id)?.id}`])"
+                  @click="toggleConnection(s.slug, selectedAgent.id, true)"
+                />
               </div>
-              <button
-                type="button"
-                class="native-switch"
-                :disabled="!globalTargetFor(selectedAgent.id) || Boolean(busyKeys[`${s.slug}:${globalTargetFor(selectedAgent.id)?.id}`])"
-                @click="toggleConnection(s.slug, selectedAgent.id, true)"
-              />
+            </div>
+            <div v-else class="inset-group">
+              <div class="inset-row muted" style="font-size: 12px">{{ t("graph.allConnected") }}</div>
             </div>
           </div>
-          <div v-else class="inset-group">
-            <div class="inset-row muted" style="font-size: 12px">{{ t("graph.allConnected") }}</div>
-          </div>
-        </div>
+        </template>
       </template>
 
       <!-- Skill Inspector -->
@@ -1262,6 +1373,67 @@ onBeforeUnmount(() => {
 }
 .insp-head { display: flex; flex-direction: column; gap: 10px; }
 .insp-title-row { display: flex; align-items: center; gap: 10px; }
+.insp-sticky-search {
+  position: sticky;
+  top: -18px;
+  z-index: 12;
+  margin: -6px -16px -4px;
+  padding: 10px 16px;
+  background: color-mix(in srgb, var(--inspector-bg) 88%, transparent);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border-bottom: 0.5px solid transparent;
+  transition: border-color 150ms var(--ease);
+}
+.insp-sticky-search.is-stuck { border-bottom-color: var(--line); }
+.insp-search-box {
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 7px;
+  background: var(--fill-quaternary);
+  border: 0.5px solid var(--line);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--faint);
+  transition: border-color 150ms var(--ease), box-shadow 150ms var(--ease), background 150ms var(--ease);
+}
+.insp-search-box:focus-within {
+  background: var(--group-bg);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--accent) 20%, transparent);
+}
+.insp-search-box input {
+  border: 0;
+  outline: 0;
+  background: transparent;
+  width: 100%;
+  font-size: 12px;
+  color: var(--text);
+}
+.insp-search-clear {
+  width: 16px;
+  height: 16px;
+  border-radius: 99px;
+  background: var(--fill-tertiary);
+  color: var(--dim);
+  font-size: 11px;
+  line-height: 1;
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+.insp-search-clear:hover { color: var(--text); }
+.insp-search-empty {
+  padding: 20px 14px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--faint);
+}
 .insp-desc-wrap { display: flex; flex-direction: column; align-items: flex-start; }
 .insp-desc { font-size: 12px; line-height: 1.5; margin: 0; word-break: break-word; }
 .insp-desc.clamped {

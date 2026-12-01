@@ -1,10 +1,9 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
-import { openPath } from "@tauri-apps/plugin-opener";
 import AppIcon, { type IconName } from "../components/AppIcon.vue";
 import { api } from "../api";
-import type { ProxyConfig } from "../api/types";
+import type { AppPaths, ProxyConfig } from "../api/types";
 import { checkForUpdate, installUpdate, type UpdateInfo } from "../api/updater";
 import { setLocale } from "../i18n";
 import { useAppStore, type ThemeId } from "../stores/app";
@@ -31,9 +30,13 @@ const navItems: { id: SettingsSection; icon: IconName; color: string; labelKey: 
 function selectSection(id: SettingsSection) {
   stopRecording();
   activeSection.value = id;
+  if (id === "dataPaths") {
+    void loadTrashCount();
+  }
 }
 
 const update = ref<UpdateInfo | null>(null);
+const checkedUpToDate = ref(false);
 const checking = ref(false);
 const progress = ref<string | null>(null);
 // 代理配置：包含用户保存的地址、是否启用以及实际生效的地址
@@ -73,29 +76,90 @@ const proxyStatusText = computed(() => {
 // tauri.conf.json): "up to date" is only meaningful when it says up to date with what.
 const currentVersion = pkg.version;
 
-// 数据与路径: the real directories, abbreviated to `~` only for display (utils/paths). `open` keeps
-// the absolute path, because that is what the OS file manager needs. When there is no home yet
-// (a browser dev session with no Rust host), fall back to the design's literal `~`-prefixed paths.
+// 数据与路径: real resolved directories from `preflight` (abbreviated to `~` for display).
+// Fallback paths are only shown in browser-only preview without a Rust host.
 const dataPaths = computed(() => {
   const home = store.home;
-  const entries = [
-    { key: "dataRoot", rel: ".heron" },
-    { key: "marketCache", rel: ".cache/heron/market" },
-    { key: "logs", rel: ".heron/logs" },
+  const resolved = store.paths;
+  const dataFallback =
+    store.platform === "windows"
+      ? "%LOCALAPPDATA%\\v5ai\\heron\\data"
+      : store.platform === "linux"
+        ? "~/.local/share/heron"
+        : "~/Library/Application Support/xin.v5ai.heron";
+  const entries: {
+    key: keyof AppPaths;
+    titleKey: string;
+    hintKey: string;
+    abs: string;
+  }[] = [
+    {
+      key: "store",
+      titleKey: "settings.pathStore",
+      hintKey: "settings.pathStoreHint",
+      abs: resolved?.store ?? "~/.heron/skills",
+    },
+    {
+      key: "data",
+      titleKey: "settings.pathData",
+      hintKey: "settings.pathDataHint",
+      abs: resolved?.data ?? dataFallback,
+    },
+    {
+      key: "sourcesCache",
+      titleKey: "settings.pathSourcesCache",
+      hintKey: "settings.pathSourcesCacheHint",
+      abs: resolved?.sourcesCache ?? `${dataFallback}/sources-cache`,
+    },
+    {
+      key: "trash",
+      titleKey: "settings.pathTrash",
+      hintKey: "settings.pathTrashHint",
+      abs: resolved?.trash ?? `${dataFallback}/trash`,
+    },
   ];
-  return entries.map((e) => {
-    const abs = home ? `${home.replace(/\/+$/, "")}/${e.rel}` : `~/${e.rel}`;
-    return { key: e.key, abs, shown: home ? displayPath(abs, home) : abs };
-  });
+  return entries.map((e) => ({
+    ...e,
+    shown: home ? displayPath(e.abs, home) : e.abs,
+  }));
 });
 
-async function openFolder(abs: string) {
+const trashCount = ref(0);
+const emptyingTrash = ref(false);
+
+async function loadTrashCount() {
   try {
-    await openPath(abs);
+    const entries = await api.trashList();
+    trashCount.value = entries.length;
+  } catch {
+    // Silent fallback in browser preview or before host is ready.
+  }
+}
+
+async function emptyTrash() {
+  emptyingTrash.value = true;
+  try {
+    const n = await api.trashEmpty();
+    trashCount.value = 0;
+    store.toast("ok", t("settings.trashEmptied", { n }));
   } catch (e) {
-    // Outside a Tauri window (browser dev) there is no file manager to open; say so, don't crash.
-    store.toast("warn", t("settings.openFailed"));
-    console.error(e);
+    store.fail(e);
+  } finally {
+    emptyingTrash.value = false;
+  }
+}
+
+async function openFolder(key: keyof AppPaths) {
+  try {
+    await api.openAppDir(key);
+  } catch (e) {
+    const err = e as { code?: string } | null;
+    if (err?.code === "E_NO_HOST") {
+      store.fail(e);
+    } else {
+      store.toast("warn", t("settings.openFailed"));
+      console.error(e);
+    }
   }
 }
 
@@ -188,6 +252,7 @@ async function checkUpdate() {
   checking.value = true;
   try {
     update.value = await checkForUpdate();
+    checkedUpToDate.value = !update.value;
     store.toast("ok", update.value ? `${t("settings.updateAvailable")} ${update.value.version}` : t("settings.upToDate"));
   } catch (e) {
     // A failed check must never look like a failed app: report and move on.
@@ -215,6 +280,7 @@ onMounted(async () => {
   // The shell already loaded every page's data once; re-running init() here would re-verify the
   // whole store on each visit for nothing.
   if (!store.ready) await store.init();
+  void loadTrashCount();
   try {
     const cfg = await api.netGetProxy();
     proxyConfig.value = cfg;
@@ -461,6 +527,7 @@ onBeforeUnmount(stopRecording);
               <div class="inset-row">
                 <div class="row-info">
                   <div class="row-name">{{ t("settings.defaultProjection") }}</div>
+                  <div class="row-meta">{{ t("settings.defaultProjectionHint") }}</div>
                 </div>
                 <div class="seg-control" role="group" :aria-label="t('settings.defaultProjection')">
                   <button
@@ -616,13 +683,30 @@ onBeforeUnmount(stopRecording);
             <div class="inset-group">
               <div v-for="p in dataPaths" :key="p.key" class="inset-row">
                 <div class="row-info">
-                  <div class="row-name">{{ t(`settings.${p.key}`) }}</div>
+                  <div class="row-name">
+                    {{ t(p.titleKey) }}
+                    <span v-if="p.key === 'trash' && trashCount > 0" class="trash-badge">
+                      {{ t("settings.pathTrashCount", { n: trashCount }) }}
+                    </span>
+                  </div>
+                  <div class="row-meta">{{ t(p.hintKey) }}</div>
                   <div class="row-meta mono" :title="p.abs">{{ p.shown }}</div>
                 </div>
-                <button type="button" class="btn sm" @click="openFolder(p.abs)">
-                  <AppIcon name="external" :size="12" />
-                  <span>{{ t("settings.open") }}</span>
-                </button>
+                <div class="row-ctrl">
+                  <button
+                    v-if="p.key === 'trash'"
+                    type="button"
+                    class="btn sm ghost"
+                    :disabled="trashCount === 0 || emptyingTrash"
+                    @click="emptyTrash"
+                  >
+                    {{ t("settings.emptyTrash") }}
+                  </button>
+                  <button type="button" class="btn sm" @click="openFolder(p.key)">
+                    <AppIcon name="external" :size="12" />
+                    <span>{{ t("settings.open") }}</span>
+                  </button>
+                </div>
               </div>
             </div>
           </div>
@@ -659,7 +743,8 @@ onBeforeUnmount(stopRecording);
                   <div class="row-name">{{ t("settings.updates") }}</div>
                   <div class="row-meta">
                     <span v-if="update">{{ t("settings.updateAvailable") }} {{ update.version }}</span>
-                    <span v-else>{{ t("settings.upToVersion", { version: currentVersion }) }}</span>
+                    <span v-else-if="checkedUpToDate">{{ t("settings.upToVersion", { version: currentVersion }) }}</span>
+                    <span v-else>{{ t("settings.currentVersion", { version: currentVersion }) }}</span>
                   </div>
                 </div>
                 <div class="row-ctrl">
@@ -886,9 +971,23 @@ onBeforeUnmount(stopRecording);
   gap: 8px;
 }
 .row-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   font-size: 13px;
   font-weight: 500;
   color: var(--text);
+}
+.trash-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--fill-tertiary);
+  color: var(--dim);
+  font-size: 11px;
+  font-weight: 500;
 }
 .row-meta {
   font-size: 11.5px;

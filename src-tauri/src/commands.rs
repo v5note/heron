@@ -8,6 +8,7 @@ use heron_service::project::ProjectRequest;
 use heron_service::{adopt, install, upgrade};
 use serde::Serialize;
 use tauri::{Manager, State};
+use tauri_plugin_opener::OpenerExt;
 
 use crate::state::{err, with_ctx, AppState};
 
@@ -16,16 +17,37 @@ struct GitInfoDto {
     version: String,
 }
 
-/// Environment probe run once on UI boot: git availability, platform, and user home directory.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AppPathsDto {
+    store: String,
+    data: String,
+    sources_cache: String,
+    trash: String,
+}
+
+/// Environment probe run once on UI boot: git availability, platform, user home directory, and
+/// resolved data directories.
 #[tauri::command]
 pub(crate) async fn preflight(app: tauri::AppHandle) -> Result<serde_json::Value, Msg> {
-    let home = app.state::<AppState>().home.to_string_lossy().into_owned();
+    let state = app.state::<AppState>();
+    let home = state.home.to_string_lossy().into_owned();
+    let paths = {
+        let ctx = state.ctx.lock().unwrap();
+        AppPathsDto {
+            store: ctx.dirs.store().to_string_lossy().into_owned(),
+            data: ctx.dirs.data.to_string_lossy().into_owned(),
+            sources_cache: ctx.dirs.sources_cache().to_string_lossy().into_owned(),
+            trash: ctx.dirs.trash().to_string_lossy().into_owned(),
+        }
+    };
     tauri::async_runtime::spawn_blocking(move || {
         let pre = heron_platform::probe::preflight();
         serde_json::json!({
             "git": pre.git.map(|g| GitInfoDto { version: g.version }),
             "platform": heron_core::PlatformKind::current(),
             "home": home,
+            "paths": paths,
         })
     })
     .await
@@ -603,4 +625,57 @@ pub(crate) async fn detected_remove_safe(
         heron_service::detected_ops::remove_detected_safe(ctx, &path)
     })
     .await
+}
+
+/// Open one of Heron's own resolved directories in the OS file manager, creating it first if
+/// needed (e.g. `trash` or `sources-cache` before first use).
+#[tauri::command]
+pub(crate) fn open_app_dir(app: tauri::AppHandle, key: String) -> Result<(), Msg> {
+    let target = {
+        let state = app.state::<AppState>();
+        let ctx = state.ctx.lock().unwrap();
+        match key.as_str() {
+            "store" => ctx.dirs.store(),
+            "data" => ctx.dirs.data.clone(),
+            "sourcesCache" => ctx.dirs.sources_cache(),
+            "trash" => ctx.dirs.trash(),
+            _ => return Err(Msg::new("E_INTERNAL").with("detail", format!("unknown app dir {key}"))),
+        }
+    };
+    std::fs::create_dir_all(&target).map_err(|e| {
+        Msg::new("E_PERMISSION")
+            .with("path", target.display().to_string())
+            .with("detail", e.to_string())
+    })?;
+    app.opener()
+        .open_path(target.to_string_lossy().into_owned(), None::<&str>)
+        .map_err(|e| Msg::new("E_INTERNAL").with("detail", e.to_string()))
+}
+
+/// Open an existing directory on disk (used for project skill folders) via the OS file manager.
+#[tauri::command]
+pub(crate) fn open_dir(app: tauri::AppHandle, path: String) -> Result<(), Msg> {
+    let target = PathBuf::from(&path);
+    if !target.is_dir() {
+        return Err(Msg::new("E_PERMISSION")
+            .with("path", path)
+            .with("detail", "not a directory"));
+    }
+    app.opener()
+        .open_path(target.to_string_lossy().into_owned(), None::<&str>)
+        .map_err(|e| Msg::new("E_INTERNAL").with("detail", e.to_string()))
+}
+
+#[tauri::command]
+pub(crate) fn trash_list(
+    state: State<'_, AppState>,
+) -> Result<Vec<heron_service::remove::TrashEntry>, Msg> {
+    let ctx = state.ctx.lock().unwrap();
+    heron_service::remove::list_trash(&ctx).map_err(err)
+}
+
+#[tauri::command]
+pub(crate) fn trash_empty(state: State<'_, AppState>) -> Result<usize, Msg> {
+    let mut ctx = state.ctx.lock().unwrap();
+    heron_service::remove::empty_trash(&mut ctx).map_err(err)
 }

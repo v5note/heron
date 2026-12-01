@@ -4,7 +4,7 @@ import { defineStore } from "pinia";
 import { api, onEvent, type AdoptResult, type AppError, type CancelAck, type StartAck } from "../api";
 import { readAutostart, writeAutostart } from "../api/autostart";
 import type {
-  ClientRow, CustomClientInput, DetectedRow, DoctorDone, DoctorProgress, DoctorReport,
+  AppPaths, ClientRow, CustomClientInput, DetectedRow, DoctorDone, DoctorProgress, DoctorReport,
   FavoriteRow, MarketInfo, Msg, ScanPhase, ScanProgress, SkillRow, StarPrompt, TargetRow,
   UnknownAgentCandidate, UpgradeCandidate, UpgradeOutcome, VerifyDone, VerifyProgress,
   VisibilityReport,
@@ -301,6 +301,8 @@ export const useAppStore = defineStore("app", {
     platform: "",
     /** The real home directory, only for the display-side `~` abbreviation (utils/paths). */
     home: "",
+    /** Resolved Heron directories returned by `preflight`. */
+    paths: null as AppPaths | null,
     skills: [] as SkillRow[],
     /** 「我的收藏」(favorite 表)。侧栏「我的收藏」的计数徽标与收藏页共用这一份，
      * 不再由某个视图私有持有——一级页面要在任何时刻都显示正确的条数。 */
@@ -578,6 +580,7 @@ export const useAppStore = defineStore("app", {
             this.git = pre.git;
             this.platform = pre.platform;
             this.home = pre.home;
+            this.paths = pre.paths ?? null;
             this.applyAppearance();
           }).catch((e) => this.fail(e)),
           this.syncAutostart(),

@@ -6,11 +6,11 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type {
-  AdoptPlan, ClientRow, ConflictPayload, CustomClientInput, DetectedMeta, DetectedPreview,
+  AdoptPlan, AppPaths, ClientRow, ConflictPayload, CustomClientInput, DetectedMeta, DetectedPreview,
   DetectedRow, DiffReport, DiscoveredProject, Drift, FavoriteRow, InstallPlan, InstallPreview,
   LockFile, MarketInfo, MarketItem, ProjectSkill, ProxyConfig,
   RemoveDetectedOutcome, RemoveOutcome, RemovePlan, ScanReport, SkillRow, StarPrompt,
-  TargetRow, UnknownAgentCandidate, UpgradeCandidate, UpgradeOutcome, VisibilityReport,
+  TargetRow, TrashEntry, UnknownAgentCandidate, UpgradeCandidate, UpgradeOutcome, VisibilityReport,
 } from "./types";
 
 export interface AppError {
@@ -80,7 +80,7 @@ async function call<T>(command: string, args?: Record<string, unknown>): Promise
 
 export const api = {
   preflight: () =>
-    call<{ git: { version: string } | null; platform: string; home: string }>("preflight"),
+    call<{ git: { version: string } | null; platform: string; home: string; paths?: AppPaths }>("preflight"),
   scan: (roots?: string[]) => call<ScanReport>("scan", { roots: roots ?? null }),
   /**
    * Stops the walk `scan` started. `scan` returns as soon as the walk is running, so this is the
@@ -204,6 +204,10 @@ export const api = {
   detectedSetState: (path: string, adoptState: "candidate" | "ignored") =>
     call<void>("detected_set_state", { path, adoptState }),
   detectedRemoveSafe: (path: string) => call<RemoveDetectedOutcome>("detected_remove_safe", { path }),
+  openAppDir: (key: keyof AppPaths) => call<void>("open_app_dir", { key }),
+  openDir: (path: string) => call<void>("open_dir", { path }),
+  trashList: () => call<TrashEntry[]>("trash_list"),
+  trashEmpty: () => call<number>("trash_empty"),
   /** (Re)build the tray icon's menu. Calling it again with new labels replaces the menu in place. */
   trayInstall: (items: TrayItem[]) => call<null>("tray_install", { items }),
 };
