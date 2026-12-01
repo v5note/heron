@@ -5,7 +5,7 @@ import { api, onEvent, type AdoptResult, type AppError, type CancelAck, type Sta
 import { readAutostart, writeAutostart } from "../api/autostart";
 import type {
   ClientRow, DetectedRow, DoctorDone, DoctorProgress, DoctorReport, FavoriteRow, MarketInfo, Msg, ScanPhase, ScanProgress,
-  SkillRow, TargetRow, UpgradeCandidate, UpgradeOutcome, VerifyDone, VerifyProgress, VisibilityReport,
+  SkillRow, StarPrompt, TargetRow, UpgradeCandidate, UpgradeOutcome, VerifyDone, VerifyProgress, VisibilityReport,
 } from "../api/types";
 import { messageFor } from "../i18n";
 import {
@@ -105,6 +105,8 @@ export interface ActionRun {
 }
 
 const THEME_KEY = "heron.theme";
+/** 本会话内 star 卡片已弹出过一次的标记：同一会话不再二次打扰。 */
+const STAR_SHOWN_KEY = "heron.starShownSession";
 const COLOR_MODE_KEY = "heron.colorMode";
 const PROJECTION_MODE_KEY = "heron.projectionMode";
 const AUTO_SCAN_KEY = "heron.autoScan";
@@ -313,6 +315,14 @@ export const useAppStore = defineStore("app", {
     /** The two streamed jobs; the pills, the 体检 page and `await store.verify()` read only these. */
     verifyRun: initialRun("prepare"),
     doctorRun: initialRun("detected"),
+    /** GitHub star 引导卡：`visible` 只在卡片应在屏幕上时为真；数据由 `starLoad()` 填。 */
+    star: {
+      visible: false,
+      ghAvailable: false,
+      state: "pending" as StarPrompt["state"],
+      repo: "v5note/heron",
+      repoUrl: "https://github.com/v5note/heron",
+    },
   }),
   getters: {
     /** The light/dark actually on screen: the pinned choice, or the system's while on `system`. */
@@ -534,6 +544,8 @@ export const useAppStore = defineStore("app", {
       await this.syncAutostart();
       this.ready = true;
       await this.refreshAll();
+      // star 引导卡的状态与代理等设置一样，来自本地库；读一次即可，之后由扫描完成事件触发。
+      void this.starLoad();
       // 打开时自动扫描: kick off a machine-wide pass once per session so the inventory reflects
       // what is on disk the moment the app opens. Fire-and-forget: boot must not wait on a walk
       // that can run for minutes; progress and the auto-doctor follow-up both ride the scan events.
@@ -857,6 +869,8 @@ export const useAppStore = defineStore("app", {
         // state, so nothing here waits for it and the 体检 controls show it running exactly as if the
         // user had clicked 运行体检 themselves.
         if (this.autoDoctor) void this.runDoctor();
+        // star 引导: 首次完整扫描结束后问一次。卡片自己会判断 pending/会话内已弹过。
+        void this.starMaybePrompt();
       }
       scan.flash = { kind, found: scan.found };
       clearTimeout(flashTimer);
@@ -882,6 +896,59 @@ export const useAppStore = defineStore("app", {
       this.scan.newCount = 0;
       this.scan.newPaths = [];
       this.scan.newDelays = {};
+    },
+    /* ---------- GitHub star 引导 ---------- *
+     * 与 T3 Code / Orca 一致：一次扫描完成后弹一张小卡片，问用户愿不愿意给项目点 Star。
+     * Star 直接走后端调用（凭证来自用户自己的 `gh` CLI 登录，`gh auth token`），不粘贴 token、
+     * 不打开浏览器页面；`gh` 不可用时按钮退化为浏览器打开仓库页（Orca 的 web 模式）。 */
+
+    /** Reads the prompt state once per boot; a browser dev session (no host) stays quiet. */
+    async starLoad() {
+      try {
+        const prompt = await api.starGet();
+        this.star.ghAvailable = prompt.gh_available;
+        this.star.state = prompt.state;
+        this.star.repo = prompt.repo;
+        this.star.repoUrl = prompt.repo_url;
+      } catch {
+        // 没有 Rust 宿主时（浏览器 vite dev）不引导，也不报错——卡片只是不出现。
+      }
+    },
+    /** The scan just finished: raise the card, unless the user already answered it. */
+    starMaybePrompt() {
+      if (this.star.state !== "pending") return;
+      // 一次会话最多弹一次：后端把 snooze/dismiss 记在库里，这里的标记只管「本轮别再弹」。
+      if (sessionStorage.getItem(STAR_SHOWN_KEY)) return;
+      sessionStorage.setItem(STAR_SHOWN_KEY, "1");
+      this.star.visible = true;
+    },
+    starClose() {
+      this.star.visible = false;
+    },
+    async starNow() {
+      await api.starNow();
+      // 后端已确认 star 成功并记录状态。卡片保持打开——组件先展示感谢语，再自行调用 starClose()。
+      this.star.state = "starred";
+    },
+    /** 「稍后」: the backend stamps the snooze; the card comes back after three days. A user who
+     * already starred must keep that state — closing the thanks card must not re-arm the prompt. */
+    async starSnooze() {
+      if (this.star.state === "starred") return;
+      try {
+        await api.starSnooze();
+        this.star.state = "snoozed";
+      } catch (e) {
+        this.fail(e);
+      }
+    },
+    /** 「不再提示」: recorded for good; the card never comes back. */
+    async starDismiss() {
+      try {
+        await api.starDismiss();
+        this.star.state = "dismissed";
+      } catch (e) {
+        this.fail(e);
+      }
     },
     /** Subscribe to the walk. Called once by the shell, since the rail and the pill outlive pages. */
     async watchScan() {

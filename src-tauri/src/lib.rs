@@ -114,6 +114,10 @@ pub fn run() {
             resolve_conflict,
             native_scan_status,
             native_scan_plan,
+            star_get,
+            star_now,
+            star_snooze,
+            star_dismiss,
             tray_install,
         ])
         .on_window_event(|window, event| {

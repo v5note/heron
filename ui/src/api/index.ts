@@ -8,7 +8,7 @@ import { listen } from "@tauri-apps/api/event";
 import type {
   AdoptPlan, ClientRow, ConflictPayload, DetectedMeta, DetectedRow, DiffReport, DiscoveredProject, Drift, FavoriteRow, InstallPlan,
   InstallPreview, LockFile, MarketInfo, MarketItem, NativeScanStatus, ProjectSkill, ProxyConfig, RemoveOutcome, RemovePlan, ScanReport, SkillRow,
-  TargetRow, UpgradeCandidate, UpgradeOutcome,
+  StarPrompt, TargetRow, UpgradeCandidate, UpgradeOutcome,
 } from "./types";
 
 export interface AppError {
@@ -183,6 +183,15 @@ export const api = {
     call<UpgradeOutcome>("resolve_conflict", { slug, resolutions }),
   nativeScanStatus: () => call<NativeScanStatus[]>("native_scan_status"),
   nativeScanPlan: (client: string) => call<{ client: string; config_path: string; diff: string }>("native_scan_plan", { client }),
+  /**
+   * GitHub star prompt: the state (`gh` credential usability + last answer) is one read per boot.
+   * Starring goes through the backend, which rides the user's own `gh` CLI login — the same
+   * no-token-paste flow T3 Code and Orca use. No token material ever crosses IPC.
+   */
+  starGet: () => call<StarPrompt>("star_get"),
+  starNow: () => call<void>("star_now"),
+  starSnooze: () => call<void>("star_snooze"),
+  starDismiss: () => call<void>("star_dismiss"),
   /** (Re)build the tray icon's menu. Calling it again with new labels replaces the menu in place. */
   trayInstall: (items: TrayItem[]) => call<null>("tray_install", { items }),
 };

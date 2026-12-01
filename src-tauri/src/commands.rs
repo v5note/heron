@@ -454,3 +454,46 @@ pub(crate) fn projects_skills(
         &specs,
     ))
 }
+
+/// The GitHub star prompt state: whether the user's `gh` credential is usable (never the token
+/// itself) and what the user last answered. One call per boot; the UI decides whether to raise
+/// the card, and its star button degrades to the browser page when `gh_available` is false.
+#[tauri::command]
+pub(crate) fn star_get(state: State<'_, AppState>) -> Result<heron_service::star::StarPrompt, Msg> {
+    let ctx = state.ctx.lock().unwrap();
+    heron_service::star::get(&ctx).map_err(err)
+}
+
+/// Stars the repository in place with the user's `gh` credential, then records the outcome. The
+/// `gh` probe and the REST call both run outside `state.ctx.lock()` so a slow subprocess or proxy
+/// cannot freeze every other command.
+#[tauri::command]
+pub(crate) async fn star_now(app: tauri::AppHandle) -> Result<(), Msg> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let result = {
+            let ctx = state.ctx.lock().unwrap();
+            heron_service::star::star(&ctx)
+        };
+        // Only a confirmed star is recorded: an auth failure must leave the prompt askable again.
+        if result.is_ok() {
+            let mut ctx = state.ctx.lock().unwrap();
+            let _ = heron_service::star::mark_starred(&mut ctx);
+        }
+        result.map_err(err)
+    })
+    .await
+    .map_err(|e| Msg::new("E_INTERNAL").with("detail", e.to_string()))?
+}
+
+#[tauri::command]
+pub(crate) fn star_snooze(state: State<'_, AppState>) -> Result<(), Msg> {
+    let mut ctx = state.ctx.lock().unwrap();
+    heron_service::star::snooze(&mut ctx).map_err(err)
+}
+
+#[tauri::command]
+pub(crate) fn star_dismiss(state: State<'_, AppState>) -> Result<(), Msg> {
+    let mut ctx = state.ctx.lock().unwrap();
+    heron_service::star::dismiss(&mut ctx).map_err(err)
+}

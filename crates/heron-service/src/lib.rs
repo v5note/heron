@@ -26,6 +26,7 @@ pub mod project;
 pub mod projects;
 pub mod remove;
 pub mod scan;
+pub mod star;
 pub mod upgrade;
 pub mod verify;
 

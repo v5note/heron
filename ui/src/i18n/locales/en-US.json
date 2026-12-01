@@ -711,5 +711,15 @@
     "gitHint": "Git fetches and diffs skill sources (this is not the app's version). Open Sources.",
     "gitMissingHint": "Git not found: cloning and upgrading sources need it. Open Settings.",
     "appVersion": "App v{version}"
+  },
+  "star": {
+    "title": "Getting started complete!",
+    "intro": "If you like Heron, starring {repo} helps other developers discover it",
+    "action": "Star on GitHub",
+    "working": "Starring…",
+    "later": "Later",
+    "never": "Never ask again",
+    "thanksTitle": "Thanks for the star!",
+    "thanksBody": "Heron will keep gathering the Agent Skills scattered across your machine into one versioned, single source of truth."
   }
 }

@@ -377,3 +377,17 @@ export interface ProxyConfig {
   enabled: boolean;
   current: string | null;
 }
+
+/** The GitHub star prompt state machine value. */
+export type StarState = "pending" | "starred" | "snoozed" | "dismissed";
+
+/**
+ * What `star_get` answers. `gh_available` is only a yes/no — the credential itself never crosses
+ * IPC; false means the star button degrades to opening the repository page in the browser.
+ */
+export interface StarPrompt {
+  gh_available: boolean;
+  state: StarState;
+  repo: string;
+  repo_url: string;
+}

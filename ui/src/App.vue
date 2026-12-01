@@ -9,6 +9,7 @@ import ScanPill from "./components/ScanPill.vue";
 import ActionPill from "./components/ActionPill.vue";
 import ToastHost from "./components/ToastHost.vue";
 import SearchPalette from "./components/SearchPalette.vue";
+import StarPrompt from "./components/StarPrompt.vue";
 import { useAppStore } from "./stores/app";
 import { setupMenu } from "./menu";
 import { setupTray } from "./tray";
@@ -324,6 +325,7 @@ function go(to: string) {
     </div>
 
     <ToastHost />
+    <StarPrompt />
     <SearchPalette :open="paletteOpen" @close="paletteOpen = false" />
   </div>
 </template>
