@@ -129,7 +129,12 @@ export const api = {
   verifyCancel: () => call<CancelAck>("verify_cancel"),
   /** Last cached visibility verdicts from SQLite, returned immediately without disk probing. */
   visibilityCached: () => call<VisibilityReport[]>("visibility_cached"),
+  /** Local-only outdated check against existing bare caches (no network I/O). */
+  outdatedCached: () => call<UpgradeCandidate[]>("outdated_cached"),
   outdated: () => call<UpgradeCandidate[]>("outdated_list"),
+  /** Starts the background upstream upgrade check; results stream over `upgrades://*` events. */
+  upgradesCheckStart: () => call<StartAck>("upgrades_check_start"),
+  upgradesCheckCancel: () => call<CancelAck>("upgrades_check_cancel"),
   upgrade: (slugs: string[], dryRun: boolean, keepLocal: boolean) =>
     call<UpgradeOutcome[]>("upgrade_skills", { slugs, dryRun, keepLocal }),
   rollback: (slug: string, to: string) => call<void>("rollback_skill", { slug, to }),

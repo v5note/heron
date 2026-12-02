@@ -19,7 +19,10 @@ use tauri::Manager;
 
 use commands::*;
 use state::{AppState, TaskFlags};
-use tasks::checks::{doctor_cancel, doctor_start, verify_cancel, verify_start};
+use tasks::checks::{
+    doctor_cancel, doctor_start, upgrades_check_cancel, upgrades_check_start, verify_cancel,
+    verify_start,
+};
 use tasks::scan::{scan, scan_cancel};
 use tray::{show_main, tray_install};
 
@@ -76,6 +79,7 @@ pub fn run() {
             scan: TaskFlags::default(),
             verify: TaskFlags::default(),
             doctor: TaskFlags::default(),
+            upgrades: TaskFlags::default(),
             tray: Mutex::new(None),
             tray_up: Arc::new(AtomicBool::new(false)),
         })
@@ -97,7 +101,10 @@ pub fn run() {
             verify_start,
             verify_cancel,
             visibility_cached,
+            outdated_cached,
             outdated_list,
+            upgrades_check_start,
+            upgrades_check_cancel,
             upgrade_skills,
             rollback_skill,
             doctor_start,

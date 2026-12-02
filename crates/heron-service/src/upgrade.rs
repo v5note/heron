@@ -4,7 +4,9 @@
 //! user's current content and the new upstream commit. A conflict never touches the working
 //! tree: the caller gets the conflicting files and decides.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use serde::Serialize;
 
@@ -41,6 +43,7 @@ pub struct UpgradeCandidate {
 /// stays fast and works offline.
 pub fn outdated(ctx: &Ctx, pin: PinPolicy) -> Result<Vec<UpgradeCandidate>> {
     let mut out = Vec::new();
+    let mut resolved_cache: HashMap<(String, Option<String>), Option<String>> = HashMap::new();
     for row in skill::list(ctx.db.conn(), false)? {
         let dir = ctx.content_path(&row);
         if !dir.is_dir() {
@@ -72,11 +75,18 @@ pub fn outdated(ctx: &Ctx, pin: PinPolicy) -> Result<Vec<UpgradeCandidate>> {
         };
 
         let remote = heron_git::RemoteUrl::parse(&src.url)?;
-        let cached = heron_git::CachedRepo::new(&ctx.dirs.sources_cache(), remote);
-        let latest = cached
-            .resolve(src.ref_name.as_deref())
-            .ok()
-            .map(|r| r.commit);
+        let cache_key = (remote.url.clone(), src.ref_name.clone());
+        let latest = if let Some(cached_latest) = resolved_cache.get(&cache_key) {
+            cached_latest.clone()
+        } else {
+            let cached = heron_git::CachedRepo::new(&ctx.dirs.sources_cache(), remote);
+            let resolved = cached
+                .resolve(src.ref_name.as_deref())
+                .ok()
+                .map(|r| r.commit);
+            resolved_cache.insert(cache_key, resolved.clone());
+            resolved
+        };
         // Local edits may still be uncommitted when we check; compare the working tree.
         let has_local_changes = repo.has_local_changes()? || repo.worktree_differs_from_head()?;
 
@@ -151,28 +161,62 @@ pub fn collect_remotes(ctx: &Ctx) -> Result<(PathBuf, Vec<heron_git::RemoteUrl>)
     Ok((ctx.dirs.sources_cache(), remotes))
 }
 
+/// Fetch each remote into the local source cache using a bounded worker pool, reporting
+/// per-remote progress and respecting cancellation between fetches.
+/// Network-only — requires no database handle and should run outside any UI/context mutex.
+pub fn fetch_remotes_with_progress<F>(
+    cache_root: &Path,
+    remotes: &[heron_git::RemoteUrl],
+    cancel: &AtomicBool,
+    on_progress: F,
+) -> (usize, bool)
+where
+    F: Fn(usize, usize, &str) + Sync,
+{
+    let total = remotes.len();
+    if total == 0 || cancel.load(Ordering::SeqCst) {
+        return (0, cancel.load(Ordering::SeqCst));
+    }
+    const WORKERS: usize = 4;
+    let workers = WORKERS.min(total);
+    let next = AtomicUsize::new(0);
+    let done_count = AtomicUsize::new(0);
+    let refreshed_count = AtomicUsize::new(0);
+
+    std::thread::scope(|s| {
+        for _ in 0..workers {
+            s.spawn(|| {
+                loop {
+                    if cancel.load(Ordering::SeqCst) {
+                        break;
+                    }
+                    let idx = next.fetch_add(1, Ordering::SeqCst);
+                    if idx >= total {
+                        break;
+                    }
+                    let remote = &remotes[idx];
+                    let mut cached = heron_git::CachedRepo::new(cache_root, remote.clone());
+                    if cached.ensure().is_ok() {
+                        refreshed_count.fetch_add(1, Ordering::SeqCst);
+                    }
+                    let done = done_count.fetch_add(1, Ordering::SeqCst) + 1;
+                    on_progress(done, total, &remote.url);
+                }
+            });
+        }
+    });
+
+    (
+        refreshed_count.load(Ordering::SeqCst),
+        cancel.load(Ordering::SeqCst),
+    )
+}
+
 /// Fetch each remote into the local source cache in bounded parallel batches.
 /// Network-only — requires no database handle and should run outside any UI/context mutex.
 pub fn fetch_remotes(cache_root: &Path, remotes: &[heron_git::RemoteUrl]) -> usize {
-    let mut refreshed = 0usize;
-    const WORKERS: usize = 4;
-    for chunk in remotes.chunks(WORKERS) {
-        let count: usize = std::thread::scope(|s| {
-            let handles: Vec<_> = chunk
-                .iter()
-                .map(|remote| {
-                    let cache_root = cache_root.to_path_buf();
-                    let remote = remote.clone();
-                    s.spawn(move || {
-                        let mut cached = heron_git::CachedRepo::new(&cache_root, remote);
-                        usize::from(cached.ensure().is_ok())
-                    })
-                })
-                .collect();
-            handles.into_iter().map(|h| h.join().unwrap_or(0)).sum()
-        });
-        refreshed += count;
-    }
+    let cancel = AtomicBool::new(false);
+    let (refreshed, _) = fetch_remotes_with_progress(cache_root, remotes, &cancel, |_, _, _| {});
     refreshed
 }
 
@@ -408,4 +452,21 @@ fn repo_tag_hint(cached: &heron_git::CachedRepo, commit: &str) -> Option<String>
             (!parsed.is_fallback() && !matches!(parsed, heron_core::Version::Opaque { .. }))
                 .then(|| parsed.to_string())
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fetch_remotes_with_progress_returns_immediately_when_empty_or_canceled() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cancel = AtomicBool::new(true);
+        let (refreshed, was_canceled) =
+            fetch_remotes_with_progress(tmp.path(), &[], &cancel, |_, _, _| {
+                panic!("progress callback must not fire when empty");
+            });
+        assert_eq!(refreshed, 0);
+        assert!(was_canceled);
+    }
 }

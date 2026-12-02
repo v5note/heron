@@ -480,7 +480,41 @@
     "merge": "Merge files",
     "overwriteTitle": "Overwrite upgrade discards local edits",
     "overwriteBody": "“Keep local edits on update” is off: the upgrade replaces the selected skills' local changes with the upstream version. This cannot be undone (only rollback history is kept). Continue?",
-    "overwriteConfirm": "Overwrite & upgrade"
+    "overwriteConfirm": "Overwrite & upgrade",
+    "check": "Check updates",
+    "checking": "Checking",
+    "cancelHint": "Click to cancel",
+    "canceling": "Canceling…",
+    "result": "{n} updates",
+    "resultUpToDate": "All up to date",
+    "canceledShort": "Canceled",
+    "failed": "Check failed",
+    "upgradeSelected": "Upgrade selected",
+    "upgradeOne": "Upgrade",
+    "upgrading": "Upgrading…",
+    "phase": {
+      "prepare": "Preparing local skills and sources…",
+      "fetch": "Fetching upstream repositories ({done}/{total})",
+      "compare": "Comparing local and upstream versions…"
+    },
+    "loadingLocal": "Reading local cache…",
+    "lastChecked": "Last checked {time}",
+    "stats": {
+      "upgradable": "Upgradable",
+      "upToDate": "Up to date",
+      "attention": "Modified / Attention",
+      "notTracked": "Not tracked"
+    },
+    "filter": {
+      "all": "All",
+      "upgradable": "Upgradable",
+      "tracked": "Tracked",
+      "notTracked": "Not tracked"
+    },
+    "searchPlaceholder": "Search skill or source repo…",
+    "noMatch": "No skills match the current filter",
+    "resetFilter": "Reset filters",
+    "openSource": "Open source repository in browser"
   },
   "doctor": {
     "title": "Health",

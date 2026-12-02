@@ -6,8 +6,8 @@ import { readAutostart, writeAutostart } from "../api/autostart";
 import type {
   AppPaths, ClientRow, CustomClientInput, DetectedRow, DoctorDone, DoctorProgress, DoctorReport,
   FavoriteRow, MarketInfo, Msg, ScanPhase, ScanProgress, SkillRow, StarPrompt, TargetRow,
-  UnknownAgentCandidate, UpgradeCandidate, UpgradeOutcome, VerifyDone, VerifyProgress,
-  VisibilityReport,
+  UnknownAgentCandidate, UpgradeCandidate, UpgradeOutcome, UpgradesDone, UpgradesProgress,
+  VerifyDone, VerifyProgress, VisibilityReport,
 } from "../api/types";
 import { messageFor } from "../i18n";
 import {
@@ -104,6 +104,8 @@ export interface ActionRun {
   flash: { kind: "done" | "canceled"; findings: number } | null;
   /** The run errored: the pill shows ✗ for 3s, `fail()` has already toasted what broke. */
   failed: boolean;
+  /** Optional active remote URL during an `upgrades` fetch. */
+  currentRemote?: string;
 }
 
 const THEME_KEY = "heron.theme";
@@ -124,18 +126,20 @@ let railTimer: number | undefined;
 let flashTimer: number | undefined;
 let scanWatching = false;
 let watchScanInFlight: Promise<void> | null = null;
-// Which of the two streamed jobs a handler is talking about; each has its own state, waiters and
-// tail timers, and one set of handlers serves both.
-type RunKey = "verify" | "doctor";
+// Which of the streamed jobs a handler is talking about; each has its own state, waiters and
+// tail timers, and one set of handlers serves all three.
+type RunKey = "verify" | "doctor" | "upgrades";
 /** Resolved by whichever terminal event, error or rejected invoke ends the run. */
-const runWaiters: Record<RunKey, (() => void)[]> = { verify: [], doctor: [] };
-const runFlashTimers: Record<RunKey, number | undefined> = { verify: undefined, doctor: undefined };
-const runFailTimers: Record<RunKey, number | undefined> = { verify: undefined, doctor: undefined };
+const runWaiters: Record<RunKey, (() => void)[]> = { verify: [], doctor: [], upgrades: [] };
+const runFlashTimers: Record<RunKey, number | undefined> = { verify: undefined, doctor: undefined, upgrades: undefined };
+const runFailTimers: Record<RunKey, number | undefined> = { verify: undefined, doctor: undefined, upgrades: undefined };
 // How long a run may go without a single push before we stop waiting for one that is never coming.
 // Generous on purpose: the point is not to time out slow work, it is to not hang the boot refresh
 // (`refreshAll` awaits `verify()`) because a job died without saying so.
 const RUN_SILENCE_MS = 30_000;
-const runWatchdogs: Record<RunKey, number | undefined> = { verify: undefined, doctor: undefined };
+// Git network fetches can wait up to NETWORK_TIMEOUT before timing out on slow remotes.
+const UPGRADES_SILENCE_MS = 65_000;
+const runWatchdogs: Record<RunKey, number | undefined> = { verify: undefined, doctor: undefined, upgrades: undefined };
 // Whether the 打开时自动扫描 launch pass has already run this session. `init` can be called more
 // than once (every view guards on `ready`, but App.vue calls it unconditionally on mount), and a
 // machine-wide walk should start exactly once at boot — not again on each re-init.
@@ -156,7 +160,7 @@ function initialScan(): ScanTask {
 function initialRun(phase = ""): ActionRun {
   return {
     running: false, phase, done: 0, total: 0, percent: null, findings: 0,
-    cancelRequested: false, startedAt: 0, flash: null, failed: false,
+    cancelRequested: false, startedAt: 0, flash: null, failed: false, currentRemote: "",
   };
 }
 
@@ -324,12 +328,15 @@ export const useAppStore = defineStore("app", {
      * updates pending" or "never asked", and the 概览 queue needs to tell those apart without
      * re-running the whole network + git sweep on every visit. */
     upgradesLoaded: false,
+    upgradesLoadingCached: false,
+    upgradesLastCheckedAt: 0,
     doctor: null as DoctorReport | null,
     toasts: [] as Toast[],
     scan: initialScan(),
-    /** The two streamed jobs; the pills, the 体检 page and `await store.verify()` read only these. */
+    /** The streamed jobs; the pills, pages and awaiters read only these. */
     verifyRun: initialRun("prepare"),
     doctorRun: initialRun("detected"),
+    upgradesRun: initialRun("prepare"),
     /** GitHub star 引导卡：`visible` 只在卡片应在屏幕上时为真；数据由 `starLoad()` 填。 */
     star: {
       visible: false,
@@ -751,9 +758,11 @@ export const useAppStore = defineStore("app", {
         this.fail(e);
       }
     },
-    /** The state behind a run key: the pills and the 体检 page bind to one of these two objects. */
+    /** The state behind a run key: the pills and pages bind to one of these objects. */
     runOf(key: RunKey): ActionRun {
-      return key === "verify" ? this.verifyRun : this.doctorRun;
+      if (key === "verify") return this.verifyRun;
+      if (key === "doctor") return this.doctorRun;
+      return this.upgradesRun;
     },
     waitRun(key: RunKey): Promise<void> {
       // Settled already (or nothing is running): resolve now instead of registering a waiter nobody
@@ -766,15 +775,16 @@ export const useAppStore = defineStore("app", {
       runWaiters[key] = [];
       for (const resolve of waiters) resolve();
     },
-    /** Re-armed by every push: one quiet half-minute of a dead job, not a slow one. */
+    /** Re-armed by every push: one quiet period of a dead job, not a slow one. */
     armWatchdog(key: RunKey) {
       clearTimeout(runWatchdogs[key]);
+      const ms = key === "upgrades" ? UPGRADES_SILENCE_MS : RUN_SILENCE_MS;
       runWatchdogs[key] = setTimeout(() => {
         this.failRun(key, { code: "E_INTERNAL", params: { detail: `${key} stopped reporting` }, retryable: true });
-      }, RUN_SILENCE_MS);
+      }, ms);
     },
     /** A `*://progress` push: counts and a phase only, never a result. */
-    applyRunProgress(key: RunKey, raw: VerifyProgress | DoctorProgress) {
+    applyRunProgress(key: RunKey, raw: VerifyProgress | DoctorProgress | UpgradesProgress) {
       const run = this.runOf(key);
       if (!run.running) return;
       if (typeof raw?.phase === "string" && raw.phase) run.phase = raw.phase;
@@ -782,6 +792,9 @@ export const useAppStore = defineStore("app", {
       run.total = numOr(raw?.total, run.total);
       run.findings = numOr(raw?.findings, run.findings);
       run.percent = typeof raw?.percent === "number" && Number.isFinite(raw.percent) ? raw.percent : null;
+      if ("currentRemote" in raw) {
+        run.currentRemote = typeof raw.currentRemote === "string" ? raw.currentRemote : "";
+      }
       this.armWatchdog(key);
     },
     /**
@@ -844,6 +857,17 @@ export const useAppStore = defineStore("app", {
         this.doctor = { issues: report.issues, canceled };
       }
       this.settleRun("doctor", canceled ? "canceled" : "done", numOr(raw?.findings, this.doctorRun.findings));
+    },
+    finishUpgrades(raw: UpgradesDone) {
+      const canceled = raw?.phase === "canceled";
+      if (Array.isArray(raw?.candidates)) {
+        this.upgrades = raw.candidates;
+        this.upgradesLoaded = true;
+      }
+      if (!canceled) {
+        this.upgradesLastCheckedAt = Date.now();
+      }
+      this.settleRun("upgrades", canceled ? "canceled" : "done", numOr(raw?.findings, this.upgradesRun.findings));
     },
     settleRun(key: RunKey, kind: "done" | "canceled", findings: number) {
       const run = this.runOf(key);
@@ -1089,6 +1113,9 @@ export const useAppStore = defineStore("app", {
             onEvent<DoctorProgress>("doctor://progress", (payload) => this.applyRunProgress("doctor", payload)),
             onEvent<DoctorDone>("doctor://done", (payload) => this.finishDoctor(payload)),
             onEvent<Msg>("doctor://error", (payload) => this.failRun("doctor", payload)),
+            onEvent<UpgradesProgress>("upgrades://progress", (payload) => this.applyRunProgress("upgrades", payload)),
+            onEvent<UpgradesDone>("upgrades://done", (payload) => this.finishUpgrades(payload)),
+            onEvent<Msg>("upgrades://error", (payload) => this.failRun("upgrades", payload)),
           ]);
           scanWatching = true;
         } finally {
@@ -1142,16 +1169,27 @@ export const useAppStore = defineStore("app", {
       }
       return result;
     },
-    async loadUpgrades() {
-      this.busy = true;
+    async loadUpgradesCached() {
+      this.upgradesLoadingCached = true;
       try {
-        this.upgrades = await api.outdated();
+        this.upgrades = await api.outdatedCached();
         this.upgradesLoaded = true;
       } catch (e) {
         this.fail(e);
       } finally {
-        this.busy = false;
+        this.upgradesLoadingCached = false;
       }
+    },
+    async checkUpgrades(): Promise<void> {
+      await this.watchScan();
+      return this.startRun("upgrades", api.upgradesCheckStart);
+    },
+    async cancelUpgradesCheck(): Promise<void> {
+      return this.cancelRun("upgrades", api.upgradesCheckCancel);
+    },
+    async loadUpgrades() {
+      await this.loadUpgradesCached();
+      await this.checkUpgrades();
     },
     async upgrade(slugs: string[]) {
       this.busy = true;
@@ -1163,7 +1201,7 @@ export const useAppStore = defineStore("app", {
         // "0 upgraded, 3 conflicts" reads like a partial success; when nothing landed, say so.
         if (!upgraded && conflicts) this.toast("warn", messageFor("common.upgrade.alone", { n: conflicts }));
         else this.toast(conflicts ? "warn" : "ok", messageFor("common.upgrade.done", { ok: upgraded, conflicts }));
-        await this.loadUpgrades();
+        await this.loadUpgradesCached();
         await Promise.all([this.loadSkills(), this.verify()]);
       } catch (e) {
         this.fail(e);

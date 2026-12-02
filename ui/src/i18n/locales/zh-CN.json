@@ -480,7 +480,41 @@
     "merge": "逐文件合并",
     "overwriteTitle": "覆盖升级将丢弃本地改动",
     "overwriteBody": "「更新时保留本地改动」已关闭：升级会用上游版本直接覆盖所选 Skill 的本地修改，且不可撤销（仅保留可回滚的历史记录）。确定继续吗？",
-    "overwriteConfirm": "覆盖并升级"
+    "overwriteConfirm": "覆盖并升级",
+    "check": "检查更新",
+    "checking": "检查中",
+    "cancelHint": "点击取消",
+    "canceling": "正在取消",
+    "result": "发现 {n} 项更新",
+    "resultUpToDate": "已是最新",
+    "canceledShort": "已取消",
+    "failed": "检查失败",
+    "upgradeSelected": "升级所选",
+    "upgradeOne": "升级",
+    "upgrading": "升级中…",
+    "phase": {
+      "prepare": "正在准备检查本地 Skill 与来源…",
+      "fetch": "正在拉取上游仓库 ({done}/{total})",
+      "compare": "正在比对本地与上游版本…"
+    },
+    "loadingLocal": "正在读取本地缓存…",
+    "lastChecked": "上次检查 {time}",
+    "stats": {
+      "upgradable": "可升级",
+      "upToDate": "已是最新",
+      "attention": "本地改动 / 异常",
+      "notTracked": "未追踪来源"
+    },
+    "filter": {
+      "all": "全部",
+      "upgradable": "可升级",
+      "tracked": "已追踪",
+      "notTracked": "未追踪"
+    },
+    "searchPlaceholder": "搜索 Skill 名称或来源仓库…",
+    "noMatch": "没有符合筛选条件的 Skill",
+    "resetFilter": "重置筛选",
+    "openSource": "在浏览器打开来源仓库"
   },
   "doctor": {
     "title": "体检",

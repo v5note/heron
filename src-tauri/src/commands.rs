@@ -240,6 +240,14 @@ pub(crate) fn skill_remove(
     serde_json::to_value(&outcome).map_err(|e| Msg::new("E_INTERNAL").with("detail", e.to_string()))
 }
 
+/// Local-only outdated check against the existing bare cache (no network I/O).
+#[tauri::command]
+pub(crate) async fn outdated_cached(
+    app: tauri::AppHandle,
+) -> Result<Vec<upgrade::UpgradeCandidate>, Msg> {
+    with_ctx(app, |ctx| upgrade::outdated(ctx, heron_core::PinPolicy::Semver)).await
+}
+
 /// Check for upstream updates, running git network fetches outside `state.ctx.lock()`.
 #[tauri::command]
 pub(crate) async fn outdated_list(

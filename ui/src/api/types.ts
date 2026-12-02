@@ -45,6 +45,9 @@ export type VerifyPhase = "prepare" | "checking" | "done" | "canceled";
 /** Where the check-up is: detected clients, then projections, then content. */
 export type DoctorPhase = "detected" | "projection" | "content" | "done" | "canceled";
 
+/** Where the upstream upgrade check is: prepare remotes, fetch, compare, done/canceled. */
+export type UpgradesPhase = "prepare" | "fetch" | "compare" | "done" | "canceled";
+
 /**
  * One `verify://progress` push. Optional fields mean "unchanged since the last push", and `percent`
  * is null whenever the backend cannot estimate a total — the UI shows counts, never a made-up
@@ -79,6 +82,23 @@ export interface DoctorDone extends DoctorProgress {
   phase: "done" | "canceled";
   durationMs?: number;
   report?: DoctorReport;
+}
+
+/** One `upgrades://progress` push while fetching upstream caches. */
+export interface UpgradesProgress {
+  phase: UpgradesPhase;
+  done?: number;
+  total?: number;
+  percent?: number | null;
+  findings?: number;
+  currentRemote?: string | null;
+}
+
+/** The terminal `upgrades://done` push carrying the updated candidates list. */
+export interface UpgradesDone extends UpgradesProgress {
+  phase: "done" | "canceled";
+  durationMs?: number;
+  candidates?: UpgradeCandidate[];
 }
 
 /**

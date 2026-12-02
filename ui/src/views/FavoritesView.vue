@@ -102,7 +102,7 @@ async function openExternal(url: string) {
 async function loadUpstream() {
   try {
     const map = new Map<string, string>();
-    for (const c of await api.outdated()) if (c.source) map.set(normUrl(c.source), c.slug.toLowerCase());
+    for (const c of await api.outdatedCached()) if (c.source) map.set(normUrl(c.source), c.slug.toLowerCase());
     upstream.value = map;
   } catch {
     /* ignore */
