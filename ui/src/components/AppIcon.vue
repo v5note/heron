@@ -6,17 +6,17 @@ export type IconName =
   | "overview" | "library" | "discover" | "sources" | "projects" | "upgrades" | "doctor" | "settings"
   | "sun" | "moon" | "auto" | "search" | "refresh" | "check" | "close" | "plus" | "external" | "alert" | "chevron" | "copy"
   | "grid" | "list" | "globe" | "spark" | "terminal" | "pointer" | "braces" | "home" | "help"
-  | "robot" | "rocket" | "star" | "cube" | "bolt" | "code" | "sparkles" | "trash" | "download";
+  | "robot" | "rocket" | "star" | "cube" | "bolt" | "code" | "sparkles" | "trash" | "download" | "sidebar";
 
 const PATHS: Record<IconName, string> = {
   overview: '<path d="M3 12h4l2.5-6 4 12 2.5-6H21"/>',
   library: '<rect x="3.5" y="4" width="4" height="16" rx="1"/><rect x="9.5" y="4" width="4" height="16" rx="1"/><path d="M15.5 5.2l3.6 14.6"/>',
-  discover: '<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/>',
+  discover: '<path d="M4 13V6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v7"/><path d="M4 13h4l2 3h4l2-3h4v5a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-5z"/>',
   sources: '<path d="M4 7h16M4 12h10M4 17h13"/><circle cx="18.5" cy="16.5" r="2.5"/>',
   projects: '<path d="M3.5 7.5A1.5 1.5 0 0 1 5 6h4l2 2h8a1.5 1.5 0 0 1 1.5 1.5V18A1.5 1.5 0 0 1 19 19.5H5A1.5 1.5 0 0 1 3.5 18z"/>',
-  upgrades: '<path d="M12 20V4"/><path d="M6.5 9.5 12 4l5.5 5.5"/>',
+  upgrades: '<circle cx="12" cy="12" r="9"/><path d="m8.5 12 3.5-3.5 3.5 3.5M12 8.5v7"/>',
   doctor: '<path d="M3.5 12h4l1.5-4 3 8 2-4h6.5"/>',
-  settings: '<circle cx="12" cy="12" r="3"/><path d="M12 3.5v2M12 18.5v2M3.5 12h2M18.5 12h2M6 6l1.4 1.4M16.6 16.6 18 18M6 18l1.4-1.4M16.6 7.4 18 6"/>',
+  settings: '<circle cx="12" cy="12" r="2.5"/><path d="M17.92 14.4a1.32 1.32 0 0 0 .26 1.46l.05.05a1.6 1.6 0 1 1-2.26 2.26l-.05-.05a1.32 1.32 0 0 0-1.46-.26 1.32 1.32 0 0 0-.8 1.21V19.2a1.6 1.6 0 1 1-3.2 0v-.07A1.32 1.32 0 0 0 9.6 17.92a1.32 1.32 0 0 0-1.46.26l-.05.05a1.6 1.6 0 1 1-2.26-2.26l.05-.05A1.32 1.32 0 0 0 6.14 14.4a1.32 1.32 0 0 0-1.21-.8H4.8a1.6 1.6 0 1 1 0-3.2h.07A1.32 1.32 0 0 0 6.08 9.6a1.32 1.32 0 0 0-.26-1.46l-.05-.05a1.6 1.6 0 1 1 2.26-2.26l.05.05A1.32 1.32 0 0 0 9.6 6.14a1.32 1.32 0 0 0 .8-1.21V4.8a1.6 1.6 0 1 1 3.2 0v.07a1.32 1.32 0 0 0 .8 1.21 1.32 1.32 0 0 0 1.46-.26l.05-.05a1.6 1.6 0 1 1 2.26 2.26l-.05.05A1.32 1.32 0 0 0 17.92 9.6a1.32 1.32 0 0 0 1.21.8H19.2a1.6 1.6 0 1 1 0 3.2h-.07a1.32 1.32 0 0 0-1.21.8z"/>',
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M5.6 18.4 7 17M17 7l1.4-1.4"/>',
   moon: '<path d="M20 14.2A8 8 0 1 1 9.8 4a6.4 6.4 0 0 0 10.2 10.2z"/>',
   // Auto / follow the system: the letter A. The crossbar runs past both legs so it visually
@@ -51,6 +51,7 @@ const PATHS: Record<IconName, string> = {
   sparkles: '<path d="M11 4.5c.6 3 1.4 3.8 4.4 4.4-3 .6-3.8 1.4-4.4 4.4-.6-3-1.4-3.8-4.4-4.4 3-.6 3.8-1.4 4.4-4.4z"/><path d="M17 14c.4 1.8.9 2.3 2.7 2.7-1.8.4-2.3.9-2.7 2.7-.4-1.8-.9-2.3-2.7-2.7 1.8-.4 2.3-.9 2.7-2.7z"/>',
   trash: '<path d="M4.5 7h15"/><path d="M9.5 7V4.5h5V7"/><path d="M6.5 7l1 12.5h9l1-12.5"/><path d="M10 10.5v6M14 10.5v6"/>',
   download: '<path d="M12 4v10"/><path d="M7.5 10.5 12 15l4.5-4.5"/><path d="M4.5 19.5h15"/>',
+  sidebar: '<rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M9.5 4.5v15"/>',
 };
 </script>
 

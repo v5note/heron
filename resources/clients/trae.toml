@@ -11,8 +11,6 @@ link_modes = ["symlink", "junction", "copy"]
 verified_at = "2026-11-23"
 verified_by = "doc"
 
-# No [native_scan] section: injection was never researched for this client, and the settings page
-# only lists clients we actually have a statement about.
 [detect]
 dirs = ["~/.trae"]
 apps = ["Trae.app"]

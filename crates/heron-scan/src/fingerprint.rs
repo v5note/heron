@@ -86,7 +86,25 @@ fn collect(root: &Path, rules: &IgnoreRules) -> Result<Vec<Entry>> {
             .into());
     }
     let mut entries = Vec::new();
-    for walk in WalkDir::new(root).follow_links(false).into_iter() {
+    let walker = WalkDir::new(root)
+        .follow_links(false)
+        .into_iter()
+        .filter_entry(|entry| {
+            let path = entry.path();
+            if path == root {
+                return true;
+            }
+            if IgnoreRules::is_noise_file(entry.file_name().to_string_lossy().as_ref()) {
+                return false;
+            }
+            if let Ok(rel) = relative(path, root) {
+                if heron_core::hash::is_ignored(&rel) {
+                    return false;
+                }
+            }
+            !rules.is_ignored(path)
+        });
+    for walk in walker {
         let entry = walk.map_err(|e| {
             ErrorCode::Permission
                 .msg()

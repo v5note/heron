@@ -7,12 +7,99 @@
 //!    `/usr/bin:/bin:/usr/sbin:/sbin`, so every brew/npm/cargo shim would be "not installed".
 
 use std::io::Read;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use heron_core::PlatformKind;
+
+/// Canonical OS family tag used by declarative client detection rules (`dirs_macos`, `dirs_windows`, `dirs_linux`).
+pub fn os_family_tag() -> &'static str {
+    #[cfg(target_os = "macos")]
+    {
+        "macos"
+    }
+    #[cfg(target_os = "windows")]
+    {
+        "windows"
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        "linux"
+    }
+}
+
+/// Standard GUI application installation directories on the current platform.
+pub fn app_install_dirs(home: &Path) -> Vec<PathBuf> {
+    #[cfg(target_os = "macos")]
+    {
+        vec![PathBuf::from("/Applications"), home.join("Applications")]
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let mut dirs = Vec::new();
+        if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+            dirs.push(PathBuf::from(local).join("Programs"));
+        } else {
+            dirs.push(home.join("AppData").join("Local").join("Programs"));
+        }
+        if let Some(pf) = std::env::var_os("ProgramFiles") {
+            dirs.push(PathBuf::from(pf));
+        }
+        if let Some(pf86) = std::env::var_os("ProgramFiles(x86)") {
+            dirs.push(PathBuf::from(pf86));
+        }
+        dirs
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        vec![
+            PathBuf::from("/usr/share/applications"),
+            home.join(".local").join("share").join("applications"),
+        ]
+    }
+}
+
+/// Expand `~` (against `home`) and common Windows environment placeholders (`%APPDATA%`,
+/// `%LOCALAPPDATA%`, `%USERPROFILE%`).
+pub fn expand_platform_path(raw: &str, home: &Path) -> PathBuf {
+    if raw == "~" {
+        return home.to_path_buf();
+    }
+    if let Some(rest) = raw.strip_prefix("~/").or_else(|| raw.strip_prefix("~\\")) {
+        return home.join(rest.replace('\\', "/"));
+    }
+    for (prefix, env_key, fallback_rel) in [
+        ("%APPDATA%", "APPDATA", Some("AppData/Roaming")),
+        ("%LOCALAPPDATA%", "LOCALAPPDATA", Some("AppData/Local")),
+        ("%USERPROFILE%", "USERPROFILE", None),
+    ] {
+        if raw == prefix {
+            return std::env::var_os(env_key).map(PathBuf::from).unwrap_or_else(
+                || match fallback_rel {
+                    Some(rel) => home.join(rel),
+                    None => home.to_path_buf(),
+                },
+            );
+        }
+        let slash_p = format!("{prefix}/");
+        let bslash_p = format!("{prefix}\\");
+        if let Some(rest) = raw
+            .strip_prefix(&slash_p)
+            .or_else(|| raw.strip_prefix(&bslash_p))
+        {
+            let base = std::env::var_os(env_key)
+                .map(PathBuf::from)
+                .unwrap_or_else(|| match fallback_rel {
+                    Some(rel) => home.join(rel),
+                    None => home.to_path_buf(),
+                });
+            return base.join(rest.replace('\\', "/"));
+        }
+    }
+    PathBuf::from(raw)
+}
 
 /// Poll interval while waiting for a short-lived child process. Small enough that a fast
 /// `--version` returns immediately, large enough not to spin.

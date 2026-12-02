@@ -21,10 +21,6 @@ fn builtin_matrix_parses_from_toml() {
     {
         assert!(c.rescan.is_none(), "{} must opt in explicitly", c.id);
     }
-    assert!(
-        !claude.native_scan.as_ref().unwrap().supported,
-        "D6: no injection until verified"
-    );
     for c in &matrix {
         assert!(c.link_modes.iter().any(|m| m == "symlink"));
         assert!(!c.priority.eq(&-1));
@@ -451,4 +447,102 @@ fn a_real_project_and_a_project_that_owns_links_are_kept() {
         .collect();
     assert!(ids.contains(&real.id));
     assert!(ids.contains(&"codex:project:af63f34c".to_owned()));
+}
+
+#[test]
+fn discovers_unknown_agent_dirs_excluding_heron_and_known_clients() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    let mut db = Db::open(&home.join("heron.db")).unwrap();
+    bootstrap(&mut db, home).unwrap();
+
+    // Known client & Heron store must NEVER show up as unknown.
+    std::fs::create_dir_all(home.join(".claude/skills/foo")).unwrap();
+    std::fs::write(home.join(".claude/skills/foo/SKILL.md"), "name: foo").unwrap();
+    std::fs::create_dir_all(home.join(".heron/skills/bar")).unwrap();
+    std::fs::write(home.join(".heron/skills/bar/SKILL.md"), "name: bar").unwrap();
+
+    // Unknown dot-dir and ~/.config sub-dir should be discovered with accurate counts.
+    std::fs::create_dir_all(home.join(".windsurf/skills/surf")).unwrap();
+    std::fs::write(home.join(".windsurf/skills/surf/SKILL.md"), "name: surf").unwrap();
+    std::fs::create_dir_all(home.join(".config/roo-code/skills")).unwrap();
+
+    let found = discover_unknown_agents(&db, home).unwrap();
+    let ids: Vec<&str> = found.iter().map(|c| c.suggested_id.as_str()).collect();
+    assert_eq!(ids, vec!["roo-code", "windsurf"]);
+    let windsurf = found.iter().find(|c| c.suggested_id == "windsurf").unwrap();
+    assert_eq!(windsurf.skill_count, 1);
+    assert_eq!(windsurf.display_name, "Windsurf");
+}
+
+#[test]
+fn custom_client_crud_and_builtin_protection() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    let dirs = heron_platform::dirs::Dirs::resolve_with_override("heron-test", Some(home)).unwrap();
+    dirs.ensure().unwrap();
+    let db = Db::open(&dirs.db_path()).unwrap();
+    let mut ctx = crate::Ctx::new(dirs, db, "cli");
+    bootstrap(&mut ctx.db, home).unwrap();
+
+    let custom_dir = home.join(".windsurf/skills");
+    std::fs::create_dir_all(&custom_dir).unwrap();
+    let created = add_custom_client(
+        &mut ctx.db,
+        home,
+        CustomClientInput {
+            id: None,
+            display_name: "Windsurf".to_owned(),
+            skills_path: "~/.windsurf/skills".to_owned(),
+            link_modes: vec![],
+        },
+    )
+    .unwrap();
+    assert_eq!(created.id, "windsurf");
+    assert!(created.is_custom);
+    assert_eq!(created.detected, Some(1));
+    assert!(target::get(ctx.db.conn(), "windsurf:global")
+        .unwrap()
+        .is_some());
+
+    // Duplicate registration fails with E_SLUG_CONFLICT.
+    let dup = add_custom_client(
+        &mut ctx.db,
+        home,
+        CustomClientInput {
+            id: Some("windsurf".into()),
+            display_name: "Windsurf 2".into(),
+            skills_path: "~/.windsurf/skills".into(),
+            link_modes: vec![],
+        },
+    )
+    .unwrap_err();
+    assert_eq!(dup.code(), "E_SLUG_CONFLICT");
+
+    // Update name and path.
+    let updated = update_custom_client(
+        &mut ctx.db,
+        home,
+        "windsurf",
+        CustomClientInput {
+            id: None,
+            display_name: "Windsurf Next".to_owned(),
+            skills_path: "~/.windsurf-next/skills".to_owned(),
+            link_modes: vec!["copy".into()],
+        },
+    )
+    .unwrap();
+    assert_eq!(updated.display_name, "Windsurf Next");
+    assert_eq!(updated.link_modes, vec!["copy"]);
+
+    // Built-in client removal must be refused.
+    let err = remove_custom_client(&mut ctx, "claude").unwrap_err();
+    assert_eq!(err.code(), "E_SAFETY_REFUSED");
+
+    // Custom client removal cleans target and client rows.
+    remove_custom_client(&mut ctx, "windsurf").unwrap();
+    assert!(client::get(ctx.db.conn(), "windsurf").unwrap().is_none());
+    assert!(target::get(ctx.db.conn(), "windsurf:global")
+        .unwrap()
+        .is_none());
 }

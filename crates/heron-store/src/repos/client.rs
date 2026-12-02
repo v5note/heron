@@ -14,7 +14,7 @@ pub fn upsert(tx: &WriteTx<'_>, row: &ClientRow) -> Result<()> {
         .execute(
             "INSERT INTO client (id, display_name, global_paths, project_paths, link_modes,
                                  global_commands, project_commands, priority,
-                                 native_scan, verified_at, verified_by)
+                                 verified_at, verified_by, is_custom)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
              ON CONFLICT(id) DO UPDATE SET
                 display_name = excluded.display_name,
@@ -24,9 +24,9 @@ pub fn upsert(tx: &WriteTx<'_>, row: &ClientRow) -> Result<()> {
                 global_commands = excluded.global_commands,
                 project_commands = excluded.project_commands,
                 priority = excluded.priority,
-                native_scan = excluded.native_scan,
                 verified_at = excluded.verified_at,
-                verified_by = excluded.verified_by",
+                verified_by = excluded.verified_by,
+                is_custom = excluded.is_custom",
             params![
                 row.id,
                 row.display_name,
@@ -36,9 +36,9 @@ pub fn upsert(tx: &WriteTx<'_>, row: &ClientRow) -> Result<()> {
                 json_list(&row.global_commands),
                 json_list(&row.project_commands),
                 row.priority,
-                row.native_scan,
                 row.verified_at,
                 row.verified_by,
+                row.is_custom as i64,
             ],
         )
         .map_err(sql_err)?;
@@ -49,8 +49,8 @@ pub fn list(conn: &rusqlite::Connection) -> Result<Vec<ClientRow>> {
     let mut stmt = conn
         .prepare(
             "SELECT id, display_name, global_paths, project_paths, link_modes,
-                    global_commands, project_commands, priority, native_scan, verified_at, verified_by,
-                    detected, detected_at, detect_evidence
+                    global_commands, project_commands, priority, verified_at, verified_by,
+                    detected, detected_at, detect_evidence, is_custom
              FROM client ORDER BY priority, id",
         )
         .map_err(sql_err)?;
@@ -65,12 +65,12 @@ pub fn list(conn: &rusqlite::Connection) -> Result<Vec<ClientRow>> {
                 global_commands: parse_list(Some(r.get(5)?)),
                 project_commands: parse_list(Some(r.get(6)?)),
                 priority: r.get(7)?,
-                native_scan: r.get(8)?,
-                verified_at: r.get(9)?,
-                verified_by: r.get(10)?,
-                detected: r.get(11)?,
-                detected_at: r.get(12)?,
-                detect_evidence: parse_list(Some(r.get(13)?)),
+                verified_at: r.get(8)?,
+                verified_by: r.get(9)?,
+                detected: r.get(10)?,
+                detected_at: r.get(11)?,
+                detect_evidence: parse_list(Some(r.get(12)?)),
+                is_custom: r.get::<_, i64>(13)? != 0,
             })
         })
         .map_err(sql_err)?;
@@ -96,5 +96,11 @@ pub fn set_presence(
             "UPDATE client SET detected = ?2, detected_at = ?3, detect_evidence = ?4 WHERE id = ?1",
             params![id, detected.map(|d| d as i64), at, json_list(evidence),],
         )
+        .map_err(sql_err)
+}
+
+pub fn delete(tx: &WriteTx<'_>, id: &str) -> Result<usize> {
+    tx.conn()
+        .execute("DELETE FROM client WHERE id = ?1", [id])
         .map_err(sql_err)
 }

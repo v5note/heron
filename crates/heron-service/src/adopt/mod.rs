@@ -8,6 +8,7 @@
 //! * content that lives behind a link Heron did not create is never re-pointed without the plan
 //!   saying so (design §8.2 A / §11.75).
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use heron_core::{Hash, ProjectionMode, Slug, SlugPolicy};
@@ -132,27 +133,70 @@ pub struct AdoptReport {
 /// item — O(rows × skills) directory walks, which is what froze the UI on "收拢所选". One pass over
 /// the store feeds every plan in the batch instead.
 pub struct DedupIndex {
-    entries: Vec<(String, PathBuf, Hash)>,
+    entries: HashMap<Hash, (String, PathBuf)>,
 }
 
 impl DedupIndex {
     /// Walk the store once and hash every managed skill directory.
     pub fn build(ctx: &Ctx) -> Result<Self> {
-        let mut entries = Vec::new();
-        for existing in skill::list(ctx.db.conn(), false)? {
-            let dir = ctx.content_path(&existing);
-            if !dir.is_dir() {
-                continue;
-            }
-            if let Ok(fp) = heron_scan::fingerprint_dir(&dir, &FingerprintOptions::default()) {
-                entries.push((existing.slug.clone(), dir, fp.hash));
-            }
+        let targets: Vec<(String, PathBuf)> = skill::list(ctx.db.conn(), false)?
+            .into_iter()
+            .filter_map(|existing| {
+                let dir = ctx.content_path(&existing);
+                dir.is_dir().then_some((existing.slug, dir))
+            })
+            .collect();
+
+        let workers = std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(4)
+            .min(8)
+            .max(1);
+
+        let hashed: Vec<Option<(String, PathBuf, Hash)>> = if targets.len() <= 1 || workers <= 1 {
+            targets
+                .into_iter()
+                .map(|(slug, dir)| {
+                    heron_scan::fingerprint_dir(&dir, &FingerprintOptions::default())
+                        .ok()
+                        .map(|fp| (slug, dir, fp.hash))
+                })
+                .collect()
+        } else {
+            let chunk_size = targets.len().div_ceil(workers);
+            std::thread::scope(|scope| {
+                let handles: Vec<_> = targets
+                    .chunks(chunk_size)
+                    .map(|chunk| {
+                        scope.spawn(move || {
+                            chunk
+                                .iter()
+                                .map(|(slug, dir)| {
+                                    heron_scan::fingerprint_dir(dir, &FingerprintOptions::default())
+                                        .ok()
+                                        .map(|fp| (slug.clone(), dir.clone(), fp.hash))
+                                })
+                                .collect::<Vec<_>>()
+                        })
+                    })
+                    .collect();
+                handles
+                    .into_iter()
+                    .flat_map(|h| h.join().expect("dedup worker thread panicked"))
+                    .collect()
+            })
+        };
+
+        let mut entries = HashMap::with_capacity(hashed.len());
+        for item in hashed.into_iter().flatten() {
+            let (slug, dir, hash) = item;
+            entries.entry(hash).or_insert((slug, dir));
         }
         Ok(Self { entries })
     }
 
-    fn find(&self, hash: &Hash) -> Option<&(String, PathBuf, Hash)> {
-        self.entries.iter().find(|(_, _, h)| h == hash)
+    fn find(&self, hash: &Hash) -> Option<&(String, PathBuf)> {
+        self.entries.get(hash)
     }
 }
 
@@ -163,6 +207,15 @@ pub fn plan(ctx: &Ctx, row: &DetectedRow) -> Result<AdoptPlan> {
 
 /// `plan` against a caller-supplied store fingerprint, so a batch of rows shares one store walk.
 pub fn plan_with_index(ctx: &Ctx, row: &DetectedRow, index: &DedupIndex) -> Result<AdoptPlan> {
+    plan_with_index_hash(ctx, row, index, None)
+}
+
+fn plan_with_index_hash(
+    ctx: &Ctx,
+    row: &DetectedRow,
+    index: &DedupIndex,
+    precomputed_hash: Option<Hash>,
+) -> Result<AdoptPlan> {
     let issues: Vec<String> = if row.frontmatter_ok == Some(false) {
         vec!["frontmatter_invalid".to_owned()]
     } else {
@@ -190,16 +243,16 @@ pub fn plan_with_index(ctx: &Ctx, row: &DetectedRow, index: &DedupIndex) -> Resu
         });
     };
     let slug = Slug::derive(&raw_slug, SlugPolicy::Lenient)?;
-    let hash = if legacy {
-        single_file_hash(&path)?
-    } else {
-        heron_scan::fingerprint_dir(&content_dir, &FingerprintOptions::default())?.hash
+    let hash = match precomputed_hash {
+        Some(h) => h,
+        None if legacy => single_file_hash(&path)?,
+        None => heron_scan::fingerprint_dir(&content_dir, &FingerprintOptions::default())?.hash,
     };
 
     // De-duplicate against an existing managed skill with identical content; the index hashed the
     // store once for the whole batch, so this is a lookup instead of a re-walk.
     let (duplicate_of, duplicate_at) = match index.find(&hash) {
-        Some((slug, dir, _)) => (Some(slug.clone()), Some(dir.to_string_lossy().to_string())),
+        Some((slug, dir)) => (Some(slug.clone()), Some(dir.to_string_lossy().to_string())),
         None => (None, None),
     };
 
@@ -591,12 +644,91 @@ pub(super) fn record_upstream(
 /// Plan a batch of candidate paths using a single shared dedup hash of the store.
 pub fn plan_paths(ctx: &Ctx, paths: &[String]) -> Result<Vec<AdoptPlan>> {
     let rows = detected::list_by_state(ctx.db.conn(), "candidate")?;
+    let by_path: HashMap<&str, &DetectedRow> = rows.iter().map(|r| (r.path.as_str(), r)).collect();
+    let matched: Vec<&DetectedRow> = paths
+        .iter()
+        .filter_map(|p| by_path.get(p.as_str()).copied())
+        .collect();
+
+    let hash_tasks: Vec<(usize, PathBuf, bool)> = matched
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, row)| {
+            row.observed_slug.as_ref()?;
+            let legacy = row.kind == "legacy-command";
+            let target = if legacy {
+                PathBuf::from(&row.path)
+            } else {
+                entry_path(row)
+            };
+            Some((idx, target, legacy))
+        })
+        .collect();
+
+    let workers = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4)
+        .min(8)
+        .max(1);
+
+    let mut precomputed: Vec<Option<Result<Hash>>> = (0..matched.len()).map(|_| None).collect();
+    let results: Vec<(usize, Result<Hash>)> = if hash_tasks.len() <= 1 || workers <= 1 {
+        hash_tasks
+            .into_iter()
+            .map(|(idx, target, legacy)| {
+                let res = if legacy {
+                    single_file_hash(&target)
+                } else {
+                    heron_scan::fingerprint_dir(&target, &FingerprintOptions::default())
+                        .map(|fp| fp.hash)
+                };
+                (idx, res)
+            })
+            .collect()
+    } else {
+        let chunk_size = hash_tasks.len().div_ceil(workers);
+        std::thread::scope(|scope| {
+            let handles: Vec<_> = hash_tasks
+                .chunks(chunk_size)
+                .map(|chunk| {
+                    scope.spawn(move || {
+                        chunk
+                            .iter()
+                            .map(|(idx, target, legacy)| {
+                                let res = if *legacy {
+                                    single_file_hash(target)
+                                } else {
+                                    heron_scan::fingerprint_dir(
+                                        target,
+                                        &FingerprintOptions::default(),
+                                    )
+                                    .map(|fp| fp.hash)
+                                };
+                                (*idx, res)
+                            })
+                            .collect::<Vec<_>>()
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .flat_map(|h| h.join().expect("candidate hash worker thread panicked"))
+                .collect()
+        })
+    };
+    for (idx, res) in results {
+        precomputed[idx] = Some(res);
+    }
+
     let index = DedupIndex::build(ctx)?;
-    let mut plans = Vec::new();
-    for path in paths {
-        if let Some(row) = rows.iter().find(|r| &r.path == path) {
-            plans.push(plan_with_index(ctx, row, &index)?);
-        }
+    let mut plans = Vec::with_capacity(matched.len());
+    for (idx, row) in matched.into_iter().enumerate() {
+        let hash = match precomputed[idx].take() {
+            Some(Ok(h)) => Some(h),
+            Some(Err(e)) => return Err(e),
+            None => None,
+        };
+        plans.push(plan_with_index_hash(ctx, row, &index, hash)?);
     }
     Ok(plans)
 }

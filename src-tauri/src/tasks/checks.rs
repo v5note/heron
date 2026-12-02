@@ -1,10 +1,11 @@
-//! Background visibility verification (`verify://*`) and health check (`doctor://*`) tasks.
+//! Background visibility verification (`verify://*`), health check (`doctor://*`), and upgrades
+//! check (`upgrades://*`) tasks.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Instant;
 
-use heron_core::{HeronError, Msg};
-use heron_service::{doctor, verify};
+use heron_core::{HeronError, Msg, PinPolicy};
+use heron_service::{doctor, upgrade, verify};
 use serde::Serialize;
 use tauri::{Emitter, Manager, State};
 
@@ -29,6 +30,25 @@ struct DoctorDoneDto {
     progress: TaskProgressDto,
     duration_ms: u64,
     report: doctor::DoctorReport,
+}
+
+/// Incremental `upgrades://progress` event carrying the progress envelope and active remote URL.
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct UpgradesProgressDto {
+    #[serde(flatten)]
+    progress: TaskProgressDto,
+    current_remote: Option<String>,
+}
+
+/// Terminal `upgrades://done` event combining the progress envelope and upgrade candidates.
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct UpgradesDoneDto {
+    #[serde(flatten)]
+    progress: TaskProgressDto,
+    duration_ms: u64,
+    candidates: Vec<upgrade::UpgradeCandidate>,
 }
 
 fn verify_progress(tick: verify::VerifyTick) -> TaskProgressDto {
@@ -202,6 +222,152 @@ fn run_doctor(app: &tauri::AppHandle, cancel: &AtomicBool) -> Result<(), HeronEr
     Ok(())
 }
 
+/// Start a background upstream upgrade check; progress and results stream over `upgrades://*` events.
+#[tauri::command]
+pub(crate) async fn upgrades_check_start(app: tauri::AppHandle) -> Result<TaskStartDto, Msg> {
+    let flags = app.state::<AppState>().upgrades.share();
+    if !claim_task(&flags) {
+        return Ok(TaskStartDto {
+            started: false,
+            running: true,
+        });
+    }
+    let _task = tauri::async_runtime::spawn_blocking(move || upgrades_task(app, flags));
+    Ok(TaskStartDto {
+        started: true,
+        running: true,
+    })
+}
+
+/// Request cancellation of the active upgrade check pass.
+#[tauri::command]
+pub(crate) fn upgrades_check_cancel(state: State<'_, AppState>) -> TaskCancelDto {
+    TaskCancelDto {
+        canceling: request_cancel(&state.upgrades),
+    }
+}
+
+fn upgrades_task(app: tauri::AppHandle, flags: TaskFlags) {
+    let _guard = RunningGuard(flags.running);
+    if let Err(e) = run_upgrades_check(&app, &flags.cancel) {
+        let _ = app.emit("upgrades://error", err(e));
+    }
+}
+
+fn run_upgrades_check(app: &tauri::AppHandle, cancel: &AtomicBool) -> Result<(), HeronError> {
+    let state = app.state::<AppState>();
+    let started = Instant::now();
+    let _ = app.emit(
+        "upgrades://progress",
+        UpgradesProgressDto {
+            progress: TaskProgressDto {
+                phase: "prepare",
+                done: 0,
+                total: 0,
+                percent: None,
+                findings: 0,
+            },
+            current_remote: None,
+        },
+    );
+
+    let (cache_root, remotes) = {
+        let ctx = state.ctx.lock().unwrap();
+        upgrade::collect_remotes(&ctx)?
+    };
+    let total = remotes.len();
+    let last_done = AtomicUsize::new(0);
+    let mut canceled = cancel.load(Ordering::SeqCst);
+
+    if total > 0 && !canceled {
+        let _ = app.emit(
+            "upgrades://progress",
+            UpgradesProgressDto {
+                progress: TaskProgressDto {
+                    phase: "fetch",
+                    done: 0,
+                    total,
+                    percent: Some(0.0),
+                    findings: 0,
+                },
+                current_remote: None,
+            },
+        );
+        let (_, was_canceled) = upgrade::fetch_remotes_with_progress(
+            &cache_root,
+            &remotes,
+            cancel,
+            |done, total, url| {
+                last_done.fetch_max(done, Ordering::SeqCst);
+                let _ = app.emit(
+                    "upgrades://progress",
+                    UpgradesProgressDto {
+                        progress: TaskProgressDto {
+                            phase: "fetch",
+                            done,
+                            total,
+                            percent: tick_percent(done, total),
+                            findings: 0,
+                        },
+                        current_remote: Some(url.to_owned()),
+                    },
+                );
+            },
+        );
+        canceled = was_canceled;
+    }
+
+    let done_count = last_done.load(Ordering::SeqCst);
+    let _ = app.emit(
+        "upgrades://progress",
+        UpgradesProgressDto {
+            progress: TaskProgressDto {
+                phase: "compare",
+                done: if canceled { done_count } else { total },
+                total,
+                percent: if total > 0 && !canceled {
+                    Some(95.0)
+                } else {
+                    tick_percent(done_count, total)
+                },
+                findings: 0,
+            },
+            current_remote: None,
+        },
+    );
+
+    let candidates = {
+        let ctx = state.ctx.lock().unwrap();
+        upgrade::outdated(&ctx, PinPolicy::Semver)?
+    };
+    let findings = candidates
+        .iter()
+        .filter(|c| {
+            matches!(
+                c.state,
+                upgrade::UpgradeState::HasUpdate | upgrade::UpgradeState::Diverged
+            )
+        })
+        .count();
+
+    let final_done = if canceled { done_count } else { total };
+    let _ = app.emit(
+        "upgrades://done",
+        UpgradesDoneDto {
+            progress: TaskProgressDto {
+                phase: if canceled { "canceled" } else { "done" },
+                done: final_done,
+                total,
+                percent: tick_percent(final_done, total),
+                findings,
+            },
+            duration_ms: started.elapsed().as_millis() as u64,
+            candidates,
+        },
+    );
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -313,5 +479,54 @@ mod tests {
         }))
         .unwrap();
         assert!(prepare["percent"].is_null());
+
+        assert_eq!(
+            keys(
+                &serde_json::to_value(UpgradesProgressDto {
+                    progress: TaskProgressDto {
+                        phase: "fetch",
+                        done: 2,
+                        total: 5,
+                        percent: Some(40.0),
+                        findings: 0,
+                    },
+                    current_remote: Some("https://github.com/a/b.git".to_owned()),
+                })
+                .unwrap()
+            ),
+            [
+                "currentRemote",
+                "done",
+                "findings",
+                "percent",
+                "phase",
+                "total"
+            ]
+        );
+        assert_eq!(
+            keys(
+                &serde_json::to_value(UpgradesDoneDto {
+                    progress: TaskProgressDto {
+                        phase: "done",
+                        done: 5,
+                        total: 5,
+                        percent: Some(100.0),
+                        findings: 1,
+                    },
+                    duration_ms: 420,
+                    candidates: vec![],
+                })
+                .unwrap()
+            ),
+            [
+                "candidates",
+                "done",
+                "durationMs",
+                "findings",
+                "percent",
+                "phase",
+                "total"
+            ]
+        );
     }
 }

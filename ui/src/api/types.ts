@@ -45,6 +45,9 @@ export type VerifyPhase = "prepare" | "checking" | "done" | "canceled";
 /** Where the check-up is: detected clients, then projections, then content. */
 export type DoctorPhase = "detected" | "projection" | "content" | "done" | "canceled";
 
+/** Where the upstream upgrade check is: prepare remotes, fetch, compare, done/canceled. */
+export type UpgradesPhase = "prepare" | "fetch" | "compare" | "done" | "canceled";
+
 /**
  * One `verify://progress` push. Optional fields mean "unchanged since the last push", and `percent`
  * is null whenever the backend cannot estimate a total — the UI shows counts, never a made-up
@@ -79,6 +82,23 @@ export interface DoctorDone extends DoctorProgress {
   phase: "done" | "canceled";
   durationMs?: number;
   report?: DoctorReport;
+}
+
+/** One `upgrades://progress` push while fetching upstream caches. */
+export interface UpgradesProgress {
+  phase: UpgradesPhase;
+  done?: number;
+  total?: number;
+  percent?: number | null;
+  findings?: number;
+  currentRemote?: string | null;
+}
+
+/** The terminal `upgrades://done` push carrying the updated candidates list. */
+export interface UpgradesDone extends UpgradesProgress {
+  phase: "done" | "canceled";
+  durationMs?: number;
+  candidates?: UpgradeCandidate[];
 }
 
 /**
@@ -202,7 +222,6 @@ export interface ClientRow {
   global_commands: string[];
   project_commands: string[];
   priority: number;
-  native_scan: string | null;
   verified_at: string | null;
   verified_by: string | null;
   /** `null` = never probed, `0` = probed and not on this machine, `1` = detected. */
@@ -210,6 +229,37 @@ export interface ClientRow {
   detected_at: string | null;
   /** Probe hits, e.g. `["dir:~/.claude"]`; shown in tooltips so a miss is explainable. */
   detect_evidence: string[];
+  /** True when registered manually or from an unknown-agent directory scan. */
+  is_custom?: boolean;
+}
+
+export interface UnknownAgentCandidate {
+  suggestedId: string;
+  displayName: string;
+  skillsPath: string;
+  skillCount: number;
+}
+
+export interface CustomClientInput {
+  id?: string | null;
+  displayName: string;
+  skillsPath: string;
+  linkModes?: string[];
+}
+
+export interface DetectedPreview {
+  path: string;
+  skillDir: string;
+  entryKind: "dir" | "foreign_link" | "broken_link" | "file";
+  linkTarget: string | null;
+  content: string;
+  truncated: boolean;
+}
+
+export interface RemoveDetectedOutcome {
+  path: string;
+  action: "unlinked" | "trashed" | "missing";
+  trash: string | null;
 }
 
 export interface VisibilityReport {
@@ -343,15 +393,6 @@ export interface ConflictPayload {
   files: FileDiff[];
 }
 
-export interface NativeScanStatus {
-  client: string;
-  display_name: string;
-  supported: boolean;
-  evidence: string;
-  config_path: string | null;
-  state: string;
-}
-
 /** What removing a skill would do, computed before anything moves. */
 export interface RemovePlan {
   slug: string;
@@ -390,4 +431,28 @@ export interface StarPrompt {
   state: StarState;
   repo: string;
   repo_url: string;
+}
+
+/** Resolved Heron directories returned by `preflight`. */
+export interface AppPaths {
+  store: string;
+  data: string;
+  sourcesCache: string;
+  trash: string;
+}
+
+/** One parked skill directory inside `dirs.trash()`. */
+export interface TrashEntry {
+  id: string;
+  slug: string;
+  path: string;
+  description: string | null;
+  deletedAt: string | null;
+  conflict: boolean;
+}
+
+/** Preview payload for a parked trash entry's `SKILL.md`. */
+export interface TrashPreview {
+  content: string;
+  truncated: boolean;
 }

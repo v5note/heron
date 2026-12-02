@@ -13,8 +13,10 @@ link_modes = ["symlink", "junction", "copy"]
 verified_at = "2026-11-23"
 verified_by = "doc"
 
-# No [native_scan] section: injection was never researched for this client.
 [detect]
 # A VS Code extension: its data dir lives under the editor's globalStorage, and ~/.cline appears
 # as soon as the extension has run. No CLI on PATH to probe.
-dirs = ["~/.cline", "~/Library/Application Support/Code/User/globalStorage/saoudrizwan.claude-dev"]
+dirs = ["~/.cline"]
+dirs_macos = ["~/Library/Application Support/Code/User/globalStorage/saoudrizwan.claude-dev"]
+dirs_windows = ["%APPDATA%/Code/User/globalStorage/saoudrizwan.claude-dev"]
+dirs_linux = ["~/.config/Code/User/globalStorage/saoudrizwan.claude-dev"]

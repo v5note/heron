@@ -202,7 +202,7 @@ impl SlugCandidate {
             .filter(|s| !s.is_empty())
             .rev()
             .skip(1)
-            .map(|s| normalize(s))
+            .map(normalize)
             .filter(|s| !s.is_empty())
             .collect();
         Self {
@@ -248,7 +248,7 @@ pub fn derive_unique_slugs(candidates: &[SlugCandidate]) -> Vec<SlugAssignment> 
                     continue;
                 };
                 let key = slug.key_ci();
-                if taken.iter().any(|t| *t == key) {
+                if taken.contains(&key) {
                     continue;
                 }
                 taken.push(key);

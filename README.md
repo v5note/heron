@@ -233,7 +233,7 @@ heron lock apply --file heron.lock      # Install missing skills to reproduce th
 
 ### Install
 
-* **Desktop Application (Recommended)**: Download `Heron_0.1.1_aarch64.dmg` (macOS Apple Silicon), `Heron_0.1.1_x64.dmg` (macOS Intel), or `Heron_0.1.1_x64-setup.exe` (Windows x64) from [Releases](https://github.com/v5note/heron/releases).
+* **Desktop Application (Recommended)**: Download `Heron_0.2.0_aarch64.dmg` (macOS Apple Silicon), `Heron_0.2.0_x64.dmg` (macOS Intel), or `Heron_0.2.0_x64-setup.exe` (Windows x64) from [Releases](https://github.com/v5note/heron/releases).
   * *First-launch note*: Releases use Tauri's **minisign update signing** without paid OS code-signing certificates. On first launch, right-click → Open on macOS, or click *"More info" → "Run anyway"* on Windows. Subsequent in-app updates are cryptographically verified via minisign. See [`docs/SIGNING.md`](docs/SIGNING.md) for details.
 * **Command Line**: Build from source or use the standalone `heron` binary:
   ```bash

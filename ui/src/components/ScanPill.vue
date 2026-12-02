@@ -12,7 +12,10 @@ import AppIcon from "./AppIcon.vue";
 import { useAppStore } from "../stores/app";
 import type { ScanPhase } from "../api/types";
 
-const props = withDefaults(defineProps<{ label: string; primary?: boolean }>(), { primary: false });
+const props = withDefaults(defineProps<{ label: string; primary?: boolean; sm?: boolean }>(), {
+  primary: false,
+  sm: false,
+});
 
 const store = useAppStore();
 const { t } = useI18n();
@@ -72,23 +75,23 @@ const stateClass = computed(() => ({
   <button
     type="button"
     class="btn scan-pill"
-    :class="[{ primary }, stateClass]"
+    :class="[{ primary, sm }, stateClass]"
     :aria-label="name"
     :title="name"
     @click="click"
   >
     <span v-if="flash" class="sp">
-      <AppIcon :name="flash.kind === 'done' ? 'check' : 'close'" :size="14" />
+      <AppIcon :name="flash.kind === 'done' ? 'check' : 'close'" :size="sm ? 13 : 14" />
       <span>{{ flash.kind === "done" ? t("scan.found", { n: flash.found }) : t("scan.canceledShort") }}</span>
     </span>
     <template v-else-if="running">
       <span class="swap" aria-hidden="true">
         <span class="sp sp-run">
-          <AppIcon name="refresh" :size="14" class="spin" />
+          <AppIcon name="refresh" :size="sm ? 13 : 14" class="spin" />
           <span>{{ t("scan.running") }}{{ suffix }}</span>
         </span>
         <span class="sp sp-cancel">
-          <AppIcon name="alert" :size="14" />
+          <AppIcon name="alert" :size="sm ? 13 : 14" />
           <span>{{ scan.cancelRequested ? t("scan.canceling") : t("scan.cancelHint") }}<template v-if="counting"> · {{ rootNo }}/{{ rootTotal }}</template></span>
         </span>
       </span>
@@ -97,19 +100,41 @@ const stateClass = computed(() => ({
       </span>
     </template>
     <template v-else>
-      <AppIcon name="refresh" :size="14" />
+      <AppIcon name="refresh" :size="sm ? 13 : 14" />
       <span>{{ label }}</span>
     </template>
   </button>
 </template>
 
 <style scoped>
-/* 190px is the widest state the prototype measured (「点击取消 · 6/6」 plus the gauge). `min-width`
-   holds it in every language, so the swap and the ticking never move the toolbar around. */
+/* Idle uses natural compact width; 176px holds the running swap & gauge so nothing shifts mid-scan. */
 .scan-pill {
-  min-width: 190px;
   justify-content: center;
-  transition: border-color 0.15s, color 0.15s, background 0.15s;
+  transition: border-color 140ms var(--ease), color 140ms var(--ease), background 140ms var(--ease),
+    box-shadow 140ms var(--ease), transform 90ms var(--ease);
+}
+.scan-pill.sm {
+  height: 28px;
+  padding: 0 11px;
+  font-size: 12px;
+  gap: 5px;
+}
+.scan-pill.sm :deep(svg) {
+  width: 13px;
+  height: 13px;
+}
+.scan-pill:not(.primary) {
+  background: var(--raised);
+  border-color: var(--line);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+  color: var(--text);
+}
+.scan-pill:not(.primary):not(.running):not(.done):not(.canceled):hover {
+  background: var(--panel);
+  border-color: var(--line-strong);
+}
+.scan-pill:active {
+  transform: scale(0.98);
 }
 .sp {
   display: inline-flex;
@@ -129,6 +154,8 @@ const stateClass = computed(() => ({
 }
 .sp-cancel {
   visibility: hidden;
+}
+.scan-pill:not(.primary) .sp-cancel {
   color: var(--warn);
 }
 .scan-pill.running:hover .sp-cancel,
@@ -146,6 +173,7 @@ const stateClass = computed(() => ({
 }
 /* Working. The gauge hangs off the right edge, so the label goes left-aligned while it runs. */
 .scan-pill.running {
+  min-width: 176px;
   justify-content: flex-start;
   font-weight: 500;
 }
@@ -162,7 +190,9 @@ const stateClass = computed(() => ({
 }
 /* A filled primary is ink on paper; making it warn-coloured would read as a problem, so the hover
    turns the whole surface warn instead and keeps the label legible. */
-.scan-pill.running.primary:hover {
+.scan-pill.running.primary:hover,
+.scan-pill.running.primary:focus-visible,
+.scan-pill.canceling.primary {
   background: var(--warn);
   border-color: var(--warn);
   color: var(--bg);

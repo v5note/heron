@@ -4,8 +4,10 @@ import { defineStore } from "pinia";
 import { api, onEvent, type AdoptResult, type AppError, type CancelAck, type StartAck } from "../api";
 import { readAutostart, writeAutostart } from "../api/autostart";
 import type {
-  ClientRow, DetectedRow, DoctorDone, DoctorProgress, DoctorReport, FavoriteRow, MarketInfo, Msg, ScanPhase, ScanProgress,
-  SkillRow, StarPrompt, TargetRow, UpgradeCandidate, UpgradeOutcome, VerifyDone, VerifyProgress, VisibilityReport,
+  AppPaths, ClientRow, CustomClientInput, DetectedRow, DoctorDone, DoctorProgress, DoctorReport,
+  FavoriteRow, MarketInfo, Msg, ScanPhase, ScanProgress, SkillRow, StarPrompt, TargetRow,
+  UnknownAgentCandidate, UpgradeCandidate, UpgradeOutcome, UpgradesDone, UpgradesProgress,
+  VerifyDone, VerifyProgress, VisibilityReport,
 } from "../api/types";
 import { messageFor } from "../i18n";
 import {
@@ -102,6 +104,8 @@ export interface ActionRun {
   flash: { kind: "done" | "canceled"; findings: number } | null;
   /** The run errored: the pill shows ✗ for 3s, `fail()` has already toasted what broke. */
   failed: boolean;
+  /** Optional active remote URL during an `upgrades` fetch. */
+  currentRemote?: string;
 }
 
 const THEME_KEY = "heron.theme";
@@ -121,22 +125,28 @@ let toastId = 0;
 let railTimer: number | undefined;
 let flashTimer: number | undefined;
 let scanWatching = false;
-// Which of the two streamed jobs a handler is talking about; each has its own state, waiters and
-// tail timers, and one set of handlers serves both.
-type RunKey = "verify" | "doctor";
+let watchScanInFlight: Promise<void> | null = null;
+// Which of the streamed jobs a handler is talking about; each has its own state, waiters and
+// tail timers, and one set of handlers serves all three.
+type RunKey = "verify" | "doctor" | "upgrades";
 /** Resolved by whichever terminal event, error or rejected invoke ends the run. */
-const runWaiters: Record<RunKey, (() => void)[]> = { verify: [], doctor: [] };
-const runFlashTimers: Record<RunKey, number | undefined> = { verify: undefined, doctor: undefined };
-const runFailTimers: Record<RunKey, number | undefined> = { verify: undefined, doctor: undefined };
+const runWaiters: Record<RunKey, (() => void)[]> = { verify: [], doctor: [], upgrades: [] };
+const runFlashTimers: Record<RunKey, number | undefined> = { verify: undefined, doctor: undefined, upgrades: undefined };
+const runFailTimers: Record<RunKey, number | undefined> = { verify: undefined, doctor: undefined, upgrades: undefined };
 // How long a run may go without a single push before we stop waiting for one that is never coming.
 // Generous on purpose: the point is not to time out slow work, it is to not hang the boot refresh
 // (`refreshAll` awaits `verify()`) because a job died without saying so.
 const RUN_SILENCE_MS = 30_000;
-const runWatchdogs: Record<RunKey, number | undefined> = { verify: undefined, doctor: undefined };
+// Git network fetches can wait up to NETWORK_TIMEOUT before timing out on slow remotes.
+const UPGRADES_SILENCE_MS = 65_000;
+const runWatchdogs: Record<RunKey, number | undefined> = { verify: undefined, doctor: undefined, upgrades: undefined };
 // Whether the 打开时自动扫描 launch pass has already run this session. `init` can be called more
 // than once (every view guards on `ready`, but App.vue calls it unconditionally on mount), and a
 // machine-wide walk should start exactly once at boot — not again on each re-init.
 let bootScanDone = false;
+let initInFlight: Promise<void> | null = null;
+let verifyDirty = false;
+let verifyDebounceTimer: number | undefined;
 
 function initialScan(): ScanTask {
   return {
@@ -150,7 +160,7 @@ function initialScan(): ScanTask {
 function initialRun(phase = ""): ActionRun {
   return {
     running: false, phase, done: 0, total: 0, percent: null, findings: 0,
-    cancelRequested: false, startedAt: 0, flash: null, failed: false,
+    cancelRequested: false, startedAt: 0, flash: null, failed: false, currentRemote: "",
   };
 }
 
@@ -288,10 +298,15 @@ export const useAppStore = defineStore("app", {
     systemIsDark: systemPrefersDark(),
     busy: false,
     ready: false,
+    booting: true,
+    bootDone: 0,
+    bootTotal: 5,
     git: null as { version: string } | null,
     platform: "",
     /** The real home directory, only for the display-side `~` abbreviation (utils/paths). */
     home: "",
+    /** Resolved Heron directories returned by `preflight`. */
+    paths: null as AppPaths | null,
     skills: [] as SkillRow[],
     /** 「我的收藏」(favorite 表)。侧栏「我的收藏」的计数徽标与收藏页共用这一份，
      * 不再由某个视图私有持有——一级页面要在任何时刻都显示正确的条数。 */
@@ -303,18 +318,25 @@ export const useAppStore = defineStore("app", {
     detected: [] as DetectedRow[],
     targets: [] as TargetRow[],
     clients: [] as ClientRow[],
+    unknownAgents: [] as UnknownAgentCandidate[],
+    selectedGraphNode: null as { type: "agent" | "skill"; id: string } | null,
+    customAgentModalOpen: false,
+    batchAdoptModalOpen: false,
     visibility: [] as VisibilityReport[],
     upgrades: [] as UpgradeCandidate[],
     /** Whether `outdated_list` has answered at least once. An empty `upgrades` means either "no
      * updates pending" or "never asked", and the 概览 queue needs to tell those apart without
      * re-running the whole network + git sweep on every visit. */
     upgradesLoaded: false,
+    upgradesLoadingCached: false,
+    upgradesLastCheckedAt: 0,
     doctor: null as DoctorReport | null,
     toasts: [] as Toast[],
     scan: initialScan(),
-    /** The two streamed jobs; the pills, the 体检 page and `await store.verify()` read only these. */
+    /** The streamed jobs; the pills, pages and awaiters read only these. */
     verifyRun: initialRun("prepare"),
     doctorRun: initialRun("detected"),
+    upgradesRun: initialRun("prepare"),
     /** GitHub star 引导卡：`visible` 只在卡片应在屏幕上时为真；数据由 `starLoad()` 填。 */
     star: {
       visible: false,
@@ -409,11 +431,15 @@ export const useAppStore = defineStore("app", {
     },
   },
   actions: {
-    /** Write both axes onto <html>; every token block in style.css keys off this pair. */
+    /** Write theme, light/dark, and OS platform onto <html>; style.css keys off these. */
     applyAppearance() {
       const root = document.documentElement;
       root.setAttribute("data-theme", this.theme);
       root.setAttribute("data-color-mode", this.mode);
+      const isWin = this.platform
+        ? this.platform === "windows"
+        : typeof navigator !== "undefined" && /win/i.test(navigator.platform || navigator.userAgent);
+      root.setAttribute("data-platform", isWin ? "windows" : "macos");
     },
     setTheme(theme: ThemeId) {
       this.theme = theme;
@@ -531,31 +557,95 @@ export const useAppStore = defineStore("app", {
       this.toast(err.code === "E_NO_HOST" ? "warn" : "error", text);
     },
     async init() {
-      this.watchSystemTheme();
-      this.applyAppearance();
+      if (initInFlight) return initInFlight;
+      initInFlight = (async () => {
+        this.booting = true;
+        this.bootDone = 0;
+        this.bootTotal = 5;
+        this.watchSystemTheme();
+        this.applyAppearance();
+        const watching = this.watchScan();
+        const track = <T>(p: Promise<T>): Promise<T> =>
+          p.finally(() => { this.bootDone++; });
+        try {
+          // Stage 1 (critical path): only fast SQLite reads needed to paint the graph immediately.
+          await Promise.all([
+            track(this.loadSkills()),
+            track(this.loadClients()),
+            track(this.loadTargets()),
+            track(this.loadDetected()),
+            track(this.loadCachedVisibility()),
+          ]);
+          this.ready = true;
+        } finally {
+          this.booting = false;
+          initInFlight = null;
+        }
+        // Stage 2 (background hydration): subprocess probes, secondary lists, live verification, and auto-scan.
+        void Promise.all([
+          api.preflight().then((pre) => {
+            this.git = pre.git;
+            this.platform = pre.platform;
+            this.home = pre.home;
+            this.paths = pre.paths ?? null;
+            this.applyAppearance();
+          }).catch((e) => this.fail(e)),
+          this.syncAutostart(),
+          this.loadFavorites(),
+          this.loadMarkets(),
+          this.loadUnknownAgents(),
+          this.starLoad(),
+        ]);
+        // Wait for event listeners before starting streamed jobs so terminal events are never missed.
+        void watching.then(() => {
+          void this.verify();
+          // 打开时自动扫描: kick off a machine-wide pass once per session so the inventory reflects
+          // what is on disk the moment the app opens. Fire-and-forget: boot must not wait on a walk
+          // that can run for minutes; progress and the auto-doctor follow-up both ride the scan events.
+          if (this.autoScan && !bootScanDone) {
+            bootScanDone = true;
+            void this.startScan();
+          }
+        });
+      })();
+      return initInFlight;
+    },
+    async loadCachedVisibility() {
       try {
-        const pre = await api.preflight();
-        this.git = pre.git;
-        this.platform = pre.platform;
-        this.home = pre.home;
-      } catch (e) {
-        this.fail(e);
-      }
-      await this.syncAutostart();
-      this.ready = true;
-      await this.refreshAll();
-      // star 引导卡的状态与代理等设置一样，来自本地库；读一次即可，之后由扫描完成事件触发。
-      void this.starLoad();
-      // 打开时自动扫描: kick off a machine-wide pass once per session so the inventory reflects
-      // what is on disk the moment the app opens. Fire-and-forget: boot must not wait on a walk
-      // that can run for minutes; progress and the auto-doctor follow-up both ride the scan events.
-      if (this.autoScan && !bootScanDone) {
-        bootScanDone = true;
-        void this.startScan();
+        const rows = await api.visibilityCached();
+        if (this.visibility.length === 0) {
+          this.visibility = rows;
+        }
+      } catch {
+        // Fallback to live verify() when cached visibility is unavailable (e.g. browser preview).
       }
     },
-    async refreshAll() {
-      await Promise.all([this.loadSkills(), this.loadDetected(), this.loadTargets(), this.loadClients(), this.loadFavorites(), this.loadMarkets(), this.verify()]);
+    async refreshAll(trackBoot = false) {
+      const track = <T>(p: Promise<T>): Promise<T> =>
+        trackBoot ? p.finally(() => { this.bootDone++; }) : p;
+      await Promise.all([
+        track(this.loadSkills()),
+        track(this.loadDetected()),
+        track(this.loadTargets()),
+        track(this.loadClients()),
+        track(this.loadUnknownAgents()),
+        track(this.loadFavorites()),
+        track(this.loadMarkets()),
+        track(this.verify()),
+      ]);
+    },
+    async loadUnknownAgents() {
+      try {
+        this.unknownAgents = await api.unknownAgentsDiscover();
+      } catch {
+        this.unknownAgents = [];
+      }
+    },
+    selectGraphAgent(id: string) {
+      this.selectedGraphNode = { type: "agent", id };
+    },
+    selectGraphSkill(slug: string) {
+      this.selectedGraphNode = { type: "skill", id: slug };
     },
     async loadMarkets() {
       try {
@@ -668,9 +758,11 @@ export const useAppStore = defineStore("app", {
         this.fail(e);
       }
     },
-    /** The state behind a run key: the pills and the 体检 page bind to one of these two objects. */
+    /** The state behind a run key: the pills and pages bind to one of these objects. */
     runOf(key: RunKey): ActionRun {
-      return key === "verify" ? this.verifyRun : this.doctorRun;
+      if (key === "verify") return this.verifyRun;
+      if (key === "doctor") return this.doctorRun;
+      return this.upgradesRun;
     },
     waitRun(key: RunKey): Promise<void> {
       // Settled already (or nothing is running): resolve now instead of registering a waiter nobody
@@ -683,15 +775,16 @@ export const useAppStore = defineStore("app", {
       runWaiters[key] = [];
       for (const resolve of waiters) resolve();
     },
-    /** Re-armed by every push: one quiet half-minute of a dead job, not a slow one. */
+    /** Re-armed by every push: one quiet period of a dead job, not a slow one. */
     armWatchdog(key: RunKey) {
       clearTimeout(runWatchdogs[key]);
+      const ms = key === "upgrades" ? UPGRADES_SILENCE_MS : RUN_SILENCE_MS;
       runWatchdogs[key] = setTimeout(() => {
         this.failRun(key, { code: "E_INTERNAL", params: { detail: `${key} stopped reporting` }, retryable: true });
-      }, RUN_SILENCE_MS);
+      }, ms);
     },
     /** A `*://progress` push: counts and a phase only, never a result. */
-    applyRunProgress(key: RunKey, raw: VerifyProgress | DoctorProgress) {
+    applyRunProgress(key: RunKey, raw: VerifyProgress | DoctorProgress | UpgradesProgress) {
       const run = this.runOf(key);
       if (!run.running) return;
       if (typeof raw?.phase === "string" && raw.phase) run.phase = raw.phase;
@@ -699,10 +792,50 @@ export const useAppStore = defineStore("app", {
       run.total = numOr(raw?.total, run.total);
       run.findings = numOr(raw?.findings, run.findings);
       run.percent = typeof raw?.percent === "number" && Number.isFinite(raw.percent) ? raw.percent : null;
+      if ("currentRemote" in raw) {
+        run.currentRemote = typeof raw.currentRemote === "string" ? raw.currentRemote : "";
+      }
       this.armWatchdog(key);
+    },
+    /**
+     * Immediately patch `visibility` for one `(slug, targetId)` projection so switches and edges
+     * respond in 0ms, then coalesce background `verify()` to reconcile exact visibility states.
+     */
+    patchProjection(slug: string, targetId: string, outcome: { path: string; mode: string } | null) {
+      const rest = this.visibility.filter((r) => !(r.slug === slug && r.target_id === targetId));
+      if (outcome) {
+        rest.push({
+          slug,
+          target_id: targetId,
+          path: outcome.path,
+          mode: outcome.mode,
+          visibility: { state: "visible" },
+        });
+      }
+      this.visibility = rest;
+      if (this.verifyRun.running) {
+        verifyDirty = true;
+      }
+      clearTimeout(verifyDebounceTimer);
+      verifyDebounceTimer = window.setTimeout(() => {
+        verifyDebounceTimer = undefined;
+        void this.verify();
+      }, 350);
     },
     /** The rows are the result of 校验; nothing but this push replaces what is on screen. */
     finishVerify(raw: VerifyDone) {
+      if (verifyDirty) {
+        verifyDirty = false;
+        clearTimeout(verifyDebounceTimer);
+        verifyDebounceTimer = undefined;
+        this.settleRun(
+          "verify",
+          raw?.phase === "canceled" ? "canceled" : "done",
+          numOr(raw?.findings, this.verifyRun.findings),
+        );
+        void this.verify();
+        return;
+      }
       // A stopped pass only carries the rows it actually looked at, so those get merged in:
       // replacing the list would drop verdicts that are still correct and let the rail's 待处理
       // count fall to whatever this partial run happened to reach. A full pass replaces, because
@@ -724,6 +857,17 @@ export const useAppStore = defineStore("app", {
         this.doctor = { issues: report.issues, canceled };
       }
       this.settleRun("doctor", canceled ? "canceled" : "done", numOr(raw?.findings, this.doctorRun.findings));
+    },
+    finishUpgrades(raw: UpgradesDone) {
+      const canceled = raw?.phase === "canceled";
+      if (Array.isArray(raw?.candidates)) {
+        this.upgrades = raw.candidates;
+        this.upgradesLoaded = true;
+      }
+      if (!canceled) {
+        this.upgradesLastCheckedAt = Date.now();
+      }
+      this.settleRun("upgrades", canceled ? "canceled" : "done", numOr(raw?.findings, this.upgradesRun.findings));
     },
     settleRun(key: RunKey, kind: "done" | "canceled", findings: number) {
       const run = this.runOf(key);
@@ -747,6 +891,7 @@ export const useAppStore = defineStore("app", {
      * was clicked says so too, and the waiters settle because no further event is coming.
      */
     failRun(key: RunKey, error: unknown): void {
+      if (key === "verify") verifyDirty = false;
       const run = this.runOf(key);
       // A run this window does not consider live (an error that arrives after the terminal push, or
       // while nothing is running) must not put a ✗ on an idle control.
@@ -864,6 +1009,7 @@ export const useAppStore = defineStore("app", {
         // target grid after a scan, so the first finished pass has to land them here.
         void this.loadClients();
         void this.loadTargets();
+        void this.loadUnknownAgents();
         // 扫描完成后自动体检: the fresh inventory a just-finished scan wrote is exactly what a
         // check-up needs, so run one now when the setting is on. It is a job with its own `doctorRun`
         // state, so nothing here waits for it and the 体检 controls show it running exactly as if the
@@ -953,19 +1099,30 @@ export const useAppStore = defineStore("app", {
     /** Subscribe to the walk. Called once by the shell, since the rail and the pill outlive pages. */
     async watchScan() {
       if (scanWatching) return;
-      scanWatching = true;
-      await Promise.all([
-        onEvent<ScanProgress>("scan://progress", (payload) => this.applyProgress(payload)),
-        onEvent<unknown>("scan://hit", (payload) => this.applyHits(payload)),
-        // The two streamed jobs ride the same bus and the same lifetime: their pills live in the
-        // topbar and on pages that come and go, so nothing may subscribe them per view.
-        onEvent<VerifyProgress>("verify://progress", (payload) => this.applyRunProgress("verify", payload)),
-        onEvent<VerifyDone>("verify://done", (payload) => this.finishVerify(payload)),
-        onEvent<Msg>("verify://error", (payload) => this.failRun("verify", payload)),
-        onEvent<DoctorProgress>("doctor://progress", (payload) => this.applyRunProgress("doctor", payload)),
-        onEvent<DoctorDone>("doctor://done", (payload) => this.finishDoctor(payload)),
-        onEvent<Msg>("doctor://error", (payload) => this.failRun("doctor", payload)),
-      ]);
+      if (watchScanInFlight) return watchScanInFlight;
+      watchScanInFlight = (async () => {
+        try {
+          await Promise.all([
+            onEvent<ScanProgress>("scan://progress", (payload) => this.applyProgress(payload)),
+            onEvent<unknown>("scan://hit", (payload) => this.applyHits(payload)),
+            // The two streamed jobs ride the same bus and the same lifetime: their pills live in the
+            // topbar and on pages that come and go, so nothing may subscribe them per view.
+            onEvent<VerifyProgress>("verify://progress", (payload) => this.applyRunProgress("verify", payload)),
+            onEvent<VerifyDone>("verify://done", (payload) => this.finishVerify(payload)),
+            onEvent<Msg>("verify://error", (payload) => this.failRun("verify", payload)),
+            onEvent<DoctorProgress>("doctor://progress", (payload) => this.applyRunProgress("doctor", payload)),
+            onEvent<DoctorDone>("doctor://done", (payload) => this.finishDoctor(payload)),
+            onEvent<Msg>("doctor://error", (payload) => this.failRun("doctor", payload)),
+            onEvent<UpgradesProgress>("upgrades://progress", (payload) => this.applyRunProgress("upgrades", payload)),
+            onEvent<UpgradesDone>("upgrades://done", (payload) => this.finishUpgrades(payload)),
+            onEvent<Msg>("upgrades://error", (payload) => this.failRun("upgrades", payload)),
+          ]);
+          scanWatching = true;
+        } finally {
+          watchScanInFlight = null;
+        }
+      })();
+      return watchScanInFlight;
     },
     /**
      * The rail creeps inside a root on the UI clock. The backend reports roots, not a percentage, so
@@ -1012,16 +1169,27 @@ export const useAppStore = defineStore("app", {
       }
       return result;
     },
-    async loadUpgrades() {
-      this.busy = true;
+    async loadUpgradesCached() {
+      this.upgradesLoadingCached = true;
       try {
-        this.upgrades = await api.outdated();
+        this.upgrades = await api.outdatedCached();
         this.upgradesLoaded = true;
       } catch (e) {
         this.fail(e);
       } finally {
-        this.busy = false;
+        this.upgradesLoadingCached = false;
       }
+    },
+    async checkUpgrades(): Promise<void> {
+      await this.watchScan();
+      return this.startRun("upgrades", api.upgradesCheckStart);
+    },
+    async cancelUpgradesCheck(): Promise<void> {
+      return this.cancelRun("upgrades", api.upgradesCheckCancel);
+    },
+    async loadUpgrades() {
+      await this.loadUpgradesCached();
+      await this.checkUpgrades();
     },
     async upgrade(slugs: string[]) {
       this.busy = true;
@@ -1033,7 +1201,7 @@ export const useAppStore = defineStore("app", {
         // "0 upgraded, 3 conflicts" reads like a partial success; when nothing landed, say so.
         if (!upgraded && conflicts) this.toast("warn", messageFor("common.upgrade.alone", { n: conflicts }));
         else this.toast(conflicts ? "warn" : "ok", messageFor("common.upgrade.done", { ok: upgraded, conflicts }));
-        await this.loadUpgrades();
+        await this.loadUpgradesCached();
         await Promise.all([this.loadSkills(), this.verify()]);
       } catch (e) {
         this.fail(e);
@@ -1051,6 +1219,85 @@ export const useAppStore = defineStore("app", {
     },
     async cancelDoctor(): Promise<void> {
       return this.cancelRun("doctor", api.doctorCancel);
+    },
+    async addCustomAgent(input: CustomClientInput): Promise<ClientRow | null> {
+      this.busy = true;
+      try {
+        const created = await api.customClientAdd(input);
+        await Promise.all([this.loadClients(), this.loadTargets(), this.loadUnknownAgents()]);
+        this.selectedGraphNode = { type: "agent", id: created.id };
+        this.toast("ok", messageFor("agents.toastAdded", { name: created.display_name }));
+        return created;
+      } catch (e) {
+        this.fail(e);
+        return null;
+      } finally {
+        this.busy = false;
+      }
+    },
+    async updateCustomAgent(id: string, input: CustomClientInput): Promise<ClientRow | null> {
+      this.busy = true;
+      try {
+        const updated = await api.customClientUpdate(id, input);
+        await Promise.all([this.loadClients(), this.loadTargets(), this.loadUnknownAgents()]);
+        this.toast("ok", messageFor("agents.toastUpdated", { name: updated.display_name }));
+        return updated;
+      } catch (e) {
+        this.fail(e);
+        return null;
+      } finally {
+        this.busy = false;
+      }
+    },
+    async removeCustomAgent(id: string): Promise<boolean> {
+      this.busy = true;
+      try {
+        await api.customClientRemove(id);
+        if (this.selectedGraphNode?.type === "agent" && this.selectedGraphNode.id === id) {
+          this.selectedGraphNode = null;
+        }
+        await this.refreshAll();
+        this.toast("ok", messageFor("agents.toastRemoved"));
+        return true;
+      } catch (e) {
+        this.fail(e);
+        return false;
+      } finally {
+        this.busy = false;
+      }
+    },
+    async ignoreDetected(path: string) {
+      try {
+        await api.detectedSetState(path, "ignored");
+        await this.loadDetected();
+        this.toast("ok", messageFor("graph.toastIgnored"));
+      } catch (e) {
+        this.fail(e);
+      }
+    },
+    async restoreDetected(path: string) {
+      try {
+        await api.detectedSetState(path, "candidate");
+        await this.loadDetected();
+        this.toast("ok", messageFor("graph.toastRestored"));
+      } catch (e) {
+        this.fail(e);
+      }
+    },
+    async removeDetectedSafe(path: string) {
+      this.busy = true;
+      try {
+        const out = await api.detectedRemoveSafe(path);
+        await this.loadDetected();
+        const key = out.action === "unlinked" ? "graph.toastUnlinked" : "graph.toastTrashed";
+        this.toast("ok", messageFor(key));
+        return out;
+      } catch (e) {
+        this.fail(e);
+        return null;
+      } finally {
+        this.busy = false;
+      }
     },
   },
 });

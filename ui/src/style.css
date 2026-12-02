@@ -10,51 +10,67 @@
  * This is plain CSS: use /* … *​/ comments only. A "//" line here is swallowed by the minifier and
  * takes the token block that follows it down with it. */
 
-/* 默认：节气暖纸底 + 墨绿强调 */
+/* 默认：原生桌面系统色板（浅色默认 + 深色模式） */
 :root[data-theme="default"][data-color-mode="light"] {
   color-scheme: light;
-  --bg: #f3efe4;
-  --panel: #fbf7ee;
-  --raised: #ebe4d4;
-  --line: #e3dbcc;
-  --line-strong: #d3c9b8;
-  --text: #2a2924;
-  --dim: #5d574c;
-  --faint: #7a7368;
-  --on-text: #fbf7ee;
-  --good: #5c7a2e;
-  --warn: #8a6216;
-  --bad: #a8452f;
-  --accent: #2f5b48;
-  --accent-weak: rgba(47, 91, 72, 0.1);
-  --shadow: 0 12px 32px rgba(42, 41, 36, 0.12);
-  /* Hover lift for clickable cards — lighter than --shadow, which is for overlays. */
-  --lift: 0 1px 4px rgba(42, 41, 36, 0.06), 0 6px 18px -8px rgba(42, 41, 36, 0.18);
-  --scrim: rgba(243, 239, 228, 0.66);
-  /* Ring around the rail logo, in the rail colour, so the tile does not read as a pasted image. */
-  --logo-ring: rgba(42, 41, 36, 0.10);
+  --bg: #fbfbfd;
+  --panel: #f5f5f7;
+  --raised: #ffffff;
+  --sidebar-bg: #f5f5f7;
+  --inspector-bg: #f5f5f7;
+  --group-bg: #ffffff;
+  --fill-tertiary: rgba(120, 120, 128, 0.12);
+  --fill-quaternary: rgba(120, 120, 128, 0.08);
+  --line: rgba(60, 60, 67, 0.11);
+  --line-strong: rgba(60, 60, 67, 0.21);
+  --text: #1d1d1f;
+  --dim: #515154;
+  --faint: #86868b;
+  --on-text: #ffffff;
+  --good: #1b8a3b;
+  --good-fill: #34c759;
+  --warn: #b86600;
+  --warn-fill: #ff9500;
+  --bad: #d92d20;
+  --bad-fill: #ff3b30;
+  --accent: #007aff;
+  --accent-weak: rgba(0, 122, 255, 0.12);
+  --shadow: 0 20px 54px rgba(0, 0, 0, 0.14), 0 0 0 0.5px rgba(0, 0, 0, 0.10);
+  --lift: 0 1px 3px rgba(0, 0, 0, 0.05), 0 0 0 0.5px rgba(0, 0, 0, 0.09);
+  --popover-shadow: 0 12px 32px rgba(0, 0, 0, 0.14), 0 0 0 0.5px rgba(0, 0, 0, 0.10);
+  --scrim: rgba(0, 0, 0, 0.24);
+  --logo-ring: rgba(0, 0, 0, 0.09);
 }
 
 :root[data-theme="default"][data-color-mode="dark"] {
   color-scheme: dark;
-  --bg: #1a221c;
-  --panel: #222b24;
-  --raised: #2a342e;
-  --line: rgba(230, 238, 232, 0.09);
-  --line-strong: rgba(230, 238, 232, 0.18);
-  --text: #e6eee8;
-  --dim: #b6c4ba;
-  --faint: #9aab9f;
-  --on-text: #1a221c;
-  --good: #b2c77a;
-  --warn: #e3c08a;
-  --bad: #e0a090;
-  --accent: #7fb59a;
-  --accent-weak: rgba(127, 181, 154, 0.14);
-  --shadow: 0 12px 32px rgba(10, 14, 11, 0.5);
-  --lift: 0 1px 3px rgba(10, 14, 11, 0.35), 0 8px 20px -10px rgba(10, 14, 11, 0.6);
-  --scrim: rgba(26, 34, 28, 0.62);
-  --logo-ring: rgba(230, 238, 232, 0.10);
+  --bg: #18181a;
+  --panel: #222225;
+  --raised: #27272a;
+  --sidebar-bg: #222225;
+  --inspector-bg: #1e1e20;
+  --group-bg: #27272a;
+  --fill-tertiary: rgba(255, 255, 255, 0.10);
+  --fill-quaternary: rgba(255, 255, 255, 0.05);
+  --line: rgba(255, 255, 255, 0.10);
+  --line-strong: rgba(255, 255, 255, 0.20);
+  --text: #f5f5f7;
+  --dim: #aeaeb2;
+  --faint: #6e6e73;
+  --on-text: #ffffff;
+  --good: #4cd964;
+  --good-fill: #30d158;
+  --warn: #ffb340;
+  --warn-fill: #ff9f0a;
+  --bad: #ff6961;
+  --bad-fill: #ff453a;
+  --accent: #0a84ff;
+  --accent-weak: rgba(10, 132, 255, 0.18);
+  --shadow: 0 24px 64px rgba(0, 0, 0, 0.58), 0 0 0 0.5px rgba(255, 255, 255, 0.12);
+  --lift: 0 2px 6px rgba(0, 0, 0, 0.28), 0 0 0 0.5px rgba(255, 255, 255, 0.08);
+  --popover-shadow: 0 16px 36px rgba(0, 0, 0, 0.55), 0 0 0 0.5px rgba(255, 255, 255, 0.12);
+  --scrim: rgba(0, 0, 0, 0.45);
+  --logo-ring: rgba(255, 255, 255, 0.12);
 }
 
 /* 暮色：暖褐纸底 + 赭棕强调，深色为深橄榄 */
@@ -195,17 +211,37 @@
 :root {
   --radius: 10px;
   --radius-sm: 7px;
-  --font-sans: "Manrope", -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB",
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB",
     "Microsoft YaHei", system-ui, sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
-  --font-serif: "EB Garamond", "Songti SC", Georgia, serif;
-  /* One body-text measure for every page: window widths run past 1600px, and an uncapped lead
-     or summary turns into a single line the eye has to walk back along. `ch` tracks the font,
-     so 80 stays ~80 characters wherever it is applied. */
+  --font-mono: "SF Mono", "JetBrains Mono", ui-monospace, Menlo, monospace;
+  --font-serif: -apple-system, BlinkMacSystemFont, "SF Pro Display", "PingFang SC", sans-serif;
   --measure: 80ch;
+  --sidebar-bg: var(--panel);
+  --inspector-bg: var(--panel);
+  --group-bg: var(--raised);
+  --good-fill: var(--good);
+  --warn-fill: var(--warn);
+  --bad-fill: var(--bad);
+  --fill-tertiary: color-mix(in srgb, var(--text) 8%, transparent);
+  --fill-quaternary: color-mix(in srgb, var(--text) 5%, transparent);
+  --popover-shadow: var(--shadow);
   font-family: var(--font-sans);
-  font-size: 14px;
+  font-size: 13.5px;
   -webkit-font-smoothing: antialiased;
+}
+
+/* Windows 11 Fluent visual adaptation */
+:root[data-platform="windows"] {
+  --radius: 8px;
+  --radius-sm: 5px;
+  --font-sans: "Segoe UI Variable", "Segoe UI", "Microsoft YaHei UI", sans-serif;
+  --font-mono: "Cascadia Mono", Consolas, ui-monospace, monospace;
+  --font-serif: "Segoe UI Variable Display", "Segoe UI", "Microsoft YaHei UI", sans-serif;
+}
+:root[data-platform="windows"][data-theme="default"][data-color-mode="light"] {
+  --accent: #0067c0;
+  --accent-weak: rgba(0, 103, 192, 0.12);
 }
 
 * { box-sizing: border-box; }
@@ -272,8 +308,11 @@ a { color: var(--accent); }
   display: inline-flex; align-items: center; gap: 7px; height: 30px; padding: 0 11px;
   border-radius: var(--radius-sm); border: 1px solid var(--line-strong);
   font-size: 12.5px; font-weight: 500; white-space: nowrap;
+  transition: background 120ms var(--ease), border-color 120ms var(--ease), opacity 120ms var(--ease), transform 90ms var(--ease);
 }
 .btn:hover { background: var(--raised); }
+.btn:active:not(:disabled) { transform: scale(0.97); }
+.btn.is-busy:disabled { opacity: 0.78; cursor: progress; }
 .btn svg { width: 14px; height: 14px; stroke: currentColor; fill: none; stroke-width: 1.6; flex: none; }
 .btn.primary { background: var(--text); border-color: var(--text); color: var(--bg); }
 .btn.primary:hover { opacity: 0.88; }
@@ -386,6 +425,7 @@ a { color: var(--accent); }
 @media (prefers-reduced-motion: reduce) {
   .spin { animation: none; }
   .flow-in { animation: none; }
+  .btn:active:not(:disabled) { transform: none; }
 }
 
 .table { width: 100%; border-collapse: separate; border-spacing: 0; }
@@ -514,3 +554,84 @@ a { color: var(--accent); }
 @media (max-width: 1100px) {
   .split { grid-template-columns: 1fr; }
 }
+
+/* ---------- Native macOS / Fluent desktop primitives ---------- */
+.native-switch {
+  width: 34px; height: 20px; border-radius: 99px;
+  background: var(--fill-tertiary); position: relative; flex: none;
+  transition: background 180ms var(--ease);
+}
+.native-switch::after {
+  content: ""; position: absolute; top: 2px; left: 2px;
+  width: 16px; height: 16px; border-radius: 50%; background: #ffffff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.22);
+  transition: transform 180ms var(--ease);
+}
+.native-switch.on { background: var(--good-fill); }
+.native-switch.on::after { transform: translateX(14px); }
+.native-switch:disabled { opacity: 0.45; cursor: default; }
+
+.seg-control {
+  display: inline-flex; padding: 2px; border-radius: 7px;
+  background: var(--fill-tertiary); gap: 2px;
+}
+.seg-control button {
+  height: 24px; padding: 0 10px; border-radius: 5px;
+  font-size: 12px; font-weight: 500; color: var(--dim);
+  transition: background 140ms var(--ease), color 140ms var(--ease);
+}
+.seg-control button.active {
+  background: var(--group-bg); color: var(--text);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
+}
+
+.cat-pills { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.cat-pill {
+  height: 26px; padding: 0 11px; border-radius: 99px;
+  font-size: 12px; font-weight: 500;
+  background: var(--fill-quaternary); color: var(--dim);
+  transition: all 140ms var(--ease);
+}
+.cat-pill:hover { background: var(--fill-tertiary); color: var(--text); }
+.cat-pill.active { background: var(--accent); color: #ffffff; }
+
+.inset-group {
+  background: var(--group-bg); border-radius: var(--radius);
+  box-shadow: var(--lift); border: 0.5px solid var(--line);
+}
+.inset-row {
+  position: relative; padding: 9px 12px;
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+}
+.inset-row + .inset-row::before {
+  content: ""; position: absolute; top: 0; left: 12px; right: 12px;
+  height: 0.5px; background: var(--line);
+}
+
+.pop-menu {
+  position: absolute; right: 8px; top: calc(100% + 4px); width: 196px;
+  padding: 5px; border-radius: 9px; background: var(--group-bg);
+  box-shadow: var(--popover-shadow); border: 0.5px solid var(--line);
+  z-index: 40; display: flex; flex-direction: column; gap: 2px;
+}
+.pop-item {
+  width: 100%; padding: 6px 9px; border-radius: 5px;
+  font-size: 12.5px; text-align: left; color: var(--text);
+  display: flex; align-items: center; gap: 7px;
+}
+.pop-item:hover { background: var(--accent); color: #ffffff; }
+.pop-item.danger { color: var(--bad); }
+.pop-item.danger:hover { background: var(--bad-fill); color: #ffffff; }
+
+.btn.accent {
+  background: var(--accent); border-color: var(--accent); color: #ffffff;
+}
+.btn.accent:hover { opacity: 0.9; background: var(--accent); }
+.btn.tint {
+  background: var(--accent-weak); border-color: transparent; color: var(--accent);
+}
+.btn.tint:hover { background: color-mix(in srgb, var(--accent) 20%, transparent); }
+
+/* Windows modal alignment */
+:root[data-platform="windows"] .dialog { border-radius: 8px; }
+:root[data-platform="windows"] .overlay-foot .right { flex-direction: row-reverse; }

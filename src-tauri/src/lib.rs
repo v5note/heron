@@ -19,7 +19,10 @@ use tauri::Manager;
 
 use commands::*;
 use state::{AppState, TaskFlags};
-use tasks::checks::{doctor_cancel, doctor_start, verify_cancel, verify_start};
+use tasks::checks::{
+    doctor_cancel, doctor_start, upgrades_check_cancel, upgrades_check_start, verify_cancel,
+    verify_start,
+};
 use tasks::scan::{scan, scan_cancel};
 use tray::{show_main, tray_install};
 
@@ -63,12 +66,20 @@ pub fn run() {
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             None,
         ))
+        .setup(|_app| {
+            #[cfg(target_os = "windows")]
+            if let Some(win) = _app.get_webview_window("main") {
+                let _ = win.set_decorations(false);
+            }
+            Ok(())
+        })
         .manage(AppState {
             ctx: Mutex::new(ctx),
             home,
             scan: TaskFlags::default(),
             verify: TaskFlags::default(),
             doctor: TaskFlags::default(),
+            upgrades: TaskFlags::default(),
             tray: Mutex::new(None),
             tray_up: Arc::new(AtomicBool::new(false)),
         })
@@ -89,7 +100,11 @@ pub fn run() {
             skill_remove,
             verify_start,
             verify_cancel,
+            visibility_cached,
+            outdated_cached,
             outdated_list,
+            upgrades_check_start,
+            upgrades_check_cancel,
             upgrade_skills,
             rollback_skill,
             doctor_start,
@@ -112,12 +127,24 @@ pub fn run() {
             conflict_payload_cmd,
             diff_skill_cmd,
             resolve_conflict,
-            native_scan_status,
-            native_scan_plan,
             star_get,
             star_now,
             star_snooze,
             star_dismiss,
+            unknown_agents_discover,
+            custom_client_add,
+            custom_client_update,
+            custom_client_remove,
+            detected_preview,
+            detected_set_state,
+            detected_remove_safe,
+            open_app_dir,
+            open_dir,
+            trash_list,
+            trash_empty,
+            trash_restore,
+            trash_delete,
+            trash_preview,
             tray_install,
         ])
         .on_window_event(|window, event| {

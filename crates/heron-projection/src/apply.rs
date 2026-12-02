@@ -6,6 +6,7 @@
 
 use std::path::{Path, PathBuf};
 
+use heron_core::hash::{ProjectionMarker, PROJECTION_MARKER_FILE};
 use heron_core::{ErrorCode, Hash, ProjectionMode};
 use heron_platform::link::{self, LinkKind, LinkOutcome};
 
@@ -118,11 +119,18 @@ pub fn apply_plan(plan: &ProjectPlan) -> Result<Vec<AppliedProjection>> {
             }
             PlanAction::CopyTree { from, to, hash } => {
                 copy_tree_atomic(from, to)?;
+                let slug = file_name(from)
+                    .or_else(|_| file_name(to))
+                    .unwrap_or_else(|_| "skill".to_owned());
+                let effective_hash = hash
+                    .clone()
+                    .or_else(|| heron_scan::fingerprint::fingerprint_default(from).ok());
+                write_projection_marker(to, &slug, effective_hash.as_ref(), ProjectionMode::Copy)?;
                 applied.push(AppliedProjection {
                     path: to.clone(),
                     mode: ProjectionMode::Copy,
                     inode_kind: "dir".to_owned(),
-                    content_hash: hash.clone(),
+                    content_hash: effective_hash,
                 });
             }
             PlanAction::WritePointer { path, real } => {
@@ -272,6 +280,31 @@ fn copy_dir_recursive(from: &Path, to: &Path) -> Result<()> {
     Ok(())
 }
 
+fn write_projection_marker(
+    dir: &Path,
+    slug: &str,
+    source_hash: Option<&Hash>,
+    mode: ProjectionMode,
+) -> Result<()> {
+    let mode_str = match mode {
+        ProjectionMode::Copy => "copy",
+        ProjectionMode::Symlink => "symlink",
+        ProjectionMode::Junction => "junction",
+        ProjectionMode::Pointer => "pointer",
+    };
+    let marker = ProjectionMarker {
+        managed_by: "heron".to_owned(),
+        slug: slug.to_owned(),
+        source_hash: source_hash.map(|h| h.to_string()),
+        mode: mode_str.to_owned(),
+    };
+    let bytes = marker
+        .to_json_pretty()
+        .map_err(|e| ErrorCode::Internal.msg().with("detail", e.to_string()))?;
+    heron_platform::atomic::write_atomic(&dir.join(PROJECTION_MARKER_FILE), &bytes)?;
+    Ok(())
+}
+
 fn write_pointer(path: &Path, real: &Path) -> Result<()> {
     std::fs::create_dir_all(path).map_err(|e| {
         ErrorCode::Permission
@@ -340,14 +373,25 @@ mod tests {
         let applied = apply_plan(&plan).unwrap();
         assert_eq!(applied[0].inode_kind, "dir");
         assert!(req.dest.join("references/a.md").is_file());
+        let marker_bytes = std::fs::read(req.dest.join(PROJECTION_MARKER_FILE)).unwrap();
+        let marker = ProjectionMarker::parse(&marker_bytes).unwrap();
+        assert_eq!(marker.managed_by, "heron");
+        assert_eq!(marker.mode, "copy");
         assert!(
             !req.dest.join(".wechat-mp.heron-tmp").exists(),
             "temp dir is swapped in"
         );
 
+        let src_hash = heron_scan::fingerprint_dir(&req.source, &Default::default())
+            .unwrap()
+            .hash;
         let hash = heron_scan::fingerprint_dir(&req.dest, &Default::default())
             .unwrap()
             .hash;
+        assert_eq!(
+            hash, src_hash,
+            "projection marker must not alter content fingerprint"
+        );
         remove_projection(&req.dest, ProjectionMode::Copy, Some(&hash)).unwrap();
         assert!(!req.dest.exists());
         assert!(req.source.join("SKILL.md").is_file());

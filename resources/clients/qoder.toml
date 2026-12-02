@@ -13,7 +13,6 @@ rescan = "session"
 verified_at = "2026-11-23"
 verified_by = "doc"
 
-# No [native_scan] section: injection was never researched for this client.
 [detect]
 dirs = ["~/.qoder"]
 apps = ["Qoder.app"]

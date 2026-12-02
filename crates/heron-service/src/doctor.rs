@@ -282,12 +282,12 @@ mod tests {
                             global_commands: vec![],
                             project_commands: vec![],
                             priority: 10,
-                            native_scan: None,
                             verified_at: None,
                             verified_by: None,
                             detected: Some(1),
                             detected_at: None,
                             detect_evidence: vec![],
+                            is_custom: false,
                         },
                     )?;
                     target::upsert(

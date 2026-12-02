@@ -13,7 +13,6 @@ pub struct ClientRow {
     pub global_commands: Vec<String>,
     pub project_commands: Vec<String>,
     pub priority: i64,
-    pub native_scan: Option<String>,
     pub verified_at: Option<String>,
     pub verified_by: Option<String>,
     /// Tri-state presence verdict from the last scan: `None` = never detected, `Some(0)` = not on
@@ -23,6 +22,9 @@ pub struct ClientRow {
     pub detected_at: Option<String>,
     /// Which signal matched, e.g. `dir:~/.claude`. Shown in the UI to make a misjudgement debuggable.
     pub detect_evidence: Vec<String>,
+    /// True when registered manually (or via unknown-agent onboarding) rather than built-in TOML.
+    #[serde(default)]
+    pub is_custom: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

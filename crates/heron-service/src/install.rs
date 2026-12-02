@@ -616,14 +616,13 @@ pub fn install(ctx: &mut Ctx, req: &InstallRequest) -> Result<InstallReport> {
         whole_repo,
         &skill_dir,
     )
-    .map_err(|err| {
+    .inspect_err(|_| {
         // The directory is already in the store while none of the steps below is atomic. An entry
         // the index has never heard of is invisible to `outdated()` and blocks the next install on
         // `dest.exists()` with no row to upgrade, so a failure has to take it back out. A batch
         // makes this worth doing properly: one bad row used to poison the repository for every
         // later `--all` of the same source.
         let _ = std::fs::remove_dir_all(&dest);
-        err
     })?;
 
     Ok(InstallReport {
@@ -636,6 +635,7 @@ pub fn install(ctx: &mut Ctx, req: &InstallRequest) -> Result<InstallReport> {
 }
 
 /// Book an extracted checkout: the local repository with its upstream baseline, then the index row.
+#[allow(clippy::too_many_arguments)]
 fn register(
     ctx: &mut Ctx,
     dest: &Path,

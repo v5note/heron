@@ -6,9 +6,11 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type {
-  AdoptPlan, ClientRow, ConflictPayload, DetectedMeta, DetectedRow, DiffReport, DiscoveredProject, Drift, FavoriteRow, InstallPlan,
-  InstallPreview, LockFile, MarketInfo, MarketItem, NativeScanStatus, ProjectSkill, ProxyConfig, RemoveOutcome, RemovePlan, ScanReport, SkillRow,
-  StarPrompt, TargetRow, UpgradeCandidate, UpgradeOutcome,
+  AdoptPlan, AppPaths, ClientRow, ConflictPayload, CustomClientInput, DetectedMeta, DetectedPreview,
+  DetectedRow, DiffReport, DiscoveredProject, Drift, FavoriteRow, InstallPlan, InstallPreview,
+  LockFile, MarketInfo, MarketItem, ProjectSkill, ProxyConfig,
+  RemoveDetectedOutcome, RemoveOutcome, RemovePlan, ScanReport, SkillRow, StarPrompt,
+  TargetRow, TrashEntry, TrashPreview, UnknownAgentCandidate, UpgradeCandidate, UpgradeOutcome, VisibilityReport,
 } from "./types";
 
 export interface AppError {
@@ -78,7 +80,7 @@ async function call<T>(command: string, args?: Record<string, unknown>): Promise
 
 export const api = {
   preflight: () =>
-    call<{ git: { version: string } | null; platform: string; home: string }>("preflight"),
+    call<{ git: { version: string } | null; platform: string; home: string; paths?: AppPaths }>("preflight"),
   scan: (roots?: string[]) => call<ScanReport>("scan", { roots: roots ?? null }),
   /**
    * Stops the walk `scan` started. `scan` returns as soon as the walk is running, so this is the
@@ -125,7 +127,14 @@ export const api = {
   verifyStart: () => call<StartAck>("verify_start"),
   /** Asks for that check to stop; as with `scanCancel`, the run ends on its terminal event. */
   verifyCancel: () => call<CancelAck>("verify_cancel"),
+  /** Last cached visibility verdicts from SQLite, returned immediately without disk probing. */
+  visibilityCached: () => call<VisibilityReport[]>("visibility_cached"),
+  /** Local-only outdated check against existing bare caches (no network I/O). */
+  outdatedCached: () => call<UpgradeCandidate[]>("outdated_cached"),
   outdated: () => call<UpgradeCandidate[]>("outdated_list"),
+  /** Starts the background upstream upgrade check; results stream over `upgrades://*` events. */
+  upgradesCheckStart: () => call<StartAck>("upgrades_check_start"),
+  upgradesCheckCancel: () => call<CancelAck>("upgrades_check_cancel"),
   upgrade: (slugs: string[], dryRun: boolean, keepLocal: boolean) =>
     call<UpgradeOutcome[]>("upgrade_skills", { slugs, dryRun, keepLocal }),
   rollback: (slug: string, to: string) => call<void>("rollback_skill", { slug, to }),
@@ -181,8 +190,6 @@ export const api = {
   conflict: (slug: string) => call<ConflictPayload>("conflict_payload_cmd", { slug }),
   resolve: (slug: string, resolutions: [string, string][]) =>
     call<UpgradeOutcome>("resolve_conflict", { slug, resolutions }),
-  nativeScanStatus: () => call<NativeScanStatus[]>("native_scan_status"),
-  nativeScanPlan: (client: string) => call<{ client: string; config_path: string; diff: string }>("native_scan_plan", { client }),
   /**
    * GitHub star prompt: the state (`gh` credential usability + last answer) is one read per boot.
    * Starring goes through the backend, which rides the user's own `gh` CLI login — the same
@@ -192,6 +199,23 @@ export const api = {
   starNow: () => call<void>("star_now"),
   starSnooze: () => call<void>("star_snooze"),
   starDismiss: () => call<void>("star_dismiss"),
+  /** Discover unrecognized dot-directories under home holding skills not yet managed. */
+  unknownAgentsDiscover: () => call<UnknownAgentCandidate[]>("unknown_agents_discover"),
+  customClientAdd: (input: CustomClientInput) => call<ClientRow>("custom_client_add", { input }),
+  customClientUpdate: (id: string, input: CustomClientInput) =>
+    call<ClientRow>("custom_client_update", { id, input }),
+  customClientRemove: (id: string) => call<void>("custom_client_remove", { id }),
+  detectedPreview: (path: string) => call<DetectedPreview>("detected_preview", { path }),
+  detectedSetState: (path: string, adoptState: "candidate" | "ignored") =>
+    call<void>("detected_set_state", { path, adoptState }),
+  detectedRemoveSafe: (path: string) => call<RemoveDetectedOutcome>("detected_remove_safe", { path }),
+  openAppDir: (key: keyof AppPaths) => call<void>("open_app_dir", { key }),
+  openDir: (path: string) => call<void>("open_dir", { path }),
+  trashList: () => call<TrashEntry[]>("trash_list"),
+  trashEmpty: () => call<number>("trash_empty"),
+  trashRestore: (trashId: string) => call<SkillRow>("trash_restore", { trashId }),
+  trashDelete: (trashId: string) => call<void>("trash_delete", { trashId }),
+  trashPreview: (trashId: string) => call<TrashPreview>("trash_preview", { trashId }),
   /** (Re)build the tray icon's menu. Calling it again with new labels replaces the menu in place. */
   trayInstall: (items: TrayItem[]) => call<null>("tray_install", { items }),
 };

@@ -26,7 +26,10 @@ DEFAULT_DARWIN = "darwin-aarch64"
 PLATFORM_SUFFIXES = (
     (".app.tar.gz", "darwin"),
     (".nsis.zip", "windows-x86_64"),
+    # Tauri 2 (v1Compatible) ships the AppImage itself as the updater payload —
+    # AppImage is already compressed, so no extra tar.gz layer.
     (".appimage.tar.gz", "linux-x86_64"),
+    (".appimage", "linux-x86_64"),
 )
 
 

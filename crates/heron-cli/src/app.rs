@@ -686,6 +686,7 @@ fn cmd_targets(ctx: &Ctx, json: bool) -> Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn cmd_install(
     ctx: &mut Ctx,
     input: String,

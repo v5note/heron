@@ -470,10 +470,15 @@ const noResult = computed(() => hasTerm.value && flat.value.length === 0 && !mar
   border-radius: var(--radius, 10px); overflow: hidden;
   box-shadow: 0 18px 50px rgba(0, 0, 0, 0.28);
 }
-.palette-input { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-bottom: 1px solid var(--line); }
+.palette-input { display: flex; align-items: center; gap: 10px; padding: 13px 16px; border-bottom: 1px solid var(--line); }
 .p-icon { stroke: currentColor; fill: none; stroke-width: 1.6; color: var(--dim); flex: none; }
-.palette-input input { flex: 1; min-width: 0; border: 0; background: transparent; color: var(--text); font-size: 15px; outline: none; }
-.palette-input input::placeholder { color: var(--faint); }
+.palette-input input {
+  flex: 1; min-width: 0; height: auto; padding: 0; border: 0; border-radius: 0;
+  background: transparent; color: var(--text); outline: none;
+  font-family: var(--font-sans); font-size: 14.5px; font-weight: 500;
+  line-height: 1.4; letter-spacing: -0.01em; -webkit-font-smoothing: antialiased;
+}
+.palette-input input::placeholder { color: var(--faint); font-weight: 400; }
 .p-spinner {
   width: 14px; height: 14px; flex: none; border-radius: 50%;
   border: 2px solid var(--line); border-top-color: var(--accent); animation: p-spin 0.7s linear infinite;
@@ -481,21 +486,24 @@ const noResult = computed(() => hasTerm.value && flat.value.length === 0 && !mar
 @keyframes p-spin { to { transform: rotate(360deg); } }
 
 .palette-list { flex: 1; min-height: 0; overflow: auto; padding: 6px 0; }
-.p-hint { margin: 0; padding: 18px 16px; color: var(--dim); font-size: 13px; }
+.p-hint { margin: 0; padding: 20px 16px; color: var(--dim); font-size: 12.5px; line-height: 1.5; }
 .p-group { padding: 4px 0; }
-.p-group + .p-group { border-top: 1px solid var(--line); margin-top: 4px; }
-.p-group-label { padding: 6px 14px 4px; font-size: 11px; font-weight: 600; color: var(--faint); letter-spacing: 0.02em; }
+.p-group + .p-group { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 6px; }
+.p-group-label { padding: 6px 16px 5px; font-size: 11px; font-weight: 600; color: var(--faint); letter-spacing: 0.03em; }
 .p-row {
-  display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; cursor: pointer;
-  padding: 7px 14px; color: var(--text); border-radius: 0;
+  display: flex; align-items: center; gap: 10px; width: calc(100% - 12px);
+  margin: 1px 6px; padding: 8px 10px; border-radius: 8px;
+  text-align: left; cursor: pointer; color: var(--text);
+  transition: background 120ms var(--ease);
 }
-.p-row:hover, .p-row.is-active { background: var(--raised); }
-.p-row.is-active { box-shadow: inset 2px 0 0 var(--accent); }
+.p-row:hover { background: var(--raised); }
+.p-row.is-active { background: var(--accent-weak); box-shadow: none; }
+.p-row.is-active .p-row-icon { color: var(--accent); }
 .p-row-icon { stroke: currentColor; fill: none; stroke-width: 1.6; color: var(--dim); flex: none; }
-.p-row-main { display: flex; flex-direction: column; min-width: 0; flex: 1; }
-.p-row-title { font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.p-row-sub { font-size: 11.5px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.p-row-i { font-family: var(--font-mono); font-size: 11px; color: var(--faint); flex: none; }
+.p-row-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.p-row-title { font-size: 13px; font-weight: 600; line-height: 1.35; letter-spacing: -0.005em; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.p-row-sub { font-size: 11.5px; font-weight: 400; line-height: 1.4; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.p-row-i { font-family: var(--font-mono); font-size: 11px; color: var(--faint); flex: none; padding-right: 2px; }
 .p-install {
   display: inline-flex; align-items: center; justify-content: center; flex: none;
   width: 24px; height: 24px; padding: 0; border-radius: 6px;
@@ -508,7 +516,7 @@ const noResult = computed(() => hasTerm.value && flat.value.length === 0 && !mar
 .p-install.is-done { color: var(--good, var(--accent)); }
 
 .palette-foot {
-  display: flex; gap: 16px; padding: 8px 14px; border-top: 1px solid var(--line);
+  display: flex; align-items: center; gap: 16px; padding: 9px 16px; border-top: 1px solid var(--line);
   font-size: 11.5px; color: var(--dim);
 }
 .palette-foot kbd {

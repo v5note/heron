@@ -12,6 +12,11 @@
     "autostart:default",
     "core:menu:allow-new",
     "core:menu:allow-set-as-app-menu",
-    "core:menu:allow-set-as-window-menu"
+    "core:menu:allow-set-as-window-menu",
+    "core:window:allow-start-dragging",
+    "core:window:allow-minimize",
+    "core:window:allow-toggle-maximize",
+    "core:window:allow-close",
+    "core:window:allow-is-maximized"
   ]
 }

@@ -163,6 +163,48 @@ pub struct TrashEntry {
     pub slug: String,
     /// Full path on disk.
     pub path: String,
+    /// Optional description parsed from `SKILL.md` frontmatter.
+    pub description: Option<String>,
+    /// ISO-8601 UTC timestamp parsed from `<slug>-<stamp>` directory name, if present.
+    pub deleted_at: Option<String>,
+    /// `true` when an active skill with the same slug (case-insensitive) or store directory already exists.
+    pub conflict: bool,
+}
+
+/// Preview payload for a parked trash entry's `SKILL.md`.
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrashPreview {
+    pub content: String,
+    pub truncated: bool,
+}
+
+fn resolve_trash_dir(ctx: &Ctx, trash_id: &str) -> Result<PathBuf> {
+    let mut comps = std::path::Path::new(trash_id).components();
+    if !matches!(comps.next(), Some(std::path::Component::Normal(_))) || comps.next().is_some() {
+        return Err(ErrorCode::NotManaged
+            .msg()
+            .with("slug", trash_id.to_owned())
+            .into());
+    }
+    Ok(ctx.dirs.trash().join(trash_id))
+}
+
+fn parse_deleted_at(id: &str) -> Option<String> {
+    let idx = id.rfind("-20")?;
+    let s = &id[idx + 1..];
+    let b = s.as_bytes();
+    if b.len() >= 19
+        && b[4] == b'-'
+        && b[7] == b'-'
+        && b[10] == b'T'
+        && b[13] == b'-'
+        && b[16] == b'-'
+    {
+        Some(format!("{}:{}:{}Z", &s[..13], &s[14..16], &s[17..19]))
+    } else {
+        None
+    }
 }
 
 /// List every skill directory parked in `dirs.trash()`.
@@ -195,19 +237,31 @@ pub fn list_trash(ctx: &Ctx) -> Result<Vec<TrashEntry>> {
         }
         let id = entry.file_name().to_string_lossy().to_string();
         let slug = infer_trashed_slug(&path, &id);
+        let (_, desc) = read_meta(&path, &slug);
+        let description = (!desc.is_empty()).then_some(desc);
+        let deleted_at = parse_deleted_at(&id);
+        let conflict =
+            skill::get_ci(ctx.db.conn(), &slug)?.is_some() || ctx.skill_path(&slug).exists();
         entries.push(TrashEntry {
             id,
             slug,
             path: path.to_string_lossy().to_string(),
+            description,
+            deleted_at,
+            conflict,
         });
     }
-    entries.sort_by(|a, b| a.id.cmp(&b.id));
+    entries.sort_by(|a, b| {
+        b.deleted_at
+            .cmp(&a.deleted_at)
+            .then_with(|| b.id.cmp(&a.id))
+    });
     Ok(entries)
 }
 
 /// Restore a trashed skill directory back into the store and re-register its index row.
 pub fn restore(ctx: &mut Ctx, trash_id: &str) -> Result<SkillRow> {
-    let trash_dir = ctx.dirs.trash().join(trash_id);
+    let trash_dir = resolve_trash_dir(ctx, trash_id)?;
     if !trash_dir.is_dir() {
         return Err(ErrorCode::NotManaged
             .msg()
@@ -268,6 +322,83 @@ pub fn restore(ctx: &mut Ctx, trash_id: &str) -> Result<SkillRow> {
         Ok(())
     })?;
     Ok(row)
+}
+
+/// Permanently remove a single parked directory from `dirs.trash()`.
+pub fn delete_trash_entry(ctx: &mut Ctx, trash_id: &str) -> Result<()> {
+    let trash_dir = resolve_trash_dir(ctx, trash_id)?;
+    if !trash_dir.is_dir() {
+        return Err(ErrorCode::NotManaged
+            .msg()
+            .with("slug", trash_id.to_owned())
+            .into());
+    }
+    let slug = infer_trashed_slug(&trash_dir, trash_id);
+    heron_platform::link::remove_dir(&trash_dir)?;
+    ctx.db.write(|tx| {
+        let ev = event::record(
+            tx,
+            ctx.actor,
+            "trash_delete",
+            Some(&slug),
+            Some(&trash_dir.to_string_lossy()),
+            false,
+        )?;
+        event::finish(tx, ev, false)?;
+        Ok(())
+    })?;
+    Ok(())
+}
+
+/// Read the `SKILL.md` preview (up to 64 KiB) of a parked trash entry.
+pub fn read_trash_preview(ctx: &Ctx, trash_id: &str) -> Result<TrashPreview> {
+    const MAX_PREVIEW_BYTES: usize = 64 * 1024;
+    let trash_dir = resolve_trash_dir(ctx, trash_id)?;
+    if !trash_dir.is_dir() {
+        return Err(ErrorCode::NotManaged
+            .msg()
+            .with("slug", trash_id.to_owned())
+            .into());
+    }
+    let skill_md = ["SKILL.md", "skill.md"]
+        .into_iter()
+        .map(|name| trash_dir.join(name))
+        .find(|p| p.is_file());
+    let Some(path) = skill_md else {
+        return Ok(TrashPreview {
+            content: String::new(),
+            truncated: false,
+        });
+    };
+    let file = std::fs::File::open(&path).map_err(|e| {
+        HeronError::from(
+            ErrorCode::Permission
+                .msg()
+                .with("path", path.display().to_string())
+                .with("detail", e.to_string()),
+        )
+    })?;
+    let mut buf = Vec::new();
+    std::io::Read::read_to_end(
+        &mut std::io::Read::take(file, (MAX_PREVIEW_BYTES + 1) as u64),
+        &mut buf,
+    )
+    .map_err(|e| {
+        HeronError::from(
+            ErrorCode::Permission
+                .msg()
+                .with("path", path.display().to_string())
+                .with("detail", e.to_string()),
+        )
+    })?;
+    let truncated = buf.len() > MAX_PREVIEW_BYTES;
+    if truncated {
+        buf.truncate(MAX_PREVIEW_BYTES);
+    }
+    Ok(TrashPreview {
+        content: String::from_utf8_lossy(&buf).into_owned(),
+        truncated,
+    })
 }
 
 /// Permanently remove every directory parked in `dirs.trash()`. Returns the count removed.

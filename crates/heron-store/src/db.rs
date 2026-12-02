@@ -29,6 +29,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0006_skill_subpath",
         include_str!("migrations/0006_skill_subpath.sql"),
     ),
+    (
+        "0007_custom_clients",
+        include_str!("migrations/0007_custom_clients.sql"),
+    ),
 ];
 
 pub const SCHEMA_VERSION: i64 = MIGRATIONS.len() as i64;

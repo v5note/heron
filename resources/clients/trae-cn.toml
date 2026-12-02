@@ -22,7 +22,7 @@ verified_by = "probe"
 
 # No `global_commands`: `.trae-cn/commands` exists in the bundle, but whether Trae CN consumes it as
 # skills (the D9 takeover claude gets) was never tested, and a wrong guess would import files the
-# client ignores. No [native_scan] section either: injection is unresearched for this build.
+# client ignores.
 [detect]
 # `dirs` are literal apart from a leading `~`, and `apps` are joined onto /Applications by exact
 # name — which is what keeps the two Trae entries apart: "Trae CN.app" never matches "Trae.app", and

@@ -38,6 +38,7 @@ pub(crate) struct AppState {
     pub(crate) scan: TaskFlags,
     pub(crate) verify: TaskFlags,
     pub(crate) doctor: TaskFlags,
+    pub(crate) upgrades: TaskFlags,
     /// Status-item icon kept alive for the lifetime of the app; dropping it removes the tray icon.
     pub(crate) tray: Mutex<Option<TrayIcon>>,
     /// Atomic mirror of whether a tray icon exists, read by `on_window_event` on the main thread

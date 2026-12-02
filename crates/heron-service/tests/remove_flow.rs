@@ -233,16 +233,79 @@ fn trash_can_be_listed_restored_and_emptied() {
 
     let entries = remove::list_trash(&ctx).unwrap();
     assert_eq!(entries.len(), 2);
+    assert!(entries
+        .iter()
+        .all(|e| e.description.as_deref() == Some("test")));
+    assert!(entries.iter().all(|e| e.deleted_at.is_some()));
+    assert!(entries.iter().all(|e| !e.conflict));
+
+    // Preview one entry before restoring.
+    let target = entries
+        .iter()
+        .find(|e| e.slug == "wechat-mp")
+        .unwrap()
+        .clone();
+    let preview = remove::read_trash_preview(&ctx, &target.id).unwrap();
+    assert!(preview.content.contains("name: wechat-mp"));
+    assert!(!preview.truncated);
 
     // Restore one back into the library.
-    let target = entries.iter().find(|e| e.slug == "wechat-mp").unwrap();
     let restored = remove::restore(&mut ctx, &target.id).unwrap();
     assert_eq!(restored.slug, "wechat-mp");
     assert!(ctx.skill_path("wechat-mp").join("SKILL.md").is_file());
     assert!(skill::get(ctx.db.conn(), "wechat-mp").unwrap().is_some());
     assert_eq!(remove::list_trash(&ctx).unwrap().len(), 1);
 
-    // Empty the remainder.
+    // Delete the remaining entry individually.
+    let remaining = remove::list_trash(&ctx).unwrap().pop().unwrap();
+    remove::delete_trash_entry(&mut ctx, &remaining.id).unwrap();
+    assert!(remove::list_trash(&ctx).unwrap().is_empty());
+}
+
+#[test]
+fn trash_rejects_path_traversal_and_flags_conflicts() {
+    let env = Env::new();
+    write_skill(&env.home.join(".agents/skills/wechat-mp"), "wechat-mp");
+    let mut ctx = env.ctx();
+    scan::run(&mut ctx, &env.home, &ScanRequest::default()).unwrap();
+
+    // Adopt and remove once so a parked copy sits in trash.
+    let row = candidate(&ctx, "wechat-mp");
+    let plan = adopt::plan(&ctx, &row).unwrap();
+    adopt::execute(&mut ctx, &plan, AdoptPlacement::KeepOriginal).unwrap();
+    let rm = remove::plan(&ctx, "wechat-mp").unwrap();
+    remove::apply(&mut ctx, &rm).unwrap();
+
+    // Re-create a conflicting skill in the store.
+    write_skill(&ctx.skill_path("wechat-mp"), "wechat-mp");
+    let entries = remove::list_trash(&ctx).unwrap();
+    assert_eq!(entries.len(), 1);
+    assert!(entries[0].conflict);
+    assert_eq!(
+        remove::restore(&mut ctx, &entries[0].id)
+            .unwrap_err()
+            .code(),
+        "E_SLUG_CONFLICT"
+    );
+
+    // Path traversal ids must be rejected cleanly.
+    for bad_id in ["", ".", "..", "../escape", "a/b"] {
+        assert_eq!(
+            remove::restore(&mut ctx, bad_id).unwrap_err().code(),
+            "E_NOT_MANAGED"
+        );
+        assert_eq!(
+            remove::delete_trash_entry(&mut ctx, bad_id)
+                .unwrap_err()
+                .code(),
+            "E_NOT_MANAGED"
+        );
+        assert_eq!(
+            remove::read_trash_preview(&ctx, bad_id).unwrap_err().code(),
+            "E_NOT_MANAGED"
+        );
+    }
+
     let emptied = remove::empty_trash(&mut ctx).unwrap();
     assert_eq!(emptied, 1);
     assert!(remove::list_trash(&ctx).unwrap().is_empty());
