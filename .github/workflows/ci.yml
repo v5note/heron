@@ -101,9 +101,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Build both Apple Silicon and Intel macOS bundles on a single macos-latest runner so
+          # Build both Apple Silicon and Intel macOS bundles on a single macOS runner so
           # scarce macOS runner capacity never drops one architecture while publishing the other.
-          - os: macos-latest
+          # Pin macos-15 instead of macos-latest: the hot `latest` pool repeatedly cancelled
+          # this job after ~15 minutes of queueing with zero steps (v0.2.0, 3 attempts).
+          - os: macos-15
             platform: darwin
             targets: "aarch64-apple-darwin,x86_64-apple-darwin"
             experimental: true
