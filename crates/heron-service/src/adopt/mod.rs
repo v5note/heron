@@ -644,8 +644,7 @@ pub(super) fn record_upstream(
 /// Plan a batch of candidate paths using a single shared dedup hash of the store.
 pub fn plan_paths(ctx: &Ctx, paths: &[String]) -> Result<Vec<AdoptPlan>> {
     let rows = detected::list_by_state(ctx.db.conn(), "candidate")?;
-    let by_path: HashMap<&str, &DetectedRow> =
-        rows.iter().map(|r| (r.path.as_str(), r)).collect();
+    let by_path: HashMap<&str, &DetectedRow> = rows.iter().map(|r| (r.path.as_str(), r)).collect();
     let matched: Vec<&DetectedRow> = paths
         .iter()
         .filter_map(|p| by_path.get(p.as_str()).copied())

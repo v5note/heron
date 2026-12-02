@@ -50,8 +50,7 @@ pub fn verify(ctx: &mut Ctx, slug: Option<&str>) -> Result<Vec<VerifyReport>> {
 pub fn cached(ctx: &Ctx) -> Result<Vec<VerifyReport>> {
     let rows = projection::list_all(ctx.db.conn())?;
     let prev = visibility::list(ctx.db.conn())?;
-    let by_proj: HashMap<i64, &VisibilityRow> =
-        prev.iter().map(|v| (v.projection_id, v)).collect();
+    let by_proj: HashMap<i64, &VisibilityRow> = prev.iter().map(|v| (v.projection_id, v)).collect();
 
     Ok(rows
         .into_iter()

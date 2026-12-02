@@ -183,8 +183,9 @@ pub(crate) async fn project_skill(
             return Ok(serde_json::json!({ "plan": plan }));
         }
         let outcome = heron_service::project::apply(ctx, &request, &plan, &projection)?;
-        serde_json::to_value(&outcome)
-            .map_err(|e| heron_core::HeronError::from(Msg::new("E_INTERNAL").with("detail", e.to_string())))
+        serde_json::to_value(&outcome).map_err(|e| {
+            heron_core::HeronError::from(Msg::new("E_INTERNAL").with("detail", e.to_string()))
+        })
     })
     .await
 }
@@ -245,7 +246,10 @@ pub(crate) fn skill_remove(
 pub(crate) async fn outdated_cached(
     app: tauri::AppHandle,
 ) -> Result<Vec<upgrade::UpgradeCandidate>, Msg> {
-    with_ctx(app, |ctx| upgrade::outdated(ctx, heron_core::PinPolicy::Semver)).await
+    with_ctx(app, |ctx| {
+        upgrade::outdated(ctx, heron_core::PinPolicy::Semver)
+    })
+    .await
 }
 
 /// Check for upstream updates, running git network fetches outside `state.ctx.lock()`.
@@ -514,7 +518,9 @@ pub(crate) fn projects_skills(
 /// itself) and what the user last answered. One call per boot; the UI decides whether to raise
 /// the card, and its star button degrades to the browser page when `gh_available` is false.
 #[tauri::command]
-pub(crate) async fn star_get(app: tauri::AppHandle) -> Result<heron_service::star::StarPrompt, Msg> {
+pub(crate) async fn star_get(
+    app: tauri::AppHandle,
+) -> Result<heron_service::star::StarPrompt, Msg> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
         let star_state = {
@@ -647,7 +653,9 @@ pub(crate) fn open_app_dir(app: tauri::AppHandle, key: String) -> Result<(), Msg
             "data" => ctx.dirs.data.clone(),
             "sourcesCache" => ctx.dirs.sources_cache(),
             "trash" => ctx.dirs.trash(),
-            _ => return Err(Msg::new("E_INTERNAL").with("detail", format!("unknown app dir {key}"))),
+            _ => {
+                return Err(Msg::new("E_INTERNAL").with("detail", format!("unknown app dir {key}")))
+            }
         }
     };
     std::fs::create_dir_all(&target).map_err(|e| {

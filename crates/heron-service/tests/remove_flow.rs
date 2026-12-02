@@ -233,12 +233,18 @@ fn trash_can_be_listed_restored_and_emptied() {
 
     let entries = remove::list_trash(&ctx).unwrap();
     assert_eq!(entries.len(), 2);
-    assert!(entries.iter().all(|e| e.description.as_deref() == Some("test")));
+    assert!(entries
+        .iter()
+        .all(|e| e.description.as_deref() == Some("test")));
     assert!(entries.iter().all(|e| e.deleted_at.is_some()));
     assert!(entries.iter().all(|e| !e.conflict));
 
     // Preview one entry before restoring.
-    let target = entries.iter().find(|e| e.slug == "wechat-mp").unwrap().clone();
+    let target = entries
+        .iter()
+        .find(|e| e.slug == "wechat-mp")
+        .unwrap()
+        .clone();
     let preview = remove::read_trash_preview(&ctx, &target.id).unwrap();
     assert!(preview.content.contains("name: wechat-mp"));
     assert!(!preview.truncated);
@@ -276,7 +282,9 @@ fn trash_rejects_path_traversal_and_flags_conflicts() {
     assert_eq!(entries.len(), 1);
     assert!(entries[0].conflict);
     assert_eq!(
-        remove::restore(&mut ctx, &entries[0].id).unwrap_err().code(),
+        remove::restore(&mut ctx, &entries[0].id)
+            .unwrap_err()
+            .code(),
         "E_SLUG_CONFLICT"
     );
 
@@ -287,7 +295,9 @@ fn trash_rejects_path_traversal_and_flags_conflicts() {
             "E_NOT_MANAGED"
         );
         assert_eq!(
-            remove::delete_trash_entry(&mut ctx, bad_id).unwrap_err().code(),
+            remove::delete_trash_entry(&mut ctx, bad_id)
+                .unwrap_err()
+                .code(),
             "E_NOT_MANAGED"
         );
         assert_eq!(

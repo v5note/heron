@@ -185,23 +185,21 @@ where
 
     std::thread::scope(|s| {
         for _ in 0..workers {
-            s.spawn(|| {
-                loop {
-                    if cancel.load(Ordering::SeqCst) {
-                        break;
-                    }
-                    let idx = next.fetch_add(1, Ordering::SeqCst);
-                    if idx >= total {
-                        break;
-                    }
-                    let remote = &remotes[idx];
-                    let mut cached = heron_git::CachedRepo::new(cache_root, remote.clone());
-                    if cached.ensure().is_ok() {
-                        refreshed_count.fetch_add(1, Ordering::SeqCst);
-                    }
-                    let done = done_count.fetch_add(1, Ordering::SeqCst) + 1;
-                    on_progress(done, total, &remote.url);
+            s.spawn(|| loop {
+                if cancel.load(Ordering::SeqCst) {
+                    break;
                 }
+                let idx = next.fetch_add(1, Ordering::SeqCst);
+                if idx >= total {
+                    break;
+                }
+                let remote = &remotes[idx];
+                let mut cached = heron_git::CachedRepo::new(cache_root, remote.clone());
+                if cached.ensure().is_ok() {
+                    refreshed_count.fetch_add(1, Ordering::SeqCst);
+                }
+                let done = done_count.fetch_add(1, Ordering::SeqCst) + 1;
+                on_progress(done, total, &remote.url);
             });
         }
     });

@@ -293,8 +293,11 @@ fn run_upgrades_check(app: &tauri::AppHandle, cancel: &AtomicBool) -> Result<(),
                 current_remote: None,
             },
         );
-        let (_, was_canceled) =
-            upgrade::fetch_remotes_with_progress(&cache_root, &remotes, cancel, |done, total, url| {
+        let (_, was_canceled) = upgrade::fetch_remotes_with_progress(
+            &cache_root,
+            &remotes,
+            cancel,
+            |done, total, url| {
                 last_done.fetch_max(done, Ordering::SeqCst);
                 let _ = app.emit(
                     "upgrades://progress",
@@ -309,7 +312,8 @@ fn run_upgrades_check(app: &tauri::AppHandle, cancel: &AtomicBool) -> Result<(),
                         current_remote: Some(url.to_owned()),
                     },
                 );
-            });
+            },
+        );
         canceled = was_canceled;
     }
 
@@ -338,7 +342,12 @@ fn run_upgrades_check(app: &tauri::AppHandle, cancel: &AtomicBool) -> Result<(),
     };
     let findings = candidates
         .iter()
-        .filter(|c| matches!(c.state, upgrade::UpgradeState::HasUpdate | upgrade::UpgradeState::Diverged))
+        .filter(|c| {
+            matches!(
+                c.state,
+                upgrade::UpgradeState::HasUpdate | upgrade::UpgradeState::Diverged
+            )
+        })
         .count();
 
     let final_done = if canceled { done_count } else { total };
@@ -485,7 +494,14 @@ mod tests {
                 })
                 .unwrap()
             ),
-            ["currentRemote", "done", "findings", "percent", "phase", "total"]
+            [
+                "currentRemote",
+                "done",
+                "findings",
+                "percent",
+                "phase",
+                "total"
+            ]
         );
         assert_eq!(
             keys(
