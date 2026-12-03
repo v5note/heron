@@ -612,6 +612,55 @@ pub(crate) fn custom_client_remove(state: State<'_, AppState>, id: String) -> Re
 }
 
 #[tauri::command]
+pub(crate) async fn adopt_live_bind_and_project(
+    app: tauri::AppHandle,
+    paths: Vec<String>,
+    target_ids: Vec<String>,
+    mode: Option<String>,
+) -> Result<adopt::LiveBindProjectReport, Msg> {
+    with_ctx_mut(app, move |ctx| {
+        let parsed_mode = match mode.as_deref() {
+            Some("copy") => Some(heron_core::ProjectionMode::Copy),
+            Some("symlink") => Some(heron_core::ProjectionMode::Symlink),
+            Some("junction") => Some(heron_core::ProjectionMode::Junction),
+            Some("pointer") => Some(heron_core::ProjectionMode::Pointer),
+            _ => None,
+        };
+        adopt::live_bind_and_project(ctx, &paths, &target_ids, parsed_mode)
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn agent_unmanaged_list(
+    app: tauri::AppHandle,
+) -> Result<Vec<heron_service::detected_ops::AgentUnmanagedSkill>, Msg> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let snap = {
+            let ctx = state.ctx.lock().unwrap();
+            heron_service::detected_ops::snapshot_agent_unmanaged(&ctx).map_err(err)?
+        };
+        Ok(heron_service::detected_ops::collect_agent_unmanaged(snap))
+    })
+    .await
+    .map_err(|e| Msg::new("E_INTERNAL").with("detail", e.to_string()))?
+}
+
+#[tauri::command]
+pub(crate) async fn doctor_fix_issue(
+    app: tauri::AppHandle,
+    issue_id: String,
+    subject: String,
+    action: String,
+) -> Result<heron_service::doctor::DoctorFixOutcome, Msg> {
+    with_ctx_mut(app, move |ctx| {
+        heron_service::doctor::fix_issue(ctx, &issue_id, &subject, &action)
+    })
+    .await
+}
+
+#[tauri::command]
 pub(crate) fn detected_preview(
     path: String,
 ) -> Result<heron_service::detected_ops::DetectedPreview, Msg> {

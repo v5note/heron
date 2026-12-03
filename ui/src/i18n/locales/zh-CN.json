@@ -265,7 +265,17 @@
     "copyPath": "复制地址",
     "copied": "已复制",
     "copyFailed": "复制失败，请检查系统剪贴板权限",
-    "ready": "可以直接收拢"
+    "ready": "可以直接收拢",
+    "projectToAgents": "投影到 Agent",
+    "projectModalTitle": "直接投影到 Agent",
+    "projectModalLead": "就地引用入库（不移动原目录，在公共库记录原路径），并投影到所选 Agent。",
+    "projectModalSkills": "待投影 Skill ({n})",
+    "projectModalMode": "投影方式",
+    "projectModalTargets": "目标 Agent",
+    "projectConfirm": "确认投影 ({n})",
+    "projecting": "正在投影…",
+    "projectDoneToast": "已就地引用 {skills} 个 Skill 并投影到 {n} 个目标",
+    "projectFailedToast": "部分投影失败（{n}）：{detail}"
   },
   "favorites": {
     "title": "我的收藏",
@@ -559,7 +569,24 @@
       "frontmatter-invalid": "frontmatter 无效",
       "store-missing": "存储缺失",
       "duplicate-content": "内容重复"
-    }
+    },
+    "actionLabels": {
+      "reproject": "重新投影",
+      "unproject": "取消投影",
+      "ignore": "忽略",
+      "open-directory": "打开目录",
+      "export-diagnostics": "复制诊断",
+      "restore-from-backup": "打开回收站",
+      "remove": "移除",
+      "merge": "合并去重"
+    },
+    "batchReproject": "全部重投 ({n})",
+    "batchUnproject": "全部清理 ({n})",
+    "batchRunning": "处理中 ({done}/{total})…",
+    "fixDone": "已执行「{action}」",
+    "fixBatchDone": "已完成 {ok} 项「{action}」",
+    "fixBatchPartial": "已完成 {ok} 项，{failed} 项失败",
+    "diagCopied": "已复制诊断信息到剪贴板"
   },
   "settings": {
     "title": "设置",
@@ -862,8 +889,9 @@
     "modeCopy": "Copy 副本",
     "connectedSkills": "已连接公共库",
     "noneConnected": "暂未启用任何公共库 Skill。",
-    "unmanagedSection": "未收拢（原目录）",
+    "unmanagedSection": "非 Heron 管理",
     "unmanagedCount": "{n} 项",
+    "deleteUnmanagedBtn": "删除",
     "quickEnableSection": "从公共库快捷启用",
     "allConnected": "公共库中的所有 Skill 都已连接至此 Agent。",
     "skillInspectorDesc": "公共库资产",

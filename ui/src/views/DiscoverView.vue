@@ -9,9 +9,10 @@ import AppOverlay from "../components/AppOverlay.vue";
 import FloatBar from "../components/FloatBar.vue";
 import PageHeader from "../components/PageHeader.vue";
 import { clientColor, clientIcon } from "../utils/clients";
+import { displayPath } from "../utils/paths";
 import { routeSearchSeed } from "../utils/routeQuery";
 import type { AdoptPlan, DetectedMeta, DetectedRow } from "../api/types";
-import { useAppStore } from "../stores/app";
+import { useAppStore, type ProjectionMode } from "../stores/app";
 
 const store = useAppStore();
 const { t, te } = useI18n();
@@ -282,6 +283,96 @@ function closeDialog() {
   if (!adopting.value) dialog.value = false;
 }
 
+/**
+ * Standalone external skills (neither in any Agent's skills dir nor in a project's skills dir)
+ * can be live-bound and projected directly to chosen Agents without moving their original folder.
+ */
+function isStandaloneExternal(row: DetectedRow): boolean {
+  if (row.kind !== "skill" || row.scope === "project") return false;
+  return !row.client_id || row.client_id === "custom" || !COMMON_CLIENTS.value.includes(row.client_id);
+}
+
+const selectedExternalRows = computed(() =>
+  rows.value.filter((row) => selected.value.includes(row.path) && isStandaloneExternal(row)),
+);
+
+const projectModalOpen = ref(false);
+const projectModalRows = ref<DetectedRow[]>([]);
+const projectTargetIds = ref<string[]>([]);
+const projectMode = ref<ProjectionMode>(store.projectionMode);
+const projecting = ref(false);
+
+const liveTargets = computed(() =>
+  store.targets.filter((target) => target.scope === "global" && store.isLiveTarget(target)),
+);
+
+const allProjectTargetsSelected = computed(
+  () =>
+    liveTargets.value.length > 0 &&
+    liveTargets.value.every((target) => projectTargetIds.value.includes(target.id)),
+);
+const someProjectTargetsSelected = computed(
+  () =>
+    !allProjectTargetsSelected.value &&
+    liveTargets.value.some((target) => projectTargetIds.value.includes(target.id)),
+);
+
+function toggleAllProjectTargets() {
+  if (allProjectTargetsSelected.value) {
+    projectTargetIds.value = [];
+  } else {
+    projectTargetIds.value = liveTargets.value.map((target) => target.id);
+  }
+}
+
+function toggleProjectTarget(id: string) {
+  projectTargetIds.value = projectTargetIds.value.includes(id)
+    ? projectTargetIds.value.filter((x) => x !== id)
+    : [...projectTargetIds.value, id];
+}
+
+function openProjectModal(targets: DetectedRow[]) {
+  if (!targets.length) return;
+  projectModalRows.value = targets;
+  projectMode.value = store.projectionMode;
+  const detectedIds = liveTargets.value
+    .filter((tgt) => store.clientById[tgt.kind]?.detected === 1)
+    .map((tgt) => tgt.id);
+  projectTargetIds.value = detectedIds.length
+    ? detectedIds
+    : liveTargets.value.slice(0, 3).map((tgt) => tgt.id);
+  projectModalOpen.value = true;
+}
+
+function closeProjectModal() {
+  if (!projecting.value) projectModalOpen.value = false;
+}
+
+async function confirmProjectToAgents() {
+  if (projecting.value || !projectModalRows.value.length || !projectTargetIds.value.length) return;
+  projecting.value = true;
+  const paths = projectModalRows.value.map((r) => r.path);
+  try {
+    const result = await store.liveBindAndProject(paths, projectTargetIds.value, projectMode.value);
+    if (result.errors.length) {
+      store.toast(
+        "warn",
+        t("discover.projectFailedToast", { n: result.errors.length, detail: result.errors.join(" · ") }),
+      );
+    }
+    if (result.projected > 0) {
+      store.toast(
+        "ok",
+        t("discover.projectDoneToast", { skills: result.adopted.length, n: result.projected }),
+      );
+    }
+    selected.value = selected.value.filter((p) => !paths.includes(p));
+    projectModalOpen.value = false;
+  } finally {
+    projecting.value = false;
+  }
+}
+
 async function adopt() {
   if (adopting.value) return;
   const paths = [...selected.value];
@@ -332,6 +423,15 @@ async function adopt() {
               : t("discover.rows", { n: rows.length })
           }}
         </span>
+        <button
+          v-if="selectedExternalRows.length"
+          type="button"
+          class="btn tint"
+          :disabled="busy || projecting"
+          @click="openProjectModal(selectedExternalRows)"
+        >
+          {{ t("discover.projectToAgents") }} ({{ selectedExternalRows.length }})
+        </button>
         <button class="btn primary" :disabled="!selected.length || busy" @click="openPreview">
           <AppIcon name="plus" :size="14" />{{ busy ? t("discover.collecting") : t("discover.adoptSelected") }} ({{ selected.length }})
         </button>
@@ -433,6 +533,15 @@ async function adopt() {
           <span class="path card-addr" :title="row.path">{{ addressOf(row) }}</span>
           <span v-if="row.frontmatter_ok === false" class="chip warn">{{ t("discover.needsAttention") }}</span>
           <button
+            v-if="isStandaloneExternal(row)"
+            type="button"
+            class="btn sm tint card-project-btn"
+            @click.stop.prevent="openProjectModal([row])"
+            @keydown.stop
+          >
+            {{ t("discover.projectToAgents") }}
+          </button>
+          <button
             type="button"
             class="copy-btn"
             :class="{ copied: copiedPath === row.path }"
@@ -460,7 +569,16 @@ async function adopt() {
     </p>
 
     <!-- What the page head carries, kept reachable once it has scrolled away. -->
-    <FloatBar :hidden="dialog">
+    <FloatBar :hidden="dialog || projectModalOpen">
+      <button
+        v-if="selectedExternalRows.length"
+        type="button"
+        class="btn tint"
+        :disabled="busy || projecting"
+        @click="openProjectModal(selectedExternalRows)"
+      >
+        {{ t("discover.projectToAgents") }} ({{ selectedExternalRows.length }})
+      </button>
       <button v-if="selected.length" class="btn primary" :disabled="busy" @click="openPreview">
         <AppIcon name="plus" :size="14" />{{ busy ? t("discover.collecting") : t("discover.adoptSelected") }} ({{ selected.length }})
       </button>
@@ -549,6 +667,99 @@ async function adopt() {
             {{ adopting ? t("discover.adopting") : t("discover.confirmAdopt") }}<span class="pv-count">{{ planned.length }}</span>
           </button>
         </span>
+      </footer>
+    </AppOverlay>
+
+    <AppOverlay :open="projectModalOpen" kind="dialog" @close="closeProjectModal">
+      <header class="overlay-head">
+        <div>
+          <h3>{{ t("discover.projectModalTitle") }}</h3>
+          <p>{{ t("discover.projectModalLead") }}</p>
+        </div>
+        <button type="button" class="icon-btn" :disabled="projecting" :aria-label="t('common.close')" @click="closeProjectModal">
+          <AppIcon name="close" :size="15" />
+        </button>
+      </header>
+
+      <div class="overlay-body">
+        <div class="proj-section">
+          <div class="proj-section-head">
+            <span class="proj-label">{{ t("discover.projectModalSkills", { n: projectModalRows.length }) }}</span>
+          </div>
+          <div class="inset-group proj-skill-list">
+            <div v-for="row in projectModalRows" :key="row.path" class="inset-row proj-skill-row">
+              <strong class="proj-skill-name">{{ nameOf(row) }}</strong>
+              <span class="mono proj-skill-path" :title="fullAddressOf(row)">{{ addressOf(row) }}</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="proj-section">
+          <span class="proj-label">{{ t("discover.projectModalMode") }}</span>
+          <div class="seg-control proj-mode-seg">
+            <button
+              type="button"
+              :class="{ active: projectMode === 'symlink' }"
+              :disabled="projecting"
+              @click="projectMode = 'symlink'"
+            >
+              {{ t("graph.modeSymlink") }}
+            </button>
+            <button
+              type="button"
+              :class="{ active: projectMode === 'copy' }"
+              :disabled="projecting"
+              @click="projectMode = 'copy'"
+            >
+              {{ t("graph.modeCopy") }}
+            </button>
+          </div>
+        </div>
+
+        <div class="proj-section">
+          <div class="proj-section-head">
+            <span class="proj-label">{{ t("discover.projectModalTargets") }}</span>
+            <label v-if="liveTargets.length" class="proj-select-all">
+              <span>{{ t("discover.selectAll") }}</span>
+              <input
+                type="checkbox"
+                :checked="allProjectTargetsSelected"
+                :indeterminate="someProjectTargetsSelected"
+                :disabled="projecting"
+                @change="toggleAllProjectTargets"
+              />
+            </label>
+          </div>
+          <div class="inset-group proj-targets-list">
+            <label v-for="target in liveTargets" :key="target.id" class="inset-row proj-target-row">
+              <span class="proj-agent-dot" :style="{ background: clientColor(target.kind) }" />
+              <span class="proj-agent-name">{{ store.clientById[target.kind]?.display_name ?? target.kind }}</span>
+              <span class="mono proj-agent-path">{{ displayPath(target.path, store.home) }}</span>
+              <input
+                type="checkbox"
+                :checked="projectTargetIds.includes(target.id)"
+                :disabled="projecting"
+                @change="toggleProjectTarget(target.id)"
+              />
+            </label>
+          </div>
+        </div>
+      </div>
+
+      <footer class="overlay-foot">
+        <div class="right">
+          <button type="button" class="btn ghost" :disabled="projecting" @click="closeProjectModal">
+            {{ t("common.cancel") }}
+          </button>
+          <button
+            type="button"
+            class="btn accent"
+            :disabled="projecting || !projectTargetIds.length"
+            @click="confirmProjectToAgents"
+          >
+            {{ projecting ? t("discover.projecting") : t("discover.projectConfirm", { n: projectTargetIds.length }) }}
+          </button>
+        </div>
       </footer>
     </AppOverlay>
   </section>
@@ -734,5 +945,24 @@ async function adopt() {
   border-radius: 999px; display: inline-grid; place-items: center;
   background: var(--bg); color: var(--text);
 }
+
+.card-project-btn { flex: none; height: 22px; padding: 0 8px; font-size: 11px; }
+.proj-section { display: flex; flex-direction: column; gap: 6px; }
+.proj-section-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.proj-label { font-size: 12px; font-weight: 600; color: var(--dim); }
+.proj-select-all {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-size: 12px; color: var(--dim); cursor: pointer; user-select: none; padding-right: 12px;
+}
+.proj-skill-list { max-height: 120px; overflow-y: auto; }
+.proj-skill-row { justify-content: space-between; gap: 10px; }
+.proj-skill-name { font-size: 12.5px; font-weight: 600; flex: none; }
+.proj-skill-path { font-size: 11px; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.proj-mode-seg { width: 100%; display: grid; grid-template-columns: 1fr 1fr; }
+.proj-targets-list { max-height: 240px; overflow-y: auto; }
+.proj-target-row { cursor: pointer; justify-content: flex-start; }
+.proj-agent-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.proj-agent-name { font-weight: 600; font-size: 13px; flex: none; }
+.proj-agent-path { flex: 1; font-size: 11px; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 </style>

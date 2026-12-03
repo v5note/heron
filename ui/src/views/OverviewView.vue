@@ -3,9 +3,8 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } 
 import { useI18n } from "vue-i18n";
 import AppIcon from "../components/AppIcon.vue";
 import CustomAgentModal from "../components/CustomAgentModal.vue";
-import DetectedPreviewModal from "../components/DetectedPreviewModal.vue";
 import { api } from "../api";
-import type { ClientRow, DetectedPreview, DetectedRow, SkillRow } from "../api/types";
+import type { AgentUnmanagedSkill, ClientRow, SkillRow } from "../api/types";
 import { messageFor } from "../i18n";
 import { useAppStore } from "../stores/app";
 import { clientColor, clientIcon } from "../utils/clients";
@@ -150,12 +149,6 @@ const busyKeys = reactive<Record<string, boolean>>({});
 // Preferred projection mode per Agent when enabling new skills from Inspector.
 const agentModes = reactive<Record<string, "symlink" | "copy">>({});
 
-// Overflow `···` menu state + cached preview entry kinds.
-const openMenuPath = ref<string | null>(null);
-const previewCache = reactive<Record<string, DetectedPreview>>({});
-const previewModalPath = ref<string | null>(null);
-const previewModalTitle = ref<string>("");
-
 // Custom Agent edit / unknown prefill modal state.
 const modalOpen = ref(false);
 const modalEditClient = ref<ClientRow | null>(null);
@@ -295,13 +288,12 @@ const agentConnCounts = computed(() => {
 });
 
 const agentUnmanagedMap = computed(() => {
-  const map = new Map<string, DetectedRow[]>();
-  for (const row of store.unmanaged) {
-    if (!row.client_id) continue;
-    let list = map.get(row.client_id);
+  const map = new Map<string, AgentUnmanagedSkill[]>();
+  for (const row of store.agentUnmanaged) {
+    let list = map.get(row.clientId);
     if (!list) {
       list = [];
-      map.set(row.client_id, list);
+      map.set(row.clientId, list);
     }
     list.push(row);
   }
@@ -336,7 +328,7 @@ function agentConnectionCount(clientId: string): number {
   return agentConnCounts.value.get(clientId) ?? 0;
 }
 
-function agentUnmanaged(clientId: string): DetectedRow[] {
+function agentUnmanaged(clientId: string): AgentUnmanagedSkill[] {
   return agentUnmanagedMap.value.get(clientId) ?? [];
 }
 
@@ -414,7 +406,7 @@ const filteredAgentUnmanaged = computed(() => {
   const q = inspectorQueryNormalized.value;
   if (!q) return selectedAgentUnmanaged.value;
   return selectedAgentUnmanaged.value.filter((row) =>
-    `${row.observed_slug || ""} ${detectedLeafName(row.path)} ${displayPath(row.path, store.home)}`
+    `${row.name} ${row.displayName} ${displayPath(row.path, store.home)} ${row.linkTarget ? displayPath(row.linkTarget, store.home) : ""}`
       .toLowerCase()
       .includes(q),
   );
@@ -618,49 +610,26 @@ async function toggleConnection(slug: string, clientId: string, enable: boolean,
   }
 }
 
-async function openOverflowMenu(row: DetectedRow) {
-  openMenuPath.value = openMenuPath.value === row.path ? null : row.path;
-  if (openMenuPath.value && !previewCache[row.path]) {
-    try {
-      previewCache[row.path] = await api.detectedPreview(row.path);
-    } catch {
-      /* fallback label handles missing preview */
-    }
-  }
+function unmanagedKindLabel(row: AgentUnmanagedSkill): string {
+  if (row.entryKind === "foreign_link") return t("graph.tagForeignLink");
+  if (row.entryKind === "broken_link") return t("graph.tagBrokenLink");
+  return t("graph.tagRealDir");
 }
 
-function openPreview(row: DetectedRow) {
-  openMenuPath.value = null;
-  previewModalTitle.value = row.observed_slug || detectedLeafName(row.path);
-  previewModalPath.value = row.path;
-}
-
-function detectedLeafName(path: string): string {
-  const parts = path.split(/[/\\]/).filter(Boolean);
-  const last = parts[parts.length - 1] ?? path;
-  if (/^skill\.md$/i.test(last) && parts.length > 1) return parts[parts.length - 2];
-  return last.replace(/\.md$/i, "");
-}
-
-function isSymlinkEntry(row: DetectedRow): boolean {
-  const cached = previewCache[row.path]?.entryKind;
-  return cached === "foreign_link" || cached === "broken_link";
-}
-
-async function quickAdopt(path: string, placement: "replace" | "liveBind") {
-  openMenuPath.value = null;
-  await store.adopt([path], placement);
-  await nextTick(scheduleDrawEdges);
-}
-
-async function quickIgnore(path: string) {
-  openMenuPath.value = null;
-  await store.ignoreDetected(path);
+function unmanagedDeleteTitle(row: AgentUnmanagedSkill): string {
+  return row.entryKind === "foreign_link" || row.entryKind === "broken_link"
+    ? t("graph.removeSymlink")
+    : t("graph.moveToTrash");
 }
 
 async function quickSafeRemove(path: string) {
-  openMenuPath.value = null;
-  await store.removeDetectedSafe(path);
+  if (busyKeys[`rm:${path}`]) return;
+  busyKeys[`rm:${path}`] = true;
+  try {
+    await store.removeDetectedSafe(path);
+  } finally {
+    delete busyKeys[`rm:${path}`];
+  }
 }
 
 function openUnknownModal(cand: { suggestedId: string; displayName: string; skillsPath: string }) {
@@ -677,13 +646,6 @@ function openEditCustomModal(client: ClientRow) {
   modalPrefill.value = null;
   modalEditClient.value = client;
   modalOpen.value = true;
-}
-
-function onDocClick(e: MouseEvent) {
-  const target = e.target as HTMLElement | null;
-  if (!target?.closest?.(".unmanaged-menu-wrap")) {
-    openMenuPath.value = null;
-  }
 }
 
 const bootPercent = computed(() => {
@@ -721,7 +683,7 @@ function syncWorkspaceSize() {
 
 onMounted(() => {
   if (!store.ready) void store.init();
-  document.addEventListener("click", onDocClick);
+  else void store.loadAgentUnmanaged();
   if (workspaceRef.value) {
     workspaceWidth.value = workspaceRef.value.clientWidth;
   }
@@ -736,7 +698,6 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   stopInspectorResize();
-  document.removeEventListener("click", onDocClick);
   window.removeEventListener("resize", syncWorkspaceSize);
   resizeObserver?.disconnect();
   skillDescObserver?.disconnect();
@@ -1081,7 +1042,7 @@ onBeforeUnmount(() => {
             </div>
           </div>
 
-          <!-- Unmanaged Items in this Agent -->
+          <!-- Non-Heron-Managed Items in this Agent (delete only) -->
           <div v-if="filteredAgentUnmanaged.length">
             <div class="insp-group-label">
               <span>{{ t("graph.unmanagedSection") }}</span>
@@ -1092,34 +1053,29 @@ onBeforeUnmount(() => {
               }}</span>
             </div>
             <div class="inset-group">
-              <div v-for="row in filteredAgentUnmanaged" :key="row.path" class="inset-row unmanaged-menu-wrap">
+              <div v-for="row in filteredAgentUnmanaged" :key="row.path" class="inset-row">
                 <div style="min-width: 0; flex: 1">
-                  <div class="row-name">{{ row.observed_slug || detectedLeafName(row.path) }}</div>
-                  <div class="row-meta mono" style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap">
-                    {{ displayPath(row.path, store.home) }}
+                  <div class="row-name">{{ row.displayName || row.name }}</div>
+                  <div
+                    class="row-meta mono"
+                    style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap"
+                    :title="row.linkTarget ? `${row.path} → ${row.linkTarget}` : row.path"
+                  >
+                    {{ row.linkTarget ? `→ ${displayPath(row.linkTarget, store.home)}` : displayPath(row.path, store.home) }}
                   </div>
                 </div>
-                <button type="button" class="btn sm tint" @click="quickAdopt(row.path, 'replace')">
-                  {{ t("graph.adoptBtn") }}
+                <span class="mode-tag" :class="{ broken: row.entryKind === 'broken_link' }">
+                  {{ unmanagedKindLabel(row) }}
+                </span>
+                <button
+                  type="button"
+                  class="btn sm danger-ghost"
+                  :disabled="Boolean(busyKeys[`rm:${row.path}`])"
+                  :title="unmanagedDeleteTitle(row)"
+                  @click="quickSafeRemove(row.path)"
+                >
+                  {{ t("graph.deleteUnmanagedBtn") }}
                 </button>
-                <button type="button" class="more-btn" @click.stop="openOverflowMenu(row)">···</button>
-                <div v-if="openMenuPath === row.path" class="pop-menu" @click.stop>
-                  <button type="button" class="pop-item" @click="openPreview(row)">
-                    {{ t("graph.previewSkillMd") }}
-                  </button>
-                  <button type="button" class="pop-item" @click="quickAdopt(row.path, 'replace')">
-                    {{ t("graph.adoptHere") }}
-                  </button>
-                  <button type="button" class="pop-item" @click="quickAdopt(row.path, 'liveBind')">
-                    {{ t("graph.liveBind") }}
-                  </button>
-                  <button type="button" class="pop-item" @click="quickIgnore(row.path)">
-                    {{ t("graph.ignoreItem") }}
-                  </button>
-                  <button type="button" class="pop-item danger" @click="quickSafeRemove(row.path)">
-                    {{ isSymlinkEntry(row) ? t("graph.removeSymlink") : t("graph.moveToTrash") }}
-                  </button>
-                </div>
               </div>
             </div>
           </div>
@@ -1222,12 +1178,6 @@ onBeforeUnmount(() => {
       </aside>
     </div>
 
-    <DetectedPreviewModal
-      :open="Boolean(previewModalPath)"
-      :path="previewModalPath"
-      :title="previewModalTitle"
-      @close="previewModalPath = null"
-    />
     <CustomAgentModal
       :open="modalOpen"
       :editing-client="modalEditClient"
@@ -1700,15 +1650,19 @@ onBeforeUnmount(() => {
   background: color-mix(in srgb, var(--warn-fill) 16%, transparent);
   color: var(--warn);
 }
-.more-btn {
-  width: 24px;
-  height: 24px;
-  border-radius: 5px;
-  display: grid;
-  place-items: center;
-  color: var(--dim);
+.mode-tag.broken {
+  background: color-mix(in srgb, var(--bad-fill) 16%, transparent);
+  color: var(--bad);
+}
+.danger-ghost {
+  color: var(--bad);
+  border-color: color-mix(in srgb, var(--bad-fill) 35%, var(--line));
+  background: transparent;
   flex: none;
 }
-.more-btn:hover { background: var(--fill-tertiary); color: var(--text); }
+.danger-ghost:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--bad-fill) 12%, transparent);
+  border-color: color-mix(in srgb, var(--bad-fill) 55%, var(--line));
+}
 .agent-dot-sm { width: 8px; height: 8px; border-radius: 50%; flex: none; }
 </style>

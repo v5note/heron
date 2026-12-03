@@ -3,8 +3,10 @@
 //! Every check is read-only and reports an `Issue` with a suggested action. Nested suspects
 //! (decision D8) are *only* reported: Heron never reorganizes a user's tree on its own.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
+use heron_core::{ErrorCode, ProjectionMode};
+use heron_store::repos::projection;
 use serde::Serialize;
 
 use crate::{Ctx, Result};
@@ -232,6 +234,131 @@ fn step(
 /// Run every check. Read-only: the doctor reports, the user decides.
 pub fn run(ctx: &Ctx) -> Result<DoctorReport> {
     run_with_hook(ctx, &mut |_| true)
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DoctorFixOutcome {
+    pub issue_id: String,
+    pub subject: String,
+    pub action: String,
+    pub detail: String,
+}
+
+fn parse_mode(raw: &str) -> ProjectionMode {
+    match raw {
+        "copy" => ProjectionMode::Copy,
+        "pointer" => ProjectionMode::Pointer,
+        "junction" => ProjectionMode::Junction,
+        _ => ProjectionMode::Symlink,
+    }
+}
+
+/// Execute one user-confirmed repair action for a reported doctor issue.
+pub fn fix_issue(
+    ctx: &mut Ctx,
+    issue_id: &str,
+    subject: &str,
+    action: &str,
+) -> Result<DoctorFixOutcome> {
+    let detail = match (issue_id, action) {
+        ("broken-link", "reproject") => {
+            let found = projection::list_all(ctx.db.conn())?
+                .into_iter()
+                .find(|p| heron_platform::paths::same_path_ci(Path::new(&p.path), Path::new(subject)));
+            let Some(proj) = found else {
+                return Ok(DoctorFixOutcome {
+                    issue_id: issue_id.to_owned(),
+                    subject: subject.to_owned(),
+                    action: action.to_owned(),
+                    detail: "already_removed".to_owned(),
+                });
+            };
+            let actual_link_name = Path::new(&proj.path)
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .filter(|n| !n.is_empty())
+                .unwrap_or_else(|| proj.link_name.clone());
+            let req = crate::project::ProjectRequest {
+                slug: proj.slug.clone(),
+                target_id: proj.target_id.clone(),
+                mode: Some(parse_mode(&proj.mode)),
+                link_name: Some(actual_link_name),
+            };
+            let (plan, proj_req) = crate::project::plan(ctx, &req)?;
+            crate::project::apply(ctx, &req, &plan, &proj_req)?;
+            "reprojected".to_owned()
+        }
+        ("broken-link", "unproject") => {
+            let found = projection::list_all(ctx.db.conn())?
+                .into_iter()
+                .find(|p| heron_platform::paths::same_path_ci(Path::new(&p.path), Path::new(subject)));
+            let Some(proj) = found else {
+                return Ok(DoctorFixOutcome {
+                    issue_id: issue_id.to_owned(),
+                    subject: subject.to_owned(),
+                    action: action.to_owned(),
+                    detail: "already_removed".to_owned(),
+                });
+            };
+            let path = PathBuf::from(&proj.path);
+            let mode = parse_mode(&proj.mode);
+            let hash = proj
+                .content_hash
+                .as_deref()
+                .map(heron_core::Hash::from_hex);
+            heron_projection::apply::remove_projection(&path, mode, hash.as_ref())?;
+            ctx.db.write(|tx| projection::delete(tx, proj.id))?;
+            "unprojected".to_owned()
+        }
+        ("nested-suspect", "ignore") => {
+            crate::detected_ops::set_detected_state(ctx, subject, "ignored")?;
+            "ignored".to_owned()
+        }
+        ("store-missing", "remove") => {
+            let plan = crate::remove::plan(ctx, subject)?;
+            crate::remove::apply(ctx, &plan)?;
+            "removed".to_owned()
+        }
+        ("duplicate-content", "merge") => {
+            let Some((keep, drop_slug)) = subject.split_once(" == ") else {
+                return Err(ErrorCode::Internal
+                    .msg()
+                    .with("detail", format!("invalid duplicate subject: {subject}"))
+                    .into());
+            };
+            let keep = keep.trim();
+            let drop_slug = drop_slug.trim();
+            let drop_projections = projection::list_for_skill(ctx.db.conn(), drop_slug)?;
+            for proj in &drop_projections {
+                let _ = crate::project::unproject(ctx, drop_slug, &proj.target_id);
+                let req = crate::project::ProjectRequest {
+                    slug: keep.to_owned(),
+                    target_id: proj.target_id.clone(),
+                    mode: Some(parse_mode(&proj.mode)),
+                    link_name: None,
+                };
+                if let Ok((plan, proj_req)) = crate::project::plan(ctx, &req) {
+                    let _ = crate::project::apply(ctx, &req, &plan, &proj_req);
+                }
+            }
+            let plan = crate::remove::plan(ctx, drop_slug)?;
+            crate::remove::apply(ctx, &plan)?;
+            format!("merged:{drop_slug}->{keep}")
+        }
+        _ => {
+            return Err(ErrorCode::Internal
+                .msg()
+                .with("detail", format!("unsupported doctor action: {issue_id}/{action}"))
+                .into());
+        }
+    };
+    Ok(DoctorFixOutcome {
+        issue_id: issue_id.to_owned(),
+        subject: subject.to_owned(),
+        action: action.to_owned(),
+        detail,
+    })
 }
 
 #[cfg(test)]
@@ -477,5 +604,74 @@ mod tests {
         assert_eq!(ids(&plain), ids(&hooked));
         assert!(!plain.canceled);
         assert_eq!(plain.count(Severity::Error), hooked.count(Severity::Error));
+    }
+
+    #[test]
+    fn fix_issue_handles_broken_links_ignore_and_merge() {
+        let mut store = Store::new();
+        store.ctx.actor = "cli";
+        let before = run(&store.ctx).unwrap();
+        let broken: Vec<String> = before
+            .issues
+            .iter()
+            .filter(|i| i.id == "broken-link")
+            .map(|i| i.subject.clone())
+            .collect();
+        assert_eq!(broken.len(), 2);
+
+        // 1) Unproject the first broken link
+        let out_unproj = fix_issue(&mut store.ctx, "broken-link", &broken[0], "unproject").unwrap();
+        assert_eq!(out_unproj.detail, "unprojected");
+
+        // 2) Reproject the second broken link (adjust its path to sit inside target `t1`)
+        let target_dir = store._tmp.path().join("twin-b");
+        store
+            .ctx
+            .db
+            .write(|tx| {
+                tx.conn()
+                    .execute(
+                        "UPDATE projection SET path = ?1 WHERE slug = 'twin-b'",
+                        rusqlite::params![target_dir.to_string_lossy().to_string()],
+                    )
+                    .map_err(heron_store::sql_err)?;
+                Ok(())
+            })
+            .unwrap();
+        let out_reproj = fix_issue(
+            &mut store.ctx,
+            "broken-link",
+            &target_dir.to_string_lossy(),
+            "reproject",
+        )
+        .unwrap();
+        assert_eq!(out_reproj.detail, "reprojected");
+        assert!(target_dir.join("SKILL.md").is_file());
+
+        // 3) Ignore nested-suspect
+        let out_ignore =
+            fix_issue(&mut store.ctx, "nested-suspect", "/abs/nested/inner", "ignore").unwrap();
+        assert_eq!(out_ignore.detail, "ignored");
+
+        // 4) Merge duplicate content
+        let dup_subject = before
+            .issues
+            .iter()
+            .find(|i| i.id == "duplicate-content")
+            .unwrap()
+            .subject
+            .clone();
+        let out_merge =
+            fix_issue(&mut store.ctx, "duplicate-content", &dup_subject, "merge").unwrap();
+        assert!(out_merge.detail.starts_with("merged:"));
+
+        let after = run(&store.ctx).unwrap();
+        assert!(
+            after.issues.iter().all(|i| i.id != "broken-link"
+                && i.id != "nested-suspect"
+                && i.id != "duplicate-content"),
+            "remaining issues: {:?}",
+            after.issues
+        );
     }
 }

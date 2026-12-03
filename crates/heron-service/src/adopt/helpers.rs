@@ -17,15 +17,21 @@ use crate::{Ctx, Result};
 /// reads is an existing projection of it.
 pub(super) fn live_bind(ctx: &mut Ctx, plan: &AdoptPlan, slug: &str) -> Result<AdoptReport> {
     let entry = entry_path(&plan.detail);
-    let EntryState::ForeignLink { target } = &plan.entry else {
-        return Err(heron_core::HeronError::from(
-            heron_core::ErrorCode::SafetyRefused
-                .msg()
-                .with("path", entry.display().to_string())
-                .with("reason", "live_bind_needs_a_foreign_link"),
-        ));
+    let (real, is_foreign_link) = match &plan.entry {
+        EntryState::ForeignLink { target } => (PathBuf::from(target), true),
+        EntryState::RealDir => (
+            entry.canonicalize().unwrap_or_else(|_| entry.clone()),
+            false,
+        ),
+        _ => {
+            return Err(heron_core::HeronError::from(
+                heron_core::ErrorCode::SafetyRefused
+                    .msg()
+                    .with("path", entry.display().to_string())
+                    .with("reason", "live_bind_needs_a_directory_or_link"),
+            ));
+        }
     };
-    let real = PathBuf::from(target);
     if !real.is_dir() {
         return Err(heron_core::HeronError::from(
             heron_core::ErrorCode::LinkTargetMissing
@@ -79,49 +85,60 @@ pub(super) fn live_bind(ctx: &mut Ctx, plan: &AdoptPlan, slug: &str) -> Result<A
     // 2) Provenance the installer recorded survives the registration.
     record_upstream(ctx, slug, plan.upstream.as_ref())?;
 
-    // 3) The link the client already reads becomes a known projection, booked against the client
-    //    directory it sits in so `verify` judges it against the right scan paths.
-    let booking = booking_client(ctx, &plan.detail, &entry)?;
-    let managed_target = match target::find_for_path(ctx.db.conn(), &entry)? {
-        Some(row) => row,
-        None => ensure_target_for_dir(ctx, &entry, &booking)?,
-    };
-    // Same rule as the copy placement: the prefix names the client that owns the directory the
-    // link sits in, which is the target the row is booked against.
-    let link_name = format!(
-        "{}@{}",
-        managed_target.kind,
-        heron_platform::paths::project_key(&entry)
-    );
-    let entry_key = entry.to_string_lossy().to_string();
-    let already_projected = projection::list_for_skill(ctx.db.conn(), slug)?
-        .into_iter()
-        .any(|p| p.path == entry_key);
-    ctx.db.write(|tx| {
-        if !already_projected {
-            projection::insert(
-                tx,
-                &ProjectionRow {
-                    slug: slug.to_owned(),
-                    target_id: managed_target.id.clone(),
-                    link_name,
-                    path: entry_key.clone(),
-                    mode: match ProjectionMode::resolve_auto(heron_core::PlatformKind::current()) {
-                        ProjectionMode::Junction => "junction",
-                        _ => "symlink",
-                    }
-                    .to_owned(),
-                    version: None,
-                    content_hash: None,
-                    inode_kind: None,
-                    ..Default::default()
-                },
-            )?;
-        }
-        detected::set_state(tx, &plan.detail.path, "adopted")?;
-        event::finish(tx, event_id, false)?;
-        Ok(())
-    })?;
+    // 3) When adopting a foreign symlink inside a client directory, book that link as an existing
+    //    projection. For an external real directory outside any client, no projection exists yet —
+    //    callers (e.g. `live_bind_and_project`) project it to chosen targets explicitly.
+    if is_foreign_link {
+        let booking = booking_client(ctx, &plan.detail, &entry)?;
+        let managed_target = match target::find_for_path(ctx.db.conn(), &entry)? {
+            Some(row) => row,
+            None => ensure_target_for_dir(ctx, &entry, &booking)?,
+        };
+        // Same rule as the copy placement: the prefix names the client that owns the directory the
+        // link sits in, which is the target the row is booked against.
+        let link_name = format!(
+            "{}@{}",
+            managed_target.kind,
+            heron_platform::paths::project_key(&entry)
+        );
+        let entry_key = entry.to_string_lossy().to_string();
+        let already_projected = projection::list_for_skill(ctx.db.conn(), slug)?
+            .into_iter()
+            .any(|p| p.path == entry_key);
+        ctx.db.write(|tx| {
+            if !already_projected {
+                projection::insert(
+                    tx,
+                    &ProjectionRow {
+                        slug: slug.to_owned(),
+                        target_id: managed_target.id.clone(),
+                        link_name,
+                        path: entry_key.clone(),
+                        mode: match ProjectionMode::resolve_auto(
+                            heron_core::PlatformKind::current(),
+                        ) {
+                            ProjectionMode::Junction => "junction",
+                            _ => "symlink",
+                        }
+                        .to_owned(),
+                        version: None,
+                        content_hash: None,
+                        inode_kind: None,
+                        ..Default::default()
+                    },
+                )?;
+            }
+            detected::set_state(tx, &plan.detail.path, "adopted")?;
+            event::finish(tx, event_id, false)?;
+            Ok(())
+        })?;
+    } else {
+        ctx.db.write(|tx| {
+            detected::set_state(tx, &plan.detail.path, "adopted")?;
+            event::finish(tx, event_id, false)?;
+            Ok(())
+        })?;
+    }
 
     Ok(AdoptReport {
         adopted: vec![slug.to_owned()],

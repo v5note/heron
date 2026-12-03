@@ -7,11 +7,13 @@
 //! * Any path inside `ctx.store_root()` or matching an active managed projection is refused
 //!   with `E_SAFETY_REFUSED`.
 
+use std::collections::HashSet;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use heron_core::ErrorCode;
 use heron_platform::link::{self, LinkKind};
+use heron_scan::classify::ClientSpec;
 use heron_store::repos::{detected, event, projection};
 
 use crate::{Ctx, HeronError, Result};
@@ -35,6 +37,130 @@ pub struct RemoveDetectedOutcome {
     pub path: String,
     pub action: String,
     pub trash: Option<String>,
+}
+
+/// A skill present in an Agent's skills directory that is NOT managed by Heron (not in the
+/// `projection` table): either a real local directory, a user-made external symlink, or a broken
+/// symlink.
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentUnmanagedSkill {
+    pub client_id: String,
+    pub path: String,
+    pub name: String,
+    pub display_name: String,
+    pub entry_kind: String,
+    pub link_target: Option<String>,
+}
+
+/// DB snapshot needed to enumerate every Agent's non-Heron-managed skills without holding `Ctx`.
+#[derive(Debug, Clone)]
+pub struct AgentUnmanagedSnapshot {
+    specs: Vec<ClientSpec>,
+    managed_keys: HashSet<String>,
+}
+
+/// Stage 1: snapshot client skill roots and managed projection paths under a short `Ctx` lock.
+pub fn snapshot_agent_unmanaged(ctx: &Ctx) -> Result<AgentUnmanagedSnapshot> {
+    let specs = crate::clients::loaded_specs(&ctx.db)?;
+    let managed_keys = projection::list_all(ctx.db.conn())?
+        .into_iter()
+        .map(|p| heron_platform::paths::comparison_key(Path::new(&p.path)))
+        .collect();
+    Ok(AgentUnmanagedSnapshot {
+        specs,
+        managed_keys,
+    })
+}
+
+/// Stage 2: inspect each Agent's global skills directories on disk and return every skill entry
+/// not managed by Heron (real directories, external symlinks, and broken symlinks).
+pub fn collect_agent_unmanaged(snap: AgentUnmanagedSnapshot) -> Vec<AgentUnmanagedSkill> {
+    let mut out = Vec::new();
+    for spec in &snap.specs {
+        let mut seen = HashSet::new();
+        for root in &spec.global_paths {
+            if !root.is_dir() {
+                continue;
+            }
+            let Ok(entries) = std::fs::read_dir(root) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let entry_path = entry.path();
+                let Some(name) = entry_path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .filter(|n| !n.is_empty() && !n.starts_with('.'))
+                else {
+                    continue;
+                };
+                let key = heron_platform::paths::comparison_key(&entry_path);
+                if snap.managed_keys.contains(&key) || !seen.insert(key) {
+                    continue;
+                }
+                let Ok(info) = link::probe(&entry_path) else {
+                    continue;
+                };
+                let (entry_kind, link_target) = match info.kind {
+                    LinkKind::SymbolicDir | LinkKind::Junction | LinkKind::SymbolicFile => {
+                        if info.resolved_exists {
+                            if !entry_path.is_dir() || !entry_path.join("SKILL.md").is_file() {
+                                continue;
+                            }
+                            let target = entry_path
+                                .canonicalize()
+                                .ok()
+                                .or(info.target)
+                                .map(|t| heron_platform::paths::display(&t));
+                            ("foreign_link", target)
+                        } else {
+                            let target = info.target.map(|t| heron_platform::paths::display(&t));
+                            ("broken_link", target)
+                        }
+                    }
+                    LinkKind::Directory => {
+                        if !entry_path.join("SKILL.md").is_file() {
+                            continue;
+                        }
+                        ("dir", None)
+                    }
+                    LinkKind::File | LinkKind::Missing => continue,
+                };
+
+                let display_name = if entry_kind != "broken_link" {
+                    let md_str = entry_path.join("SKILL.md").to_string_lossy().to_string();
+                    crate::scan::describe(&[md_str])
+                        .into_iter()
+                        .next()
+                        .and_then(|m| m.name)
+                        .unwrap_or_else(|| name.clone())
+                } else {
+                    name.clone()
+                };
+
+                out.push(AgentUnmanagedSkill {
+                    client_id: spec.id.clone(),
+                    path: entry_path.to_string_lossy().to_string(),
+                    name,
+                    display_name,
+                    entry_kind: entry_kind.to_owned(),
+                    link_target,
+                });
+            }
+        }
+    }
+    out.sort_by(|a, b| {
+        a.client_id
+            .cmp(&b.client_id)
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    });
+    out
+}
+
+/// Enumerate every non-Heron-managed skill currently present in any Agent's global skills dir.
+pub fn list_agent_unmanaged(ctx: &Ctx) -> Result<Vec<AgentUnmanagedSkill>> {
+    Ok(collect_agent_unmanaged(snapshot_agent_unmanaged(ctx)?))
 }
 
 fn target_entry_path(detected_path: &Path) -> PathBuf {
@@ -154,11 +280,13 @@ pub fn remove_detected_safe(ctx: &mut Ctx, path: &str) -> Result<RemoveDetectedO
             .into());
     }
 
+    let skill_md_path = target_path.join("SKILL.md").to_string_lossy().to_string();
     let info = link::probe(&target_path)?;
     match info.kind {
         LinkKind::Missing => {
             ctx.db.write(|tx| {
                 detected::delete(tx, path)?;
+                detected::delete(tx, &skill_md_path)?;
                 Ok(())
             })?;
             Ok(RemoveDetectedOutcome {
@@ -179,6 +307,7 @@ pub fn remove_detected_safe(ctx: &mut Ctx, path: &str) -> Result<RemoveDetectedO
                     false,
                 )?;
                 detected::delete(tx, path)?;
+                detected::delete(tx, &skill_md_path)?;
                 event::finish(tx, id, false)?;
                 Ok(())
             })?;
@@ -201,6 +330,7 @@ pub fn remove_detected_safe(ctx: &mut Ctx, path: &str) -> Result<RemoveDetectedO
                     false,
                 )?;
                 detected::delete(tx, path)?;
+                detected::delete(tx, &skill_md_path)?;
                 event::finish(tx, id, false)?;
                 Ok(())
             })?;
@@ -413,5 +543,97 @@ mod tests {
             .unwrap();
         let err2 = remove_detected_safe(&mut ctx, &proj_md.to_string_lossy()).unwrap_err();
         assert_eq!(err2.code(), "E_SAFETY_REFUSED");
+    }
+
+    #[test]
+    fn lists_all_non_heron_skills_including_foreign_symlinks_and_real_dirs() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path();
+        let mut ctx = test_ctx(home);
+
+        // External skill directory outside any agent
+        let ext_dir = home.join("javaspace/REA/wechat-mp");
+        std::fs::create_dir_all(&ext_dir).unwrap();
+        std::fs::write(
+            ext_dir.join("SKILL.md"),
+            "---\nname: wechat-mp\ndescription: WeChat\n---\n# body",
+        )
+        .unwrap();
+
+        let agents_dir = home.join(".agents/skills");
+        std::fs::create_dir_all(&agents_dir).unwrap();
+
+        // 1) Foreign symlink -> external skill
+        let foreign_link = agents_dir.join("wechat-mp");
+        link::create_dir_link(&ext_dir, &foreign_link, ProjectionMode::Symlink).unwrap();
+
+        // 2) Local unmanaged real dir
+        let local_dir = agents_dir.join("orca-cli");
+        std::fs::create_dir_all(&local_dir).unwrap();
+        std::fs::write(
+            local_dir.join("SKILL.md"),
+            "---\nname: orca-cli\n---\n# orca",
+        )
+        .unwrap();
+
+        // 3) Regular non-skill file (should be ignored)
+        std::fs::write(agents_dir.join("skills-lock.json"), "{}").unwrap();
+
+        // 4) Managed Heron projection (should be excluded)
+        let store_skill = ctx.store_root().join("managed-one");
+        std::fs::create_dir_all(&store_skill).unwrap();
+        std::fs::write(store_skill.join("SKILL.md"), "---\nname: managed-one\n---\n").unwrap();
+        let managed_link = agents_dir.join("managed-one");
+        link::create_dir_link(&store_skill, &managed_link, ProjectionMode::Symlink).unwrap();
+        ctx.db
+            .write(|tx| {
+                skill::insert(
+                    tx,
+                    &SkillRow {
+                        slug: "managed-one".into(),
+                        display_name: "managed-one".into(),
+                        description: String::new(),
+                        tags: vec![],
+                        status: "active".into(),
+                        origin: "store".into(),
+                        storage_path: None,
+                        subpath: None,
+                        created_at: String::new(),
+                        updated_at: String::new(),
+                    },
+                )?;
+                projection::insert(
+                    tx,
+                    &ProjectionRow {
+                        slug: "managed-one".into(),
+                        target_id: "agents:global".into(),
+                        link_name: "managed-one".into(),
+                        path: managed_link.to_string_lossy().to_string(),
+                        mode: "symlink".into(),
+                        ..Default::default()
+                    },
+                )?;
+                Ok(())
+            })
+            .unwrap();
+
+        let items = list_agent_unmanaged(&ctx).unwrap();
+        let agent_items: Vec<_> = items.iter().filter(|i| i.client_id == "agents").collect();
+        assert_eq!(agent_items.len(), 2, "got: {agent_items:?}");
+
+        let orca = agent_items.iter().find(|i| i.name == "orca-cli").unwrap();
+        assert_eq!(orca.entry_kind, "dir");
+        assert!(orca.link_target.is_none());
+
+        let wechat = agent_items.iter().find(|i| i.name == "wechat-mp").unwrap();
+        assert_eq!(wechat.entry_kind, "foreign_link");
+        assert!(wechat.link_target.is_some());
+
+        // Safe delete on the foreign symlink path removes only the link, preserving ext_dir.
+        let out = remove_detected_safe(&mut ctx, &wechat.path).unwrap();
+        assert_eq!(out.action, "unlinked");
+        assert!(ext_dir.join("SKILL.md").is_file());
+        let after = list_agent_unmanaged(&ctx).unwrap();
+        assert!(after.iter().all(|i| i.name != "wechat-mp"));
     }
 }

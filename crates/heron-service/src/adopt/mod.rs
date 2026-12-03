@@ -127,6 +127,13 @@ pub struct AdoptReport {
     pub errors: Vec<String>,
 }
 
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct LiveBindProjectReport {
+    pub adopted: Vec<String>,
+    pub projected: usize,
+    pub errors: Vec<String>,
+}
+
 /// Fingerprints of the managed skills, taken once for a whole batch.
 ///
 /// Deduplicating each row against the store meant re-hashing every skill directory per selected
@@ -769,6 +776,75 @@ pub fn execute_paths(
         }
     }
     report
+}
+
+/// Live-bind standalone external skills (registering `storage_path` without moving the original
+/// directory) and immediately project them to the selected Agent targets.
+pub fn live_bind_and_project(
+    ctx: &mut Ctx,
+    paths: &[String],
+    target_ids: &[String],
+    mode: Option<ProjectionMode>,
+) -> Result<LiveBindProjectReport> {
+    let plans = plan_paths(ctx, paths)?;
+    let mut report = LiveBindProjectReport {
+        adopted: vec![],
+        projected: 0,
+        errors: vec![],
+    };
+    for plan in &plans {
+        let adopted_slugs = match execute(ctx, plan, AdoptPlacement::LiveBind) {
+            Ok(outcome) => {
+                report.errors.extend(outcome.errors);
+                outcome.adopted
+            }
+            Err(e) => {
+                let msg = e.as_msg();
+                report.errors.push(format!(
+                    "{}: {} {}",
+                    plan.detail.path,
+                    msg.code,
+                    msg.params
+                        .get("detail")
+                        .map(String::as_str)
+                        .unwrap_or_default()
+                ));
+                continue;
+            }
+        };
+        for slug in adopted_slugs {
+            if !report.adopted.contains(&slug) {
+                report.adopted.push(slug.clone());
+            }
+            for target_id in target_ids {
+                let req = crate::project::ProjectRequest {
+                    slug: slug.clone(),
+                    target_id: target_id.clone(),
+                    mode,
+                    link_name: None,
+                };
+                match crate::project::plan(ctx, &req)
+                    .and_then(|(p_plan, p_req)| crate::project::apply(ctx, &req, &p_plan, &p_req))
+                {
+                    Ok(_) => {
+                        report.projected += 1;
+                    }
+                    Err(e) => {
+                        let msg = e.as_msg();
+                        report.errors.push(format!(
+                            "{slug} -> {target_id}: {} {}",
+                            msg.code,
+                            msg.params
+                                .get("detail")
+                                .map(String::as_str)
+                                .unwrap_or_default()
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    Ok(report)
 }
 
 /// List all active skills, backfilling any legacy blank descriptions from `SKILL.md` once per

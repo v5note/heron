@@ -248,3 +248,58 @@ fn installer_lockfile_provenance_is_recorded_on_adopt() {
     assert_eq!(links.len(), 1, "{links:?}");
     assert_eq!(links[0].target_id, "agents:global", "{links:?}");
 }
+
+#[cfg(unix)]
+#[test]
+fn live_bind_and_project_standalone_external_skill_to_agents() {
+    let env = Env::new();
+    let real = env.home.join("javaspace/REA/publicity-studio");
+    write_skill(&real, "publicity-studio");
+
+    // Pre-existing user symlink in `.agents/skills` (so scan discovers the external dir under custom)
+    let agents_skills = env.skills_dir();
+    fs::create_dir_all(&agents_skills).unwrap();
+    std::os::unix::fs::symlink(&real, agents_skills.join("publicity-studio")).unwrap();
+
+    let claude_skills = env.home.join(".claude/skills");
+    fs::create_dir_all(&claude_skills).unwrap();
+
+    let mut ctx = env.ctx();
+    scan::run(&mut ctx, &env.home, &ScanRequest::default()).unwrap();
+    let row = candidate(&ctx, "publicity-studio");
+    assert_eq!(row.client_id.as_deref(), Some("custom"));
+
+    let report = adopt::live_bind_and_project(
+        &mut ctx,
+        std::slice::from_ref(&row.path),
+        &["agents:global".to_owned(), "claude:global".to_owned()],
+        Some(heron_core::ProjectionMode::Symlink),
+    )
+    .unwrap();
+
+    assert!(report.errors.is_empty(), "{:?}", report.errors);
+    assert_eq!(report.adopted, vec!["publicity-studio".to_owned()]);
+    assert_eq!(report.projected, 2);
+
+    // Original directory stays untouched as a real directory (not moved into ~/.heron/skills)
+    let real_canon = real.canonicalize().unwrap();
+    assert!(real.is_dir());
+    assert!(!heron_platform::link::probe(&real).unwrap().kind.is_link());
+    assert!(!ctx.skill_path("publicity-studio").exists());
+
+    // Skill row points to the external directory via storage_path
+    let stored = skill::get(ctx.db.conn(), "publicity-studio")
+        .unwrap()
+        .expect("skill registered");
+    assert_eq!(
+        stored.storage_path.as_deref(),
+        Some(real_canon.to_string_lossy().as_ref())
+    );
+
+    // Both projections are recorded in DB (including the pre-existing `.agents/skills` symlink!)
+    let links = projection::list_for_skill(ctx.db.conn(), "publicity-studio").unwrap();
+    assert_eq!(links.len(), 2, "{links:?}");
+    assert!(links.iter().any(|l| l.target_id == "agents:global"));
+    assert!(links.iter().any(|l| l.target_id == "claude:global"));
+    assert!(claude_skills.join("publicity-studio/SKILL.md").is_file());
+}

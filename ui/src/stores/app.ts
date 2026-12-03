@@ -4,10 +4,10 @@ import { defineStore } from "pinia";
 import { api, onEvent, type AdoptResult, type AppError, type CancelAck, type StartAck } from "../api";
 import { readAutostart, writeAutostart } from "../api/autostart";
 import type {
-  AppPaths, ClientRow, CustomClientInput, DetectedRow, DoctorDone, DoctorProgress, DoctorReport,
-  FavoriteRow, MarketInfo, Msg, ScanPhase, ScanProgress, SkillRow, StarPrompt, TargetRow,
-  UnknownAgentCandidate, UpgradeCandidate, UpgradeOutcome, UpgradesDone, UpgradesProgress,
-  VerifyDone, VerifyProgress, VisibilityReport,
+  AgentUnmanagedSkill, AppPaths, ClientRow, CustomClientInput, DetectedRow, DoctorDone,
+  DoctorProgress, DoctorReport, FavoriteRow, LiveBindProjectReport, MarketInfo, Msg, ScanPhase,
+  ScanProgress, SkillRow, StarPrompt, TargetRow, UnknownAgentCandidate, UpgradeCandidate,
+  UpgradeOutcome, UpgradesDone, UpgradesProgress, VerifyDone, VerifyProgress, VisibilityReport,
 } from "../api/types";
 import { messageFor } from "../i18n";
 import {
@@ -316,6 +316,7 @@ export const useAppStore = defineStore("app", {
     /** 见 `FavoriteDraft`：来源页 → 收藏页抽屉的一次性交接。 */
     favDraft: null as FavoriteDraft | null,
     detected: [] as DetectedRow[],
+    agentUnmanaged: [] as AgentUnmanagedSkill[],
     targets: [] as TargetRow[],
     clients: [] as ClientRow[],
     unknownAgents: [] as UnknownAgentCandidate[],
@@ -594,6 +595,7 @@ export const useAppStore = defineStore("app", {
           this.loadFavorites(),
           this.loadMarkets(),
           this.loadUnknownAgents(),
+          this.loadAgentUnmanaged(),
           this.starLoad(),
         ]);
         // Wait for event listeners before starting streamed jobs so terminal events are never missed.
@@ -626,6 +628,7 @@ export const useAppStore = defineStore("app", {
       await Promise.all([
         track(this.loadSkills()),
         track(this.loadDetected()),
+        track(this.loadAgentUnmanaged()),
         track(this.loadTargets()),
         track(this.loadClients()),
         track(this.loadUnknownAgents()),
@@ -685,6 +688,13 @@ export const useAppStore = defineStore("app", {
         this.scan.newDelays = {};
       } catch (e) {
         this.fail(e);
+      }
+    },
+    async loadAgentUnmanaged() {
+      try {
+        this.agentUnmanaged = await api.agentUnmanagedList();
+      } catch {
+        // Non-fatal in browser-only preview without Rust host.
       }
     },
     async loadTargets() {
@@ -813,6 +823,7 @@ export const useAppStore = defineStore("app", {
         });
       }
       this.visibility = rest;
+      void this.loadAgentUnmanaged();
       if (this.verifyRun.running) {
         verifyDirty = true;
       }
@@ -1010,6 +1021,7 @@ export const useAppStore = defineStore("app", {
         void this.loadClients();
         void this.loadTargets();
         void this.loadUnknownAgents();
+        void this.loadAgentUnmanaged();
         // 扫描完成后自动体检: the fresh inventory a just-finished scan wrote is exactly what a
         // check-up needs, so run one now when the setting is on. It is a job with its own `doctorRun`
         // state, so nothing here waits for it and the 体检 controls show it running exactly as if the
@@ -1284,11 +1296,24 @@ export const useAppStore = defineStore("app", {
         this.fail(e);
       }
     },
+    async liveBindAndProject(paths: string[], targetIds: string[], mode: ProjectionMode) {
+      this.busy = true;
+      let result: LiveBindProjectReport = { adopted: [], projected: 0, errors: [] };
+      try {
+        result = await api.adoptLiveBindAndProject(paths, targetIds, mode);
+        await this.refreshAll();
+      } catch (e) {
+        this.fail(e);
+      } finally {
+        this.busy = false;
+      }
+      return result;
+    },
     async removeDetectedSafe(path: string) {
       this.busy = true;
       try {
         const out = await api.detectedRemoveSafe(path);
-        await this.loadDetected();
+        await Promise.all([this.loadDetected(), this.loadAgentUnmanaged()]);
         const key = out.action === "unlinked" ? "graph.toastUnlinked" : "graph.toastTrashed";
         this.toast("ok", messageFor(key));
         return out;

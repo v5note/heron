@@ -265,7 +265,17 @@
     "copyPath": "Copy address",
     "copied": "Copied",
     "copyFailed": "Copy failed — check clipboard permissions",
-    "ready": "Ready to adopt"
+    "ready": "Ready to adopt",
+    "projectToAgents": "Project to Agents",
+    "projectModalTitle": "Project directly to Agents",
+    "projectModalLead": "Live-bind into the library without moving the original folder, then project to selected agents.",
+    "projectModalSkills": "Skills to project ({n})",
+    "projectModalMode": "Projection mode",
+    "projectModalTargets": "Target agents",
+    "projectConfirm": "Project now ({n})",
+    "projecting": "Projecting…",
+    "projectDoneToast": "Live-bound {skills} skill(s) and projected to {n} target(s)",
+    "projectFailedToast": "{n} projection(s) failed: {detail}"
   },
   "favorites": {
     "title": "My favourites",
@@ -559,7 +569,24 @@
       "frontmatter-invalid": "Invalid frontmatter",
       "store-missing": "Store missing",
       "duplicate-content": "Duplicate content"
-    }
+    },
+    "actionLabels": {
+      "reproject": "Reproject",
+      "unproject": "Unproject",
+      "ignore": "Ignore",
+      "open-directory": "Open folder",
+      "export-diagnostics": "Copy diagnostic",
+      "restore-from-backup": "Open trash",
+      "remove": "Remove",
+      "merge": "Merge"
+    },
+    "batchReproject": "Reproject all ({n})",
+    "batchUnproject": "Clear all ({n})",
+    "batchRunning": "Fixing ({done}/{total})…",
+    "fixDone": "Completed “{action}”",
+    "fixBatchDone": "Completed {ok} “{action}” fixes",
+    "fixBatchPartial": "{ok} succeeded, {failed} failed",
+    "diagCopied": "Diagnostic details copied to clipboard"
   },
   "settings": {
     "title": "Settings",
@@ -862,8 +889,9 @@
     "modeCopy": "Copy",
     "connectedSkills": "Connected skills",
     "noneConnected": "No skills connected to this agent yet.",
-    "unmanagedSection": "Unadopted (original folder)",
+    "unmanagedSection": "Not managed by Heron",
     "unmanagedCount": "{n}",
+    "deleteUnmanagedBtn": "Delete",
     "quickEnableSection": "Quick enable from library",
     "allConnected": "All library skills are connected to this agent.",
     "skillInspectorDesc": "Library skill",
