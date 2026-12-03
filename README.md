@@ -9,6 +9,7 @@
 </p>
 
 <p align="center">
+  <img src="https://img.shields.io/badge/Release-v0.2.0-111814.svg" alt="Release v0.2.0" />
   <img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License MIT" />
   <img src="https://img.shields.io/badge/Rust-1.80%2B%20(2021)-orange.svg" alt="Rust Version" />
   <img src="https://img.shields.io/badge/Tauri-v2-24c8db.svg" alt="Tauri 2" />
@@ -17,15 +18,19 @@
 </p>
 
 <p align="center">
-  English · <a href="README.zh-CN.md">中文文档</a>
+  English · <a href="README.zh-CN.md">中文文档</a> · <a href="releases/0.2.0.md">v0.2.0 Release Notes</a> · <a href="promo/">Promo Videos &amp; Covers</a>
 </p>
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="images/首页-深色.png" />
-    <source media="(prefers-color-scheme: light)" srcset="images/首页-浅色.png" />
-    <img alt="Heron Overview" src="images/首页-浅色.png" width="920" />
+    <source media="(prefers-color-scheme: dark)" srcset="images/关系星图-深色.png" />
+    <source media="(prefers-color-scheme: light)" srcset="images/关系星图-浅色.png" />
+    <img alt="Heron Relationship Graph" src="images/关系星图-浅色.png" width="920" />
   </picture>
+</p>
+
+<p align="center">
+  <sub>🎬 Watch Promo Videos: <a href="promo/heron-promo-24s-landscape.mp4">24s Compact (16:9)</a> · <a href="promo/heron-promo-48s-landscape.mp4">48s Full Tour (16:9)</a> · <a href="promo/heron-promo-24s-portrait.mp4">24s Vertical (9:16)</a> · <a href="promo/heron-promo-48s-portrait.mp4">48s Vertical (9:16)</a></sub>
 </p>
 
 ---
@@ -97,26 +102,30 @@ flowchart LR
 
 ## Interface Showcase
 
-> Screenshots automatically adapt to your GitHub Light / Dark theme. The desktop app ships with **4 curated themes** (*Default*, *Dusk*, *Forest Ink*, *Evening Clear*), Auto / Light / Dark modes, and a global `⌘K` / `Ctrl+K` search palette.
+> Screenshots automatically adapt to your GitHub Light / Dark theme. The v0.2.0 desktop app features a **native macOS-style three-pane layout**, an interactive **Relationship Graph**, **4 curated themes** (*Default*, *Dusk*, *Forest Ink*, *Evening Clear*), Auto / Light / Dark modes, and a global `⌘K` / `Ctrl+K` search palette.
 
-| My Skills (Grid / List & Batch Projection) | Per-Client Projection Drawer |
+| Relationship Graph (Per-Skill / Per-Agent Focus) | Public Library (Grid & Per-Client Inspector) |
 |---|---|
-| <picture><source media="(prefers-color-scheme: dark)" srcset="images/我的Skill-深色.png" /><source media="(prefers-color-scheme: light)" srcset="images/我的Skill-浅色.png" /><img alt="My Skills" src="images/我的Skill-浅色.png" /></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="images/我的Skill-深色2.png" /><source media="(prefers-color-scheme: light)" srcset="images/我的Skill-浅色2.png" /><img alt="Skill Projection Drawer" src="images/我的Skill-浅色2.png" /></picture> |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="images/关系星图-深色.png" /><source media="(prefers-color-scheme: light)" srcset="images/关系星图-浅色2.png" /><img alt="Relationship Graph" src="images/关系星图-浅色2.png" /></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="images/公共库-深色.png" /><source media="(prefers-color-scheme: light)" srcset="images/公共库-浅色.png" /><img alt="Public Library" src="images/公共库-浅色.png" /></picture> |
 
-| Discover (Unmanaged Skills on Disk) | Sources & Markets (Unified Search) |
+| Batch Adopt (On-Device Scan & dry-run Preview) | Discover & Install (6 Marketplaces + Git URLs) |
 |---|---|
-| <picture><source media="(prefers-color-scheme: dark)" srcset="images/发现-深色.png" /><source media="(prefers-color-scheme: light)" srcset="images/发现-浅色.png" /><img alt="Discover" src="images/发现-浅色.png" /></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="images/来源与市场-深色.png" /><source media="(prefers-color-scheme: light)" srcset="images/来源与市场-浅色.png" /><img alt="Sources and Markets" src="images/来源与市场-浅色.png" /></picture> |
+| <img alt="Batch Adopt Preview" src="images/收拢-浅色1.png" /> | <img alt="Discover and Install" src="images/发现与安装-浅色.png" /> |
 
 <details>
-<summary><strong>More views: Favourites, Updates, Health (Doctor), and Settings</strong></summary>
+<summary><strong>More views: Global ⌘K Search, Library List, Favourites, Unmanaged Skills, Settings & Promo Cover</strong></summary>
 
-| My Favourites | Updates (Three-Way Merge) |
+| Global `⌘K` Search Palette | Public Library (List View) |
 |---|---|
-| <picture><source media="(prefers-color-scheme: dark)" srcset="images/我的收藏-深色.png" /><source media="(prefers-color-scheme: light)" srcset="images/我的收藏-浅色.png" /><img alt="My Favourites" src="images/我的收藏-浅色.png" /></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="images/更新-深色.png" /><source media="(prefers-color-scheme: light)" srcset="images/更新-浅色.png" /><img alt="Updates" src="images/更新-浅色.png" /></picture> |
+| <img alt="Global Search" src="images/搜索-浅色.png" /> | <img alt="Library List View" src="images/公共库-浅色-列表.png" /> |
 
-| Health / Doctor (Read-Only Diagnostics) | Settings (4 Themes, Modes & General) |
+| My Favourites (One-Click Multi-Agent Distribution) | Unmanaged Skills on Disk |
 |---|---|
-| <picture><source media="(prefers-color-scheme: dark)" srcset="images/体检-深色.png" /><source media="(prefers-color-scheme: light)" srcset="images/体检-浅色.png" /><img alt="Health Diagnostics" src="images/体检-浅色.png" /></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="images/设置-深色.png" /><source media="(prefers-color-scheme: light)" srcset="images/设置-浅色.png" /><img alt="Settings" src="images/设置-浅色.png" /></picture> |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="images/我的收藏-深色.png" /><source media="(prefers-color-scheme: light)" srcset="images/我的收藏-浅色.png" /><img alt="My Favourites" src="images/我的收藏-浅色.png" /></picture> | <img alt="Unmanaged Skills" src="images/收拢-浅色.png" /> |
+
+| Settings (4 Themes, Recycle Bin & General) | Promo Cover (4:3 Landscape) |
+|---|---|
+| <picture><source media="(prefers-color-scheme: dark)" srcset="images/设置-深色.png" /><source media="(prefers-color-scheme: light)" srcset="images/设置-浅色.png" /><img alt="Settings" src="images/设置-浅色.png" /></picture> | <img alt="Heron Promo Cover" src="promo/heron-cover-landscape.png" /> |
 
 </details>
 
@@ -228,13 +237,16 @@ heron lock apply --file heron.lock      # Install missing skills to reproduce th
 ### Requirements
 
 - **git 2.38+** (Required: Three-way merges depend on `git merge-tree --write-tree`);
-- **macOS 12+** or **Windows 10 1803+** (Windows uses the built-in WebView2 runtime);
-- Linux core is functional; official release packages currently target macOS (Apple Silicon & Intel) and Windows (x64).
+- **macOS 12+**, **Windows 10 1803+** (uses the built-in WebView2 runtime), or **Linux (x64)** (requires WebKitGTK 4.1 & GTK 3).
 
 ### Install
 
-* **Desktop Application (Recommended)**: Download `Heron_0.2.0_aarch64.dmg` (macOS Apple Silicon), `Heron_0.2.0_x64.dmg` (macOS Intel), or `Heron_0.2.0_x64-setup.exe` (Windows x64) from [Releases](https://github.com/v5note/heron/releases).
-  * *First-launch note*: Releases use Tauri's **minisign update signing** without paid OS code-signing certificates. On first launch, right-click → Open on macOS, or click *"More info" → "Run anyway"* on Windows. Subsequent in-app updates are cryptographically verified via minisign. See [`docs/SIGNING.md`](docs/SIGNING.md) for details.
+* **Desktop Application (Recommended)**: Download the installer for your platform from [Releases](https://github.com/v5note/heron/releases):
+  * **macOS (Apple Silicon)**: `Heron_0.2.0_aarch64.dmg`
+  * **macOS (Intel)**: `Heron_0.2.0_x64.dmg`
+  * **Windows (x64)**: `Heron_0.2.0_x64-setup.exe`
+  * **Linux (x64)**: `Heron_0.2.0_amd64.AppImage` / `heron_0.2.0_amd64.deb`
+  * *First-launch note*: Releases use Tauri's **minisign update signing** without paid OS code-signing certificates. On first launch, right-click → Open on macOS, click *"More info" → "Run anyway"* on Windows, or `chmod +x` the AppImage on Linux. Subsequent in-app updates are cryptographically verified via minisign. See [`docs/SIGNING.md`](docs/SIGNING.md) for details.
 * **Command Line**: Build from source or use the standalone `heron` binary:
   ```bash
   heron --version
@@ -270,19 +282,20 @@ Before Adoption                               After Adoption
 
 ## Desktop App Navigation
 
-The desktop application follows a **Workbench → Collect · Distribute → Maintain** layout with a global search palette (`⌘K` / `Ctrl+K`), native menu bar (macOS/Linux), system tray, and instant theme/language switching:
+The v0.2.0 desktop application adopts a **native macOS-style three-pane layout** (resizable sidebar + canvas + right inspector) organized into **Workbench → Local Agents → Maintenance Dock**, with a global `⌘K` / `Ctrl+K` search palette, system tray, and 4 live-switchable light/dark themes:
 
 | Group | View | Purpose |
 |---|---|---|
-| **Workbench** | **Overview (`概览`)** | **Action Center**: Decision queue showing only items needing action (broken links, merge conflicts, available upgrades, unmanaged skills), live system readouts, and one-click client target switches. |
-| **Collect · Distribute** | **My skills (`我的 Skill`)** | **Asset Library**: List & Grid views with batch projection (`Project to...`), status filtering (`All` / `Issues`), and a detail drawer for per-client enable/disable toggling. |
-| | **Discover (`发现`)** | Browse unmanaged skills detected on disk; filter by client, choose placement strategy (*recommended / replace / keep-original / live-bind*), preview, and batch adopt. |
-| | **My favourites (`我的收藏`)** | Bookmark Git repositories and marketplace links; filter by installable vs link-only vs installed, preview plans, and install with one click. |
-| | **Sources & markets (`来源与市场`)** | Unified search across 6 built-in marketplaces with live latency probing, grouped results, direct Git URL installs, and one-click bookmarking. |
-| **Maintain** | **Updates (`更新`)** | Tracks upstream commits vs local edits (`up to date`, `has update`, `local modified`, `diverged`, `not tracked`); runs three-way merges with a visual per-file conflict editor. |
+| **Workbench** | **Relationship Graph (`关系星图`)** | **Visual Topology Hub**: Renders color-coded Bezier connections between every skill in your central library and each AI client; click any skill or agent to focus its connections, and toggle `Symlink` / `Copy` or individual switches in the right inspector. |
+| | **Public Library (`公共库`)** | **Single Source of Truth**: Grid & List views with instant filtering and batch projection; select any skill to inspect metadata and toggle per-client availability in the right inspector. |
+| | **Discover & Install (`发现与安装`)** | **Unified Search & Direct Install**: Search 6 built-in marketplaces from one bar, paste any GitHub / GitLab / ModelScope URL to install directly, or bookmark for later. |
+| | **My Favourites (`我的收藏`)** | **Personal Bookmark Vault**: Manage saved Git repositories and marketplace entries, and distribute to multiple selected agents in one step. |
+| **Local Agents** | **13 Built-in + Custom Agents** | Automatically probes installed AI clients and discovers unknown agent skill folders on disk (one-click onboarding), plus **`+ Add Custom Agent`** for any custom tool directory. |
+| **Maintenance Dock** | **Adopt (`收拢`)** | Scans unmanaged skills scattered across disk with client filters, a `dry-run` preview modal, and one-click batch adoption—automatically ignoring Heron's own projections via `.heron-projection.json`. |
+| | **Updates (`更新`)** | Cancellable background update checks streaming progress via events, stat cards, filters, and three-way `git merge-tree` upgrades with a visual per-file conflict resolver. |
 | | **Health (`体检`)** | Read-only diagnostics for broken links, missing store directories, duplicate content, and pathological nesting (`skills/.claude/skills/`), with explicit confirmation dialogs for any cleanup. |
-| | **Projects (`项目`)** | Discover and register workspace projects containing client skill directories (`.claude/skills`, `.cursor/skills`, etc.). |
-| | **Settings (`设置`)** | 4 color themes (*Default*, *Dusk*, *Forest Ink*, *Evening Clear*), Auto/Light/Dark mode, language (English / Simplified Chinese), default projection mode, auto-scan/auto-doctor toggles, merge preference, proxy, autostart, minisign-verified app updates, and client capability table. |
+| | **Projects (`项目`)** | Read-only master–detail view discovering workspace project skill targets (`.claude/skills`, `.cursor/skills`, etc.) with filtering and quick open-in-finder actions. |
+| | **Settings (`设置`)** | macOS System Settings–style sectioned navigation: 4 color themes (*Default*, *Dusk*, *Forest Ink*, *Evening Clear*), Auto/Light/Dark modes, language toggle, Recycle Bin (with `SKILL.md` preview & single/batch restore), data directory management, proxy, autostart, and minisign-verified app updates. |
 
 ---
 

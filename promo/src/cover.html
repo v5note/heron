@@ -1,0 +1,262 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>Heron Promo Cover</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { background: #000; overflow: hidden; }
+  body { font-family: "PingFang SC", -apple-system, "SF Pro Display", "Helvetica Neue", sans-serif; -webkit-font-smoothing: antialiased; }
+  #canvas {
+    position: relative;
+    overflow: hidden;
+    background: linear-gradient(135deg, #f8ddd1 0%, #f1e2ec 38%, #e1d6f5 72%, #d1e2fa 100%);
+  }
+  .orb { position: absolute; border-radius: 50%; filter: blur(80px); pointer-events: none; }
+  .orb1 { width: 62%; height: 62%; left: -16%; top: -18%; background: radial-gradient(circle, rgba(255, 184, 138, 0.75), transparent 70%); }
+  .orb2 { width: 68%; height: 68%; right: -18%; bottom: -20%; background: radial-gradient(circle, rgba(164, 146, 245, 0.65), transparent 70%); }
+  .orb3 { width: 52%; height: 52%; left: 32%; bottom: -16%; background: radial-gradient(circle, rgba(132, 204, 248, 0.55), transparent 70%); }
+
+  /* Subtle grid texture for editorial polish */
+  .grid-tex {
+    position: absolute; inset: 0;
+    background-image: radial-gradient(rgba(30, 22, 48, 0.06) 1.2px, transparent 1.2px);
+    background-size: 26px 26px;
+    mask-image: linear-gradient(180deg, rgba(0,0,0,0.5) 0%, rgba(0,0,0,0.12) 100%);
+    -webkit-mask-image: linear-gradient(180deg, rgba(0,0,0,0.5) 0%, rgba(0,0,0,0.12) 100%);
+  }
+
+  /* Brand header pill */
+  .brand-row { display: flex; align-items: center; gap: 14px; }
+  .logo-box {
+    background: #ffffff;
+    border-radius: 24%;
+    display: flex; align-items: center; justify-content: center;
+    box-shadow: 0 12px 28px rgba(45, 25, 65, 0.16), 0 0 0 1px rgba(0,0,0,0.06);
+    flex: none;
+  }
+  .logo-box img { width: 82%; height: 82%; object-fit: contain; }
+  .brand-name { font-weight: 800; color: #16121f; letter-spacing: -0.02em; }
+  .brand-cn { font-weight: 700; color: #4a4259; margin-left: 6px; }
+  .badge-dark {
+    background: #14121a;
+    color: #fff;
+    font-weight: 700;
+    border-radius: 999px;
+    display: inline-flex; align-items: center; gap: 8px;
+    box-shadow: 0 12px 26px rgba(20, 14, 34, 0.22);
+    letter-spacing: 0.02em;
+  }
+  .badge-dark .dot { width: 9px; height: 9px; border-radius: 50%; background: #4ade80; box-shadow: 0 0 10px #4ade80; }
+
+  /* Main punchy title */
+  .title {
+    font-weight: 900;
+    color: #14101d;
+    letter-spacing: -0.02em;
+    line-height: 1.12;
+  }
+  .title .hl {
+    position: relative;
+    display: inline-block;
+    color: #ffffff;
+    background: linear-gradient(135deg, #16121f 0%, #2c243d 100%);
+    border-radius: 18px;
+    padding: 2px 18px 6px;
+    box-shadow: 0 14px 32px rgba(24, 16, 42, 0.25);
+  }
+  .title .accent {
+    color: #e87a1e;
+  }
+  .subtitle {
+    color: #3d354d;
+    font-weight: 600;
+    line-height: 1.4;
+  }
+
+  /* Feature pills */
+  .tags { display: flex; flex-wrap: wrap; gap: 10px; }
+  .tag-pill {
+    background: rgba(255, 255, 255, 0.85);
+    border: 1.5px solid rgba(30, 20, 50, 0.1);
+    color: #1f192b;
+    font-weight: 700;
+    border-radius: 999px;
+    backdrop-filter: blur(12px);
+    box-shadow: 0 8px 20px rgba(60, 40, 90, 0.08);
+    display: inline-flex; align-items: center; gap: 7px;
+  }
+  .tag-pill .ic-dot { width: 8px; height: 8px; border-radius: 50%; }
+
+  /* Floating UI showcase */
+  .shot-wrap {
+    position: absolute;
+    border-radius: 20px;
+    overflow: hidden;
+    background: #fff;
+    box-shadow:
+      0 36px 80px rgba(48, 28, 72, 0.28),
+      0 12px 28px rgba(30, 18, 48, 0.16),
+      0 0 0 1.5px rgba(255, 255, 255, 0.75);
+  }
+  .shot-wrap img { display: block; width: 100%; height: 100%; object-fit: cover; }
+
+  .shot-secondary {
+    position: absolute;
+    border-radius: 16px;
+    overflow: hidden;
+    background: #141a16;
+    box-shadow:
+      0 28px 64px rgba(25, 16, 40, 0.34),
+      0 0 0 1.5px rgba(255, 255, 255, 0.22);
+  }
+  .shot-secondary img { display: block; width: 100%; height: 100%; object-fit: cover; }
+
+  /* Floating callout chip on UI */
+  .float-chip {
+    position: absolute;
+    background: #14121a;
+    color: #fff;
+    font-weight: 700;
+    border-radius: 999px;
+    display: flex; align-items: center; gap: 10px;
+    box-shadow: 0 18px 40px rgba(20, 12, 34, 0.32), inset 0 0 0 1px rgba(255,255,255,0.12);
+    white-space: nowrap;
+  }
+  .float-chip k { color: #ffb24a; font-style: normal; }
+
+  /* ================= LANDSCAPE 1200x900 (4:3) ================= */
+  .landscape { width: 1200px; height: 900px; }
+  .landscape .content {
+    position: relative; z-index: 3;
+    padding: 52px 56px 0;
+  }
+  .landscape .top-bar {
+    display: flex; align-items: center; justify-content: space-between;
+  }
+  .landscape .logo-box { width: 64px; height: 64px; }
+  .landscape .brand-name { font-size: 38px; }
+  .landscape .brand-cn { font-size: 26px; }
+  .landscape .badge-dark { font-size: 22px; padding: 10px 22px; }
+  .landscape .title { font-size: 76px; margin-top: 26px; }
+  .landscape .title .hl { padding: 0 18px 6px; border-radius: 16px; }
+  .landscape .subtitle { font-size: 28px; margin-top: 16px; }
+  .landscape .tags { margin-top: 22px; }
+  .landscape .tag-pill { font-size: 21px; padding: 9px 18px; }
+
+  .landscape .shot-main {
+    left: 48px; bottom: -34px;
+    width: 830px; height: 470px;
+    transform: rotate(-1.5deg);
+    z-index: 2;
+  }
+  .landscape .shot-main img { object-position: 52% 16%; }
+  .landscape .shot-sub {
+    right: -36px; bottom: 14px;
+    width: 475px; height: 295px;
+    transform: rotate(3.2deg);
+    z-index: 3;
+  }
+  .landscape .shot-sub img { object-position: 45% 22%; }
+  .landscape .float-chip {
+    right: 48px; bottom: 326px;
+    font-size: 24px; padding: 13px 24px;
+    z-index: 5;
+  }
+
+  /* ================= PORTRAIT 900x1200 (3:4) ================= */
+  .portrait { width: 900px; height: 1200px; }
+  .portrait .content {
+    position: relative; z-index: 3;
+    padding: 58px 50px 0;
+    text-align: center;
+    display: flex; flex-direction: column; align-items: center;
+  }
+  .portrait .top-bar {
+    width: 100%;
+    display: flex; align-items: center; justify-content: space-between;
+  }
+  .portrait .logo-box { width: 66px; height: 66px; }
+  .portrait .brand-name { font-size: 38px; }
+  .portrait .brand-cn { font-size: 26px; }
+  .portrait .badge-dark { font-size: 21px; padding: 10px 20px; }
+  .portrait .title { font-size: 82px; margin-top: 38px; line-height: 1.15; }
+  .portrait .title .hl { padding: 2px 20px 8px; border-radius: 18px; }
+  .portrait .subtitle { font-size: 29px; margin-top: 20px; }
+  .portrait .tags { margin-top: 26px; justify-content: center; }
+  .portrait .tag-pill { font-size: 22px; padding: 10px 20px; }
+
+  .portrait .shot-main {
+    left: 34px; bottom: 72px;
+    width: 832px; height: 486px;
+    transform: rotate(-1.6deg);
+    z-index: 2;
+  }
+  .portrait .shot-main img { object-position: 50% 15%; }
+  .portrait .shot-sub {
+    right: -28px; bottom: -18px;
+    width: 470px; height: 270px;
+    transform: rotate(3.5deg);
+    z-index: 3;
+  }
+  .portrait .shot-sub img { object-position: 45% 22%; }
+  .portrait .float-chip {
+    left: 50%; bottom: 526px;
+    transform: translateX(-50%);
+    font-size: 25px; padding: 13px 26px;
+    z-index: 5;
+  }
+</style>
+</head>
+<body>
+<div id="canvas" class="landscape">
+  <div class="orb orb1"></div>
+  <div class="orb orb2"></div>
+  <div class="orb orb3"></div>
+  <div class="grid-tex"></div>
+
+  <div class="content">
+    <div class="top-bar">
+      <div class="brand-row">
+        <div class="logo-box"><img src="../build/assets/icon.png" alt="Heron" /></div>
+        <div><span class="brand-name">Heron</span><span class="brand-cn">苍鹭</span></div>
+      </div>
+      <div class="badge-dark"><span class="dot"></span>开源免费 · Rust + Tauri 2</div>
+    </div>
+
+    <div class="title" id="titleEl">
+      Agent Skill<br /><span class="hl">一份</span>就够了
+    </div>
+    <div class="subtitle">13 款 AI 客户端统一收拢 · 关系星图一键分发</div>
+
+    <div class="tags">
+      <div class="tag-pill"><span class="ic-dot" style="background:#10b981"></span>Claude / Cursor / Codex</div>
+      <div class="tag-pill"><span class="ic-dot" style="background:#3b82f6"></span>三方合并升级不丢改动</div>
+      <div class="tag-pill"><span class="ic-dot" style="background:#f59e0b"></span>6 大市场直搜直装</div>
+    </div>
+  </div>
+
+  <div class="float-chip">✦ <k>关系星图</k> · 谁在用哪个 Skill 一眼看清</div>
+
+  <div class="shot-wrap shot-main">
+    <img src="../build/assets/shot_graph.jpg" alt="Heron 关系星图" />
+  </div>
+  <div class="shot-secondary shot-sub">
+    <img src="../build/assets/shot_graph_dark.jpg" alt="Heron 深色主题" />
+  </div>
+</div>
+
+<script>
+const Q = new URLSearchParams(location.search);
+const mode = Q.get('mode') || 'landscape';
+const canvas = document.getElementById('canvas');
+canvas.className = mode;
+if (mode === 'landscape') {
+  document.getElementById('titleEl').innerHTML = 'Agent Skill <span class="hl">一份</span>就够了';
+} else {
+  document.getElementById('titleEl').innerHTML = 'Agent Skill<br /><span class="hl">一份</span>就够了';
+}
+window.READY = document.fonts.ready.then(() => Promise.all([...document.images].map(i => i.decode().catch(() => {}))));
+</script>
+</body>
+</html>
