@@ -9,6 +9,7 @@
 </p>
 
 <p align="center">
+  <img src="https://img.shields.io/badge/Release-v0.2.0-111814.svg" alt="Release v0.2.0" />
   <img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License MIT" />
   <img src="https://img.shields.io/badge/Rust-1.80%2B%20(2021)-orange.svg" alt="Rust Version" />
   <img src="https://img.shields.io/badge/Tauri-v2-24c8db.svg" alt="Tauri 2" />
@@ -17,15 +18,19 @@
 </p>
 
 <p align="center">
-  中文文档 · <a href="README.md">English</a>
+  中文文档 · <a href="README.md">English</a> · <a href="releases/0.2.0.md">v0.2.0 更新日志</a> · <a href="promo/">宣传片与封面</a>
 </p>
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="images/首页-深色.png" />
-    <source media="(prefers-color-scheme: light)" srcset="images/首页-浅色.png" />
-    <img alt="Heron 概览界面" src="images/首页-浅色.png" width="920" />
+    <source media="(prefers-color-scheme: dark)" srcset="images/关系星图-深色.png" />
+    <source media="(prefers-color-scheme: light)" srcset="images/关系星图-浅色.png" />
+    <img alt="Heron 关系星图界面" src="images/关系星图-浅色.png" width="920" />
   </picture>
+</p>
+
+<p align="center">
+  <sub>🎬 观看产品宣传片：<a href="promo/heron-promo-24s-landscape.mp4">24s 紧凑版（横屏）</a> · <a href="promo/heron-promo-48s-landscape.mp4">48s 详述版（横屏）</a> · <a href="promo/heron-promo-24s-portrait.mp4">24s 竖屏</a> · <a href="promo/heron-promo-48s-portrait.mp4">48s 竖屏</a></sub>
 </p>
 
 ---
@@ -97,26 +102,30 @@ flowchart LR
 
 ## 界面预览
 
-> 截图会自动跟随你的 GitHub 深/浅色主题切换。桌面端内置 **4 套主题**（默认、暮色、林墨、晚晴）、自动/浅色/深色模式，以及全局 `⌘K` / `Ctrl+K` 快捷搜索面板。
+> 截图会自动跟随你的 GitHub 深/浅色主题切换。v0.2.0 桌面端采用**原生 macOS 风格布局**，内置 **4 套主题**（默认、暮色、林墨、晚晴）、自动/浅色/深色模式、可视化**关系星图**，以及全局 `⌘K` / `Ctrl+K` 快捷搜索面板。
 
-| 我的 Skill（网格 / 列表与批量投影） | 单 Skill 逐客户端开关抽屉 |
+| 关系星图（单 Skill / 单 Agent 焦点连线） | 公共库（网格视图 & 右侧逐客户端开关） |
 |---|---|
-| <picture><source media="(prefers-color-scheme: dark)" srcset="images/我的Skill-深色.png" /><source media="(prefers-color-scheme: light)" srcset="images/我的Skill-浅色.png" /><img alt="我的 Skill" src="images/我的Skill-浅色.png" /></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="images/我的Skill-深色2.png" /><source media="(prefers-color-scheme: light)" srcset="images/我的Skill-浅色2.png" /><img alt="单 Skill 启用位置抽屉" src="images/我的Skill-浅色2.png" /></picture> |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="images/关系星图-深色.png" /><source media="(prefers-color-scheme: light)" srcset="images/关系星图-浅色2.png" /><img alt="关系星图" src="images/关系星图-浅色2.png" /></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="images/公共库-深色.png" /><source media="(prefers-color-scheme: light)" srcset="images/公共库-浅色.png" /><img alt="公共库" src="images/公共库-浅色.png" /></picture> |
 
-| 发现（磁盘上未纳管的 Skill） | 来源与市场（多源统一搜索） |
+| 一键收拢（本机待收拢扫描 & dry-run 预览） | 发现与安装（6 大市场统一搜索 + Git 直装） |
 |---|---|
-| <picture><source media="(prefers-color-scheme: dark)" srcset="images/发现-深色.png" /><source media="(prefers-color-scheme: light)" srcset="images/发现-浅色.png" /><img alt="发现" src="images/发现-浅色.png" /></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="images/来源与市场-深色.png" /><source media="(prefers-color-scheme: light)" srcset="images/来源与市场-浅色.png" /><img alt="来源与市场" src="images/来源与市场-浅色.png" /></picture> |
+| <img alt="收拢预览" src="images/收拢-浅色1.png" /> | <img alt="发现与安装" src="images/发现与安装-浅色.png" /> |
 
 <details>
-<summary><strong>查看更多界面：我的收藏、更新、体检（含安全确认）、设置</strong></summary>
+<summary><strong>查看更多界面：全局 ⌘K 搜索、公共库列表、我的收藏、待收拢列表、设置与宣传封面</strong></summary>
 
-| 我的收藏 | 更新（三方合并升级） |
+| 全局 `⌘K` 快捷搜索 | 公共库（列表视图） |
 |---|---|
-| <picture><source media="(prefers-color-scheme: dark)" srcset="images/我的收藏-深色.png" /><source media="(prefers-color-scheme: light)" srcset="images/我的收藏-浅色.png" /><img alt="我的收藏" src="images/我的收藏-浅色.png" /></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="images/更新-深色.png" /><source media="(prefers-color-scheme: light)" srcset="images/更新-浅色.png" /><img alt="更新" src="images/更新-浅色.png" /></picture> |
+| <img alt="全局搜索" src="images/搜索-浅色.png" /> | <img alt="公共库列表" src="images/公共库-浅色-列表.png" /> |
 
-| 体检（只读诊断） | 设置（4 套主题、外观与通用配置） |
+| 我的收藏（一键分发到多 Agent） | 待收拢（磁盘未纳管 Skill 扫描） |
 |---|---|
-| <picture><source media="(prefers-color-scheme: dark)" srcset="images/体检-深色.png" /><source media="(prefers-color-scheme: light)" srcset="images/体检-浅色.png" /><img alt="体检" src="images/体检-浅色.png" /></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="images/设置-深色.png" /><source media="(prefers-color-scheme: light)" srcset="images/设置-浅色.png" /><img alt="设置" src="images/设置-浅色.png" /></picture> |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="images/我的收藏-深色.png" /><source media="(prefers-color-scheme: light)" srcset="images/我的收藏-浅色.png" /><img alt="我的收藏" src="images/我的收藏-浅色.png" /></picture> | <img alt="待收拢列表" src="images/收拢-浅色.png" /> |
+
+| 设置（4 套主题、回收站与通用配置） | 产品宣传封面（横版 4:3） |
+|---|---|
+| <picture><source media="(prefers-color-scheme: dark)" srcset="images/设置-深色.png" /><source media="(prefers-color-scheme: light)" srcset="images/设置-浅色.png" /><img alt="设置" src="images/设置-浅色.png" /></picture> | <img alt="Heron 宣传封面" src="promo/heron-cover-landscape.png" /> |
 
 </details>
 
@@ -228,13 +237,16 @@ heron lock apply --file heron.lock      # 团队新成员一条命令安装缺�
 ### 环境要求
 
 - **git 2.38+**（核心依赖：三方合并需要 `git merge-tree --write-tree` 支持）；
-- **macOS 12+** 或 **Windows 10 1803+**（Windows 使用系统自带的 WebView2 运行时）；
-- Linux 内核已支持，当前官方发布包以 macOS（Apple Silicon / Intel）与 Windows（x64）为主。
+- **macOS 12+**、**Windows 10 1803+**（内置 WebView2 运行时）或 **Linux (x64)**（依赖 WebKitGTK 4.1 与 GTK 3）。
 
 ### 安装与初始化
 
-* **桌面应用（推荐）**：从 [Releases](https://github.com/v5note/heron/releases) 下载对应平台的 `Heron_0.2.0_aarch64.dmg`（macOS Apple Silicon）、`Heron_0.2.0_x64.dmg`（macOS Intel）或 `Heron_0.2.0_x64-setup.exe`（Windows x64）。
-  * *首次打开说明*：发布包采用 Tauri 内置的 **minisign 更新签名**（未做付费系统级代码签名）。首次启动时，macOS 请右键点击 → 打开，Windows 请点「更多信息」→「仍要运行」；后续应用内自动更新均经过 minisign 公钥验签。详见 [`docs/SIGNING.md`](docs/SIGNING.md)。
+* **桌面应用（推荐）**：从 [Releases](https://github.com/v5note/heron/releases) 下载对应平台安装包：
+  * **macOS (Apple Silicon)**：`Heron_0.2.0_aarch64.dmg`
+  * **macOS (Intel)**：`Heron_0.2.0_x64.dmg`
+  * **Windows (x64)**：`Heron_0.2.0_x64-setup.exe`
+  * **Linux (x64)**：`Heron_0.2.0_amd64.AppImage` / `heron_0.2.0_amd64.deb`
+  * *首次打开说明*：发布包采用 Tauri 内置的 **minisign 更新签名**（未做付费系统级代码签名）。首次启动时，macOS 请右键点击 → 打开，Windows 请点「更多信息」→「仍要运行」，Linux AppImage 请 `chmod +x` 后运行；后续应用内自动更新均经过 minisign 公钥验签。详见 [`docs/SIGNING.md`](docs/SIGNING.md)。
 * **命令行使用**：可从源码编译或使用独立的 `heron` 可执行文件：
   ```bash
   heron --version
@@ -271,19 +283,20 @@ heron adopt --all
 
 ## 图形界面导航
 
-桌面界面按「**工作台 → 收集·分发 → 维护**」三段式导航组织，支持全局 `⌘K` / `Ctrl+K` 搜索面板、原生菜单栏（macOS/Linux）、系统托盘与即时主题/语言切换：
+v0.2.0 桌面端采用**原生 macOS 风格三栏布局**（可拖拽调宽的侧边栏 + 主画布 + 右侧检查器），按「**工作台 → 本机 Agent → 底部维护坞站**」组织，支持全局 `⌘K` / `Ctrl+K` 快捷搜索、系统托盘与 4 套深浅主题实时切换：
 
 | 分组 | 视图 | 核心职责 |
 |---|---|---|
-| **工作台** | **概览 (Overview)** | **行动中心**：决定队列只展示当前需要你做决定的事项（坏链、冲突、可升级项、未纳管 Skill）；呈现系统读数与各客户端落点直控开关。 |
-| **收集 · 分发** | **我的 Skill (My skills)** | **资产全景库**：支持列表/网格双视图、批量勾选投影（`投影到...`）、问题筛选，点击卡片在右侧抽屉逐客户端一键启用/停用。 |
-| | **发现 (Discover)** | 展示磁盘上已存在但未接管的 Skill；支持按客户端筛选、选择放置方式（按建议 / 替换 / 保留原位置 / 就地绑定）、预览与批量收拢。 |
-| | **我的收藏 (My favourites)** | 收藏 Git 仓库或市场条目，区分可安装仓库 / 仅链接 / 已装状态，支持计划预览与一键安装/重装。 |
-| | **来源与市场 (Sources & markets)** | 一个搜索框同时检索 6 大内置市场，实时探测各源延迟、按源分组展示结果，支持直接安装、Git URL 直连与收进收藏。 |
-| **维护** | **更新 (Updates)** | 追踪上游提交与本地改动（`已是最新`、`有更新`、`本地已改`、`两端分叉`、`未追踪来源`）；支持批量三方合并与逐文件可视化冲突解决。 |
-| | **体检 (Health)** | 只读健康诊断：检测坏链、存储缺失、重复内容、病态嵌套（如 `skills/.claude/skills/`）；任何清理修复操作均需二次确认。 |
-| | **项目 (Projects)** | 自动发现并登记工作区工程目录中的客户端 Skill 落点（如 `.claude/skills`、`.cursor/skills`）。 |
-| | **设置 (Settings)** | 4 套配色主题（默认 / 暮色 / 林墨 / 晚晴）、自动/浅色/深色模式、中英文切换、默认投影方式、自动扫描/体检开关、合并策略、代理、开机自启、minisign 验签应用更新与客户端能力表。 |
+| **工作台** | **关系星图** | **全局拓扑中枢**：以彩色贝塞尔连线直观呈现公共库 Skill 与各 AI 客户端之间的投影关系；支持按单个 Skill 或单个 Agent 聚焦连线，右侧检查器一键切换 `Symlink` / `Copy` 并逐项开关。 |
+| | **公共库** | **单一真实源资产库**：支持卡片/列表双视图、快速筛选与批量投影，选中条目可在右侧检查器查看详情并逐客户端启用/停用。 |
+| | **发现与安装** | **统一检索与直装**：一个搜索框同时检索 6 大内置市场，支持粘贴 GitHub/GitLab/ModelScope 仓库地址直接安装或一键加入收藏。 |
+| | **我的收藏** | **个人 Skill 收藏夹**：管理收藏的 Git 仓库与市场条目，点击获取可直接选择目标 Agent 一键同步分发。 |
+| **本机 Agent** | **13 款内置 + 自定义 Agent** | 自动探测本机已安装的 AI 客户端与未知 Agent 目录（支持一键接入），也可手动「**+ 添加自定义 Agent**」将任意工具的 skills 目录纳入管理。 |
+| **底部维护坞站** | **收拢** | 扫描磁盘上散落未纳管的 Skill，支持按客户端筛选、`--dry-run` 收拢预览弹窗与一键批量收编，自动识别并忽略 Heron 自身投影。 |
+| | **更新** | 后台异步拉取上游更新并流式推送进度（可取消），支持状态统计、筛选与基于 `git merge-tree` 的三方合并升级及逐文件冲突解决。 |
+| | **体检** | 只读健康诊断：检测坏链、存储缺失、重复内容、病态嵌套（如 `skills/.claude/skills/`）；任何清理修复操作均需二次确认。 |
+| | **项目** | 只读主从视图：自动发现并管理工作区工程目录中的客户端 Skill 落点，支持按项目/客户端筛选并快捷打开目录。 |
+| | **设置** | macOS 系统设置分区导航：4 套配色主题（默认 / 暮色 / 林墨 / 晚晴）、自动/浅色/深色模式、中英文切换、回收站（支持 `SKILL.md` 预览与单项/批量还原）、数据目录管理、代理、开机自启与 minisign 验签应用更新。 |
 
 ---
 
