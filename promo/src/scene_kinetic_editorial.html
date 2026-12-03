@@ -1,0 +1,330 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>Heron Promo — Kinetic Editorial / Swiss Bento</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { background: #f5f1e8; overflow: hidden; }
+  body { font-family: "PingFang SC", -apple-system, "SF Pro Display", "Helvetica Neue", sans-serif; color: #111111; -webkit-font-smoothing: antialiased; }
+  #stage { position: relative; overflow: hidden; background: #f5f1e8; }
+
+  /* Subtle Swiss architectural paper grid */
+  .paper-grid {
+    position: absolute; inset: 0;
+    background-image:
+      linear-gradient(rgba(17,17,17,0.055) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(17,17,17,0.055) 1px, transparent 1px);
+    background-size: 96px 96px;
+  }
+  .scene { position: absolute; inset: 0; display: none; }
+
+  /* Top Swiss editorial ticker bar */
+  #topbar {
+    position: absolute; left: 48px; right: 48px; top: 34px; height: 52px; z-index: 40;
+    display: flex; align-items: center; justify-content: space-between;
+    border-bottom: 2px solid #111; padding-bottom: 10px;
+    font: 700 18px "SF Mono", Menlo, monospace; letter-spacing: 0.06em;
+  }
+  #topbar .tb-l { display: flex; align-items: center; gap: 12px; }
+  #topbar .tb-ic { width: 32px; height: 32px; border-radius: 7px; border: 2px solid #111; background: #fff; padding: 3px; }
+  #topbar .tb-ic img { width: 100%; height: 100%; object-fit: contain; }
+  #topbar .tb-tag { background: #111; color: #f5f1e8; padding: 4px 12px; border-radius: 6px; font-size: 14px; }
+
+  /* Scene 0: Swiss Poster Hook */
+  .hook-wrap { position: absolute; inset: 110px 48px 48px; display: flex; flex-direction: column; justify-content: center; }
+  .hook-big { font-size: 132px; font-weight: 900; line-height: 1.04; letter-spacing: -0.03em; color: #111; }
+  .hook-big .red { color: #e53e30; }
+  .hook-big .blk { display: inline-block; background: #111; color: #f5f1e8; padding: 0 26px 8px; border-radius: 14px; }
+  .stickers { display: flex; flex-wrap: wrap; gap: 16px; margin-top: 44px; }
+  .sticker {
+    padding: 14px 24px; border: 2.5px solid #111; border-radius: 12px;
+    font: 700 26px "SF Mono", Menlo, monospace;
+    background: #fff; box-shadow: 6px 6px 0 #111;
+  }
+  .sticker.s1 { background: #fde68a; }
+  .sticker.s2 { background: #bfdbfe; }
+  .sticker.s3 { background: #fecaca; }
+
+  /* Bento Split Spread Layout */
+  .bento {
+    position: absolute; left: 48px; right: 48px; top: 112px; bottom: 48px;
+    display: grid; gap: 24px;
+  }
+  .bento.left-text { grid-template-columns: 560px 1fr; }
+  .bento.right-text { grid-template-columns: 1fr 560px; }
+
+  .panel {
+    border: 2.5px solid #111; border-radius: 22px; overflow: hidden;
+    background: #fff; box-shadow: 10px 10px 0 #111;
+    position: relative;
+  }
+  .panel.cobalt { background: #2563eb; color: #fff; }
+  .panel.ink { background: #111111; color: #f5f1e8; }
+  .panel.vermilion { background: #e53e30; color: #fff; }
+  .panel.marigold { background: #f59e0b; color: #111; }
+
+  .copy-pad { padding: 48px 44px; height: 100%; display: flex; flex-direction: column; justify-content: space-between; }
+  .big-num { font: 900 148px "SF Pro Display", -apple-system; line-height: 0.92; letter-spacing: -0.04em; }
+  .b-kicker { font: 700 18px "SF Mono", Menlo, monospace; letter-spacing: 0.12em; opacity: 0.78; margin-bottom: 14px; }
+  .b-title { font-size: 54px; font-weight: 900; line-height: 1.15; letter-spacing: -0.02em; }
+  .b-sub { font-size: 24px; font-weight: 600; line-height: 1.5; margin-top: 18px; opacity: 0.88; }
+  .b-pills { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 24px; }
+  .b-pill {
+    padding: 8px 16px; border-radius: 999px; font: 700 19px "SF Mono", Menlo, monospace;
+    border: 2px solid currentColor;
+  }
+
+  .shot-panel { background: #fff; }
+  .shot-panel img { width: 100%; height: 100%; object-fit: cover; display: block; transform-origin: center center; }
+
+  /* Giant Keycap for Cmd+K */
+  .keycap {
+    display: inline-flex; align-items: center; justify-content: center;
+    padding: 18px 34px; border-radius: 18px;
+    background: #fff; color: #111; border: 3px solid #111;
+    box-shadow: 0 10px 0 #111;
+    font: 900 68px "SF Pro Display", -apple-system; width: fit-content;
+  }
+
+  /* CLI Poster Card */
+  .cli-card {
+    background: #111; color: #f5f1e8; padding: 38px 42px; height: 100%;
+    display: flex; flex-direction: column; justify-content: center;
+    font: 600 26px "SF Mono", Menlo, monospace; line-height: 1.95; white-space: pre;
+  }
+  .cli-card .g { color: #4ade80; } .cli-card .y { color: #fbbf24; } .cli-card .m { color: #9ca3af; }
+
+  /* Wipe Curtain */
+  #curtain { position: absolute; inset: 0; background: #111; z-index: 60; transform: translateX(100%); pointer-events: none; }
+
+  /* Rapid Beat Flash Finale */
+  .flash-stage {
+    position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center;
+  }
+  .flash-word { font-size: 168px; font-weight: 900; letter-spacing: -0.03em; }
+
+  /* Swiss Brand Poster End Card */
+  .end-poster {
+    position: absolute; inset: 48px; border: 3px solid #111; border-radius: 28px;
+    background: #f5f1e8; box-shadow: 14px 14px 0 #111;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center;
+  }
+  .end-poster .plogo {
+    width: 170px; height: 170px; border-radius: 36px; border: 3px solid #111;
+    background: #fff; padding: 18px; box-shadow: 8px 8px 0 #111;
+  }
+  .end-poster .plogo img { width: 100%; height: 100%; object-fit: contain; }
+  .end-poster .pname { font-size: 120px; font-weight: 900; margin-top: 28px; letter-spacing: -0.03em; }
+  .end-poster .pname span { font-size: 62px; font-weight: 700; color: #2563eb; margin-left: 16px; }
+  .end-poster .psub { font-size: 34px; font-weight: 700; margin-top: 12px; display: flex; align-items: center; gap: 16px; }
+  .end-poster .pbadge { background: #e53e30; color: #fff; padding: 6px 18px; border-radius: 10px; border: 2px solid #111; font-size: 22px; }
+  .end-poster .purl {
+    margin-top: 30px; font: 700 26px "SF Mono", Menlo, monospace;
+    padding: 12px 28px; border-radius: 999px; background: #111; color: #f5f1e8;
+  }
+  .end-poster .pmeta { margin-top: 22px; font: 700 18px "SF Mono", Menlo, monospace; letter-spacing: 0.14em; color: #555; }
+</style>
+</head>
+<body>
+<div id="stage">
+  <div class="paper-grid"></div>
+  <div id="topbar">
+    <div class="tb-l"><div class="tb-ic"><img src="../build/assets/icon.png"></div><span>HERON 苍鹭 · AGENT SKILL MANAGER</span></div>
+    <div style="display:flex;align-items:center;gap:14px"><span id="tbSec">00 / INTRO</span><span class="tb-tag">v0.2.0 MIT</span></div>
+  </div>
+  <div id="world"></div>
+  <div id="curtain"></div>
+</div>
+
+<script>
+const Q = new URLSearchParams(location.search);
+const W = +(Q.get('w') || 1920), H = +(Q.get('h') || 1080);
+const stage = document.getElementById('stage');
+stage.style.width = W + 'px'; stage.style.height = H + 'px';
+
+const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
+const lerp = (a, b, t) => a + (b - a) * t;
+const eo5 = t => 1 - Math.pow(1 - t, 5);
+const eio = t => t < .5 ? 4*t*t*t : 1 - Math.pow(-2*t+2, 3)/2;
+const back = t => { const c1 = 1.70158, c3 = c1 + 1; return 1 + c3*Math.pow(t-1,3) + c1*Math.pow(t-1,2); };
+const prog = (t, a, d) => clamp((t - a) / d);
+const el = (tag, cls, p, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; if (p) p.appendChild(e); return e; };
+
+const B0 = 1.146, BAR = 2.2857, BRK = 18.6, FIN = 19.25;
+const bar = n => B0 + n * BAR;
+
+const SCENES = [
+  { id: 'hook',   t0: 0,      t1: bar(1), lbl: '00 / THE PROBLEM' },
+  { id: 'adopt',  t0: bar(1), t1: bar(2), lbl: '01 / SINGLE SOURCE OF TRUTH' },
+  { id: 'graph',  t0: bar(2), t1: bar(3), lbl: '02 / RELATIONSHIP GRAPH' },
+  { id: 'lib',    t0: bar(3), t1: bar(4), lbl: '03 / PUBLIC LIBRARY & PROJECTION' },
+  { id: 'search', t0: bar(4), t1: bar(5), lbl: '04 / GLOBAL ⌘K SEARCH' },
+  { id: 'market', t0: bar(5), t1: bar(6), lbl: '05 / 6 BUILT-IN MARKETS' },
+  { id: 'merge',  t0: bar(6), t1: BRK,    lbl: '06 / 3-WAY MERGE & LOCKFILE' },
+  { id: 'flash',  t0: BRK,    t1: 21.3,   lbl: '' },
+  { id: 'end',    t0: 21.3,   t1: 24.2,   lbl: '' },
+];
+
+const world = document.getElementById('world');
+const R = {};
+SCENES.forEach(s => { s.el = el('div', 'scene', world); R[s.id] = s; });
+
+// 0. Hook
+R.hook.el.innerHTML = `<div class="hook-wrap">
+  <div class="hook-big" id="hb1">别再手动复制<br><span class="blk">SKILL.md</span> <span class="red">× 6</span></div>
+  <div class="stickers" id="stks">
+    <div class="sticker s1">~/.claude/skills</div>
+    <div class="sticker s2">~/.cursor/skills</div>
+    <div class="sticker s3">~/.codex/skills</div>
+    <div class="sticker">~/.trae/skills</div>
+    <div class="sticker s1">~/.agents/skills</div>
+    <div class="sticker s2">./.github/skills</div>
+  </div>
+</div>`;
+const stkEls = [...R.hook.el.querySelectorAll('.sticker')];
+
+// Helper for Bento Spread
+function buildBento(id, layout, colorCls, copyHtml, shotFile) {
+  const s = R[id];
+  const left = `<div class="panel ${colorCls} p-copy"><div class="copy-pad">${copyHtml}</div></div>`;
+  const right = `<div class="panel shot-panel p-shot"><img src="../build/assets/${shotFile}"></div>`;
+  s.el.innerHTML = `<div class="bento ${layout}">${layout === 'left-text' ? left + right : right + left}</div>`;
+  s.pCopy = s.el.querySelector('.p-copy');
+  s.pShot = s.el.querySelector('.p-shot');
+  s.img = s.el.querySelector('img');
+}
+
+buildBento('adopt', 'left-text', 'cobalt', `
+  <div><div class="b-kicker">STEP 01 · ADOPT</div><div class="big-num">01</div></div>
+  <div><div class="b-title">先备份再去重<br>只留一份真实源</div><div class="b-sub">dry-run 完整预览变更，原位换成受管链接，绝不静默覆盖。</div></div>
+`, 'adopt_modal.jpg');
+
+buildBento('graph', 'right-text', 'ink', `
+  <div><div class="b-kicker" style="color:#f59e0b">RELATIONSHIP GRAPH</div><div class="big-num" style="color:#f59e0b">13+</div></div>
+  <div><div class="b-title">关系星图<br>映射一眼看清</div><div class="b-sub">内置 13 款 AI 客户端动态感知，支持自定义 Agent 与逐项开关。</div></div>
+`, 'graph_focus.jpg');
+
+buildBento('lib', 'left-text', 'marigold', `
+  <div><div class="b-kicker">4 PROJECTION MODES</div><div class="big-num">04</div></div>
+  <div><div class="b-title">公共库资产<br>按需单向投影</div>
+    <div class="b-pills"><span class="b-pill">symlink</span><span class="b-pill">junction</span><span class="b-pill">pointer</span><span class="b-pill">copy</span></div>
+  </div>
+`, 'lib_light.jpg');
+
+buildBento('search', 'right-text', 'vermilion', `
+  <div><div class="b-kicker">INSTANT PALETTE</div><div class="keycap">⌘K</div></div>
+  <div><div class="b-title">全局秒搜<br>随手直达</div><div class="b-sub">已纳管公共库与磁盘待收拢目录，敲下关键词瞬间定位。</div></div>
+`, 'search_light.jpg');
+
+buildBento('market', 'left-text', 'cobalt', `
+  <div><div class="b-kicker">UNIFIED DISCOVERY</div><div class="big-num">06</div></div>
+  <div><div class="b-title">6 大内置市场<br>收藏一键分发</div>
+    <div class="b-pills"><span class="b-pill">skills.sh</span><span class="b-pill">ClawHub</span><span class="b-pill">ModelScope</span></div>
+  </div>
+`, 'market_light.jpg');
+
+// 6. Merge + CLI Bento
+R.merge.el.innerHTML = `<div class="bento right-text">
+  <div class="panel p-shot"><div class="cli-card"><pre id="edCli" style="margin:0;white-space:pre;font:inherit"></pre></div></div>
+  <div class="panel ink p-copy"><div class="copy-pad">
+    <div><div class="b-kicker" style="color:#4ade80">PER-SKILL GIT · LOCKFILE</div><div class="big-num" style="color:#4ade80">3×</div></div>
+    <div><div class="b-title">三方合并升级<br>团队一行复现</div><div class="b-sub">git merge-tree 保留本地提示词定制；heron.lock 无绝对路径同步团队。</div></div>
+  </div></div>
+</div>`;
+R.merge.pCopy = R.merge.el.querySelector('.p-copy');
+R.merge.pShot = R.merge.el.querySelector('.p-shot');
+const ED_CLI = [
+  '<span class="m"># 检查上游更新并三方合并</span>',
+  '<span class="g">$</span> heron outdated',
+  '  code-review  v1.2 → v1.3  <span class="y">可升级</span>',
+  '<span class="g">$</span> heron upgrade code-review',
+  '  <span class="g">✓</span> 自动合并完成 · 保留 3 处本地改动',
+  '',
+  '<span class="m"># 团队锁文件一行复现</span>',
+  '<span class="g">$</span> heron lock export',
+  '<span class="g">$</span> heron lock apply --file heron.lock',
+  '  <span class="g">✓</span> 12 个 Skill 环境已就绪',
+];
+
+// 7. Rapid Flash Finale
+R.flash.el.innerHTML = `<div class="flash-stage" id="flStage"><div class="flash-word" id="flWord">收拢</div></div>`;
+const FLASHES = [
+  ['收拢', '#2563eb', '#ffffff'],
+  ['分发', '#f59e0b', '#111111'],
+  ['升级', '#e53e30', '#ffffff'],
+  ['只留一份，就够了', '#111111', '#f5f1e8'],
+];
+
+// 8. End Poster
+R.end.el.innerHTML = `<div class="end-poster" id="endP">
+  <div class="plogo"><img src="../build/assets/icon.png"></div>
+  <div class="pname">Heron<span>苍鹭</span></div>
+  <div class="psub">Agent Skill 的单一真实源 <span class="pbadge">免费开源 · MIT</span></div>
+  <div class="purl">github.com/v5note/heron</div>
+  <div class="pmeta">v0.2.0 · RUST + TAURI 2 · macOS · WINDOWS · LINUX</div>
+</div>`;
+
+const topbar = document.getElementById('topbar'), tbSec = document.getElementById('tbSec'), curtain = document.getElementById('curtain');
+
+window.renderAt = async function(t) {
+  topbar.style.display = t < BRK ? 'flex' : 'none';
+
+  // Crisp ink curtain wipe at hook -> adopt transition
+  const wStart = bar(1) - 0.16, wDur = 0.32;
+  if (t >= wStart && t <= wStart + wDur) {
+    const k = (t - wStart) / wDur;
+    curtain.style.transform = `translateX(${(1 - 2 * eio(k)) * 100}%)`;
+  } else {
+    curtain.style.transform = 'translateX(100%)';
+  }
+
+  for (const s of SCENES) {
+    const vis = t >= s.t0 && t < s.t1;
+    s.el.style.display = vis ? 'block' : 'none';
+    if (!vis) continue;
+    if (s.lbl) tbSec.textContent = s.lbl;
+    const u = t - s.t0, D = s.t1 - s.t0;
+
+    if (s.id === 'hook') {
+      const k = eo5(prog(u, 0, 0.4));
+      document.getElementById('hb1').style.transform = `translateY(${(1-k)*50}px)`;
+      document.getElementById('hb1').style.opacity = k;
+      stkEls.forEach((st, i) => {
+        const sk = prog(u, 0.35 + i * 0.22, 0.28);
+        const rot = (i % 2 ? 2.5 : -2.5);
+        st.style.transform = `scale(${sk > 0 ? back(sk) : 0}) rotate(${rot}deg)`;
+        st.style.opacity = clamp(sk * 4);
+      });
+    } else if (s.pCopy && s.pShot) {
+      const k1 = eo5(prog(u, 0, 0.38)), k2 = eo5(prog(u, 0.08, 0.42));
+      s.pCopy.style.transform = `translateY(${(1-k1)*70}px)`; s.pCopy.style.opacity = k1;
+      s.pShot.style.transform = `translateY(${(1-k2)*90}px)`; s.pShot.style.opacity = k2;
+      if (s.img) {
+        const z = lerp(1.02, 1.18, eio(u / D));
+        s.img.style.transform = `scale(${z}) translate(${lerp(2, -3, eio(u/D))}%, ${lerp(1, -2, eio(u/D))}%)`;
+      }
+      if (s.id === 'merge') {
+        const shown = Math.min(ED_CLI.length, Math.floor((u / (D * 0.85)) * ED_CLI.length) + 1);
+        document.getElementById('edCli').innerHTML = ED_CLI.slice(0, shown).join('\n');
+      }
+    } else if (s.id === 'flash') {
+      const idx = Math.min(3, Math.floor((u / D) * 4));
+      const [word, bg, fg] = FLASHES[idx];
+      const st = document.getElementById('flStage'), fw = document.getElementById('flWord');
+      st.style.background = bg; fw.style.color = fg; fw.textContent = word;
+      const localU = (u / D) * 4 - idx;
+      fw.style.transform = `scale(${lerp(0.84, 1.04, eo5(clamp(localU * 2.2)))})`;
+    } else if (s.id === 'end') {
+      const k = eo5(prog(u, 0, 0.45));
+      document.getElementById('endP').style.transform = `scale(${lerp(0.92, 1, k)})`;
+      document.getElementById('endP').style.opacity = k;
+    }
+  }
+  return true;
+};
+
+window.READY = document.fonts.ready.then(() => Promise.all([...document.images].map(i => i.decode().catch(() => {}))));
+</script>
+</body>
+</html>

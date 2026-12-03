@@ -17,18 +17,18 @@ BUILD = HERE.parent / "build"
 FPS = 30
 
 
-async def open_page(pw, w, h, v):
+async def open_page(pw, w, h, v, scene_file="scene.html"):
     browser = await pw.chromium.launch(channel="chrome", headless=True,
                                        args=["--allow-file-access-from-files", "--disable-web-security",
                                              "--force-color-profile=srgb", "--hide-scrollbars"])
     page = await browser.new_page(viewport={"width": w, "height": h}, device_scale_factor=1)
-    await page.goto((HERE / "scene.html").as_uri() + f"?w={w}&h={h}&v={v}")
+    await page.goto((HERE / scene_file).as_uri() + f"?w={w}&h={h}&v={v}")
     await page.evaluate("window.READY")
     return browser, page
 
 
 async def worker(pw, args, idx, frames, seg_path):
-    browser, page = await open_page(pw, args.w, args.h, args.v)
+    browser, page = await open_page(pw, args.w, args.h, args.v, args.scene)
     ff = subprocess.Popen(
         ["ffmpeg", "-v", "error", "-y", "-f", "image2pipe", "-framerate", str(FPS), "-c:v", "mjpeg", "-i", "-",
          "-c:v", "libx264", "-preset", "medium", "-crf", "16", "-pix_fmt", "yuv420p",
@@ -48,12 +48,13 @@ async def worker(pw, args, idx, frames, seg_path):
 
 async def stills(args):
     async with async_playwright() as pw:
-        browser, page = await open_page(pw, args.w, args.h, args.v)
+        browser, page = await open_page(pw, args.w, args.h, args.v, args.scene)
         outdir = BUILD / "stills"
         outdir.mkdir(parents=True, exist_ok=True)
+        tag = Path(args.scene).stem
         for t in [float(x) for x in args.stills.split(",")]:
             await page.evaluate(f"window.renderAt({t:.5f})")
-            p = outdir / f"v{args.v}_{args.w}x{args.h}_{t:06.2f}.png"
+            p = outdir / f"{tag}_v{args.v}_{args.w}x{args.h}_{t:06.2f}.png"
             await page.screenshot(path=str(p))
             print(p)
         await browser.close()
@@ -64,7 +65,7 @@ async def render(args):
     total = int(round(dur * FPS))
     n = args.workers
     chunk = (total + n - 1) // n
-    segdir = BUILD / "segments" / f"v{args.v}_{args.w}x{args.h}"
+    segdir = BUILD / "segments" / f"{Path(args.scene).stem}_v{args.v}_{args.w}x{args.h}"
     segdir.mkdir(parents=True, exist_ok=True)
     segs = []
     async with async_playwright() as pw:
@@ -95,6 +96,7 @@ def main():
     ap.add_argument("--out")
     ap.add_argument("--workers", type=int, default=4)
     ap.add_argument("--stills")
+    ap.add_argument("--scene", default="scene.html")
     args = ap.parse_args()
     asyncio.run(stills(args) if args.stills else render(args))
 

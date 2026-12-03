@@ -1,0 +1,435 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>Heron Promo — Dark Cinema (Forest Ink)</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { background: #070b09; overflow: hidden; }
+  body { font-family: "PingFang SC", -apple-system, "SF Pro Display", "Helvetica Neue", sans-serif; color: #eef6f1; -webkit-font-smoothing: antialiased; }
+  #stage { position: relative; overflow: hidden; background: #070b09; }
+
+  /* Deep obsidian-emerald stage + architectural dot grid */
+  #bg {
+    position: absolute; inset: 0;
+    background: radial-gradient(ellipse 80% 70% at 50% 45%, #112219 0%, #09110d 55%, #050807 100%);
+  }
+  .grid-bg {
+    position: absolute; inset: 0;
+    background-image:
+      linear-gradient(rgba(111, 173, 142, 0.06) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(111, 173, 142, 0.06) 1px, transparent 1px);
+    background-size: 64px 64px;
+    mask-image: radial-gradient(circle at 50% 50%, rgba(0,0,0,0.85) 20%, transparent 78%);
+    -webkit-mask-image: radial-gradient(circle at 50% 50%, rgba(0,0,0,0.85) 20%, transparent 78%);
+  }
+  .glow { position: absolute; border-radius: 50%; filter: blur(110px); pointer-events: none; }
+  .scene { position: absolute; inset: 0; display: none; will-change: transform, opacity, filter; }
+  .persp { position: absolute; inset: 0; perspective: 2200px; }
+
+  /* 3D Cinema Window */
+  .cwin {
+    position: absolute; left: 50%; top: 47%;
+    width: 1420px; height: 799px;
+    margin-left: -710px; margin-top: -399px;
+    border-radius: 20px; overflow: hidden;
+    background: #0d1410;
+    box-shadow:
+      0 50px 140px rgba(0, 0, 0, 0.85),
+      0 0 0 1px rgba(116, 212, 164, 0.25),
+      0 0 80px rgba(52, 211, 153, 0.14);
+  }
+  .cwin img { width: 100%; height: 100%; object-fit: cover; display: block; transform-origin: center center; }
+  .cwin .sheen {
+    position: absolute; inset: 0; pointer-events: none;
+    background: linear-gradient(120deg, rgba(255,255,255,0.09) 0%, transparent 32%, transparent 70%, rgba(82,224,161,0.06) 100%);
+  }
+
+  /* Bottom-left Editorial HUD */
+  #hud {
+    position: absolute; left: 76px; bottom: 58px; z-index: 40;
+    display: none; align-items: center; gap: 22px;
+    padding: 20px 30px 22px 24px;
+    border-radius: 18px;
+    background: rgba(9, 15, 12, 0.78);
+    backdrop-filter: blur(22px);
+    border: 1px solid rgba(116, 212, 164, 0.22);
+    box-shadow: 0 24px 64px rgba(0, 0, 0, 0.65);
+  }
+  #hud .bar-accent { width: 5px; height: 56px; border-radius: 4px; background: linear-gradient(180deg, #52e0a1, #2ea873); flex: none; }
+  #hud .idx { font: 700 18px "SF Mono", Menlo, monospace; color: #52e0a1; letter-spacing: 0.14em; }
+  #hud .ttl { font-size: 36px; font-weight: 800; color: #f4faf6; letter-spacing: -0.01em; margin-top: 2px; }
+  #hud .ttl k { color: #52e0a1; font-style: normal; }
+  #hud .prog-track { position: absolute; left: 24px; right: 24px; bottom: 0; height: 2.5px; background: rgba(255,255,255,0.08); overflow: hidden; }
+  #hud .prog-fill { height: 100%; background: linear-gradient(90deg, #52e0a1, #f5b553); width: 0%; }
+
+  /* Top-right subtle brand watermark */
+  #wm {
+    position: absolute; right: 72px; top: 48px; z-index: 35;
+    display: flex; align-items: center; gap: 12px;
+    opacity: 0.85;
+  }
+  #wm .wic { width: 38px; height: 38px; border-radius: 10px; background: #fff; padding: 4px; box-shadow: 0 8px 24px rgba(0,0,0,0.5); }
+  #wm .wic img { width: 100%; height: 100%; object-fit: contain; }
+  #wm span { font: 700 20px "SF Pro Display", -apple-system; letter-spacing: 0.02em; color: #d8ebe0; }
+  #wm .ver { font: 600 13px "SF Mono", Menlo, monospace; padding: 3px 9px; border-radius: 999px; border: 1px solid rgba(82,224,161,0.35); color: #52e0a1; }
+
+  /* Scene 0: Dark Chaos Hook */
+  .hook-center {
+    position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center;
+  }
+  .hook-kicker { font: 700 22px "SF Mono", Menlo, monospace; letter-spacing: 0.22em; color: #52e0a1; margin-bottom: 18px; }
+  .hook-h1 { font-size: 98px; font-weight: 900; line-height: 1.12; letter-spacing: -0.02em; color: #f4faf6; }
+  .hook-h1 .em { color: #f87171; }
+  .hook-h1 .ok { color: #52e0a1; }
+  .chip {
+    position: absolute;
+    display: flex; align-items: center; gap: 12px;
+    padding: 14px 22px; border-radius: 14px;
+    background: rgba(16, 26, 20, 0.88);
+    border: 1px solid rgba(255,255,255,0.12);
+    box-shadow: 0 24px 60px rgba(0,0,0,0.65);
+    font: 600 22px "SF Mono", Menlo, monospace; color: #d9ece1;
+  }
+  .chip .dot { width: 10px; height: 10px; border-radius: 50%; background: #52e0a1; }
+  .chip .warn-tag { font: 700 13px -apple-system; padding: 3px 10px; border-radius: 999px; background: rgba(248,113,113,0.18); color: #f87171; border: 1px solid rgba(248,113,113,0.35); }
+
+  /* Scene 1: Live Terminal Adopt */
+  .cinema-term {
+    position: absolute; left: 50%; top: 47%;
+    width: 1240px; height: 640px; margin-left: -620px; margin-top: -320px;
+    border-radius: 22px; overflow: hidden;
+    background: rgba(11, 17, 14, 0.94);
+    border: 1px solid rgba(82, 224, 161, 0.28);
+    box-shadow: 0 60px 150px rgba(0,0,0,0.85), 0 0 100px rgba(52,211,153,0.15);
+  }
+  .cinema-term .tbar {
+    height: 52px; padding: 0 22px; display: flex; align-items: center; gap: 10px;
+    background: rgba(22, 34, 27, 0.9); border-bottom: 1px solid rgba(255,255,255,0.06);
+    font: 600 16px "SF Mono", Menlo, monospace; color: #7fa38f;
+  }
+  .cinema-term .tbar i { width: 13px; height: 13px; border-radius: 50%; display: block; background: #ff5f57; }
+  .cinema-term .tbar i:nth-child(2){background:#febc2e} .cinema-term .tbar i:nth-child(3){background:#28c840}
+  .cinema-term .tbody { padding: 36px 42px; font: 500 27px "SF Mono", Menlo, monospace; line-height: 1.85; color: #d6e6dc; white-space: pre; }
+  .cinema-term .p { color: #52e0a1; } .cinema-term .hi { color: #f5b553; } .cinema-term .dim { color: #6c8778; }
+
+  /* Scene 4: Neon 3-Way Git Merge */
+  .merge-stage {
+    position: absolute; left: 50%; top: 47%;
+    width: 1380px; height: 680px; margin-left: -690px; margin-top: -340px;
+    border-radius: 24px; padding: 44px 54px;
+    background: rgba(12, 20, 16, 0.9);
+    border: 1px solid rgba(82, 224, 161, 0.25);
+    box-shadow: 0 56px 140px rgba(0,0,0,0.82), 0 0 90px rgba(52,211,153,0.14);
+  }
+  .merge-stage h2 { font-size: 38px; font-weight: 800; color: #f2faf5; }
+  .merge-stage .sub { font: 500 20px "SF Mono", Menlo, monospace; color: #799e8b; margin-top: 8px; }
+
+  /* Market Floating Pills overlay */
+  .mpills {
+    position: absolute; right: 110px; top: 130px;
+    display: flex; flex-direction: column; gap: 14px; z-index: 20;
+  }
+  .mpill {
+    padding: 13px 22px; border-radius: 14px;
+    background: rgba(10, 17, 13, 0.88);
+    border: 1px solid rgba(82, 224, 161, 0.3);
+    font: 700 22px "SF Mono", Menlo, monospace; color: #e8f5ed;
+    box-shadow: 0 18px 40px rgba(0,0,0,0.6);
+    display: flex; align-items: center; gap: 12px;
+  }
+  .mpill .mdot { width: 10px; height: 10px; border-radius: 50%; background: #52e0a1; box-shadow: 0 0 12px #52e0a1; }
+
+  /* Theme Swatch Strip */
+  .tswatch {
+    position: absolute; right: 110px; top: 180px; z-index: 20;
+    display: flex; flex-direction: column; gap: 16px;
+  }
+  .tcard {
+    width: 320px; padding: 18px 22px; border-radius: 16px;
+    background: rgba(10, 17, 13, 0.88);
+    border: 1px solid rgba(255,255,255,0.14);
+    display: flex; align-items: center; gap: 16px;
+    box-shadow: 0 20px 48px rgba(0,0,0,0.65);
+  }
+  .tcard .sw { width: 34px; height: 34px; border-radius: 10px; flex: none; }
+  .tcard strong { display: block; font-size: 22px; color: #f2faf5; }
+  .tcard span { font-size: 14px; color: #82a392; }
+
+  /* Finale */
+  .stmt {
+    position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center;
+  }
+  .stmt .s1 { font-size: 116px; font-weight: 900; letter-spacing: -0.025em; line-height: 1.15; }
+  .stmt .s1 .mint { background: linear-gradient(135deg, #52e0a1 0%, #b4f08e 100%); -webkit-background-clip: text; color: transparent; }
+  .endcard {
+    position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center;
+  }
+  .endcard .elogo {
+    width: 176px; height: 176px; border-radius: 40px; background: #fff; padding: 18px;
+    box-shadow: 0 30px 90px rgba(0,0,0,0.75), 0 0 90px rgba(82,224,161,0.32);
+  }
+  .endcard .elogo img { width: 100%; height: 100%; object-fit: contain; }
+  .endcard .ename { font-size: 112px; font-weight: 900; margin-top: 30px; letter-spacing: -0.025em; }
+  .endcard .ename .cn { font-size: 58px; font-weight: 600; color: #8eb8a2; margin-left: 18px; }
+  .endcard .esub { font-size: 34px; color: #b7d4c4; margin-top: 14px; display: flex; align-items: center; gap: 16px; }
+  .endcard .etag { font-size: 22px; font-weight: 800; padding: 6px 18px; border-radius: 999px; background: #52e0a1; color: #07120c; }
+  .endcard .eurl {
+    margin-top: 30px; font: 600 24px "SF Mono", Menlo, monospace; color: #d6ede0;
+    padding: 10px 26px; border-radius: 999px; background: rgba(255,255,255,0.06); border: 1px solid rgba(82,224,161,0.3);
+  }
+  .endcard .eplat { margin-top: 22px; font: 600 18px "SF Mono", Menlo, monospace; letter-spacing: 0.16em; color: #6c8f7d; }
+</style>
+</head>
+<body>
+<div id="stage">
+  <div id="bg">
+    <div class="grid-bg"></div>
+    <div class="glow" id="g1" style="width:900px;height:900px;background:rgba(52,211,153,0.22)"></div>
+    <div class="glow" id="g2" style="width:760px;height:760px;background:rgba(245,181,83,0.12)"></div>
+  </div>
+  <div id="wm"><div class="wic"><img src="../build/assets/icon.png"></div><span>Heron</span><span class="ver">v0.2.0</span></div>
+  <div id="world"></div>
+  <div id="hud">
+    <div class="bar-accent"></div>
+    <div><div class="idx" id="hIdx">01 / 06</div><div class="ttl" id="hTtl"></div></div>
+    <div class="prog-track"><div class="prog-fill" id="hProg"></div></div>
+  </div>
+</div>
+
+<script>
+const Q = new URLSearchParams(location.search);
+const W = +(Q.get('w') || 1920), H = +(Q.get('h') || 1080);
+const stage = document.getElementById('stage');
+stage.style.width = W + 'px'; stage.style.height = H + 'px';
+
+const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
+const lerp = (a, b, t) => a + (b - a) * t;
+const eo = t => 1 - Math.pow(1 - t, 3);
+const eo5 = t => 1 - Math.pow(1 - t, 5);
+const eio = t => t < .5 ? 4*t*t*t : 1 - Math.pow(-2*t+2, 3)/2;
+const back = t => { const c1 = 1.70158, c3 = c1 + 1; return 1 + c3*Math.pow(t-1,3) + c1*Math.pow(t-1,2); };
+const prog = (t, a, d) => clamp((t - a) / d);
+const el = (tag, cls, p, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; if (p) p.appendChild(e); return e; };
+
+// 105 BPM music grid
+const B0 = 1.146, BAR = 2.2857, BRK = 18.6, FIN = 19.25;
+const bar = n => B0 + n * BAR;
+
+const SCENES = [
+  { id: 'hook',   t0: 0,      t1: bar(1) },
+  { id: 'adopt',  t0: bar(1), t1: bar(2), hud: ['01 / 06', '一键收拢 · <k>Blake3 去重</k> · 单一 Git 真实源'] },
+  { id: 'graph',  t0: bar(2), t1: bar(3), hud: ['02 / 06', '关系星图 · <k>13 款 AI 客户端</k> 映射一目了然'] },
+  { id: 'lib',    t0: bar(3), t1: bar(4), hud: ['03 / 06', '公共库 · 一份真实源，<k>逐客户端精准开关</k>'] },
+  { id: 'merge',  t0: bar(4), t1: bar(5), hud: ['04 / 06', '三方合并升级 · <k>本地提示词改动绝不丢失</k>'] },
+  { id: 'market', t0: bar(5), t1: bar(6), hud: ['05 / 06', '<k>6 大内置市场</k> · 收藏一键分发多端'] },
+  { id: 'themes', t0: bar(6), t1: BRK,    hud: ['06 / 06', '原生 Rust + Tauri 2 · <k>4 套节气主题</k>'] },
+  { id: 'stmt',   t0: FIN - 0.1, t1: 21.3 },
+  { id: 'end',    t0: 21.3,   t1: 24.2 },
+];
+
+const world = document.getElementById('world');
+const roots = {};
+SCENES.forEach(s => { s.el = el('div', 'scene', world); roots[s.id] = s; });
+
+// --- 0. Hook
+const PATHS = [
+  ['~/.claude/skills', 160, 180], ['~/.cursor/skills', 1320, 170],
+  ['~/.codex/skills', 110, 500],  ['~/.trae/skills', 1390, 490],
+  ['~/.agents/skills', 220, 810], ['./.github/skills', 1290, 800],
+];
+const hookEl = roots.hook.el;
+hookEl.innerHTML = `<div class="hook-center"><div class="hook-kicker">MULTI-AGENT SKILL CHAOS</div><div class="hook-h1" id="hkH1">Agent Skill<br><span class="em">散落 6 个隐藏目录</span></div></div>`;
+const hookChips = PATHS.map(([p, x, y]) => {
+  const c = el('div', 'chip', hookEl, `<span class="dot"></span><span>${p}</span><span class="warn-tag">DRIFT</span>`);
+  c._x = x; c._y = y; return c;
+});
+
+// --- 1. Adopt Terminal
+const adoptEl = roots.adopt.el;
+adoptEl.innerHTML = `<div class="persp"><div class="cinema-term" id="cTerm"><div class="tbar"><i></i><i></i><i></i><span style="margin-left:10px">heron — zsh</span></div><div class="tbody" id="cTbody"></div></div></div>`;
+const ADOPT_LINES = [
+  '<span class="p">$</span> heron scan --all',
+  '  <span class="dim">扫描 13 款客户端完成 · 发现 66 个散落 Skill（含 14 处重复）</span>',
+  '<span class="p">$</span> heron adopt --all --dry-run',
+  '  <span class="hi">✓</span> 安全备份至 backups/2026-12-03',
+  '  <span class="hi">✓</span> Blake3 哈希去重 → <span class="p">~/.heron/skills/</span>（单一真实源）',
+  '  <span class="hi">✓</span> 原位替换为受管软链 · <span class="p">0 覆盖风险</span>',
+];
+
+// --- 2, 3, 5, 6: Cinema Screenshot Windows
+function buildShot(id, imgFile) {
+  const s = roots[id];
+  s.el.innerHTML = `<div class="persp"><div class="cwin"><img src="../build/assets/${imgFile}"><div class="sheen"></div></div></div>`;
+  s.win = s.el.querySelector('.cwin');
+  s.img = s.el.querySelector('img');
+}
+buildShot('graph', 'graph_dark.jpg');
+buildShot('lib', 'lib_dark.jpg');
+buildShot('market', 'fav_dark.jpg');
+buildShot('themes', 'set_dark.jpg');
+
+// Add market pills to market scene
+const mpWrap = el('div', 'mpills', roots.market.el);
+const MARKETS = ['skills.sh', 'ClawHub', 'ModelScope', 'Qoder', 'SkillHub', 'SkillsMP'];
+const mpEls = MARKETS.map(m => el('div', 'mpill', mpWrap, `<span class="mdot"></span>${m}`));
+
+// Add theme cards to themes scene
+const tsWrap = el('div', 'tswatch', roots.themes.el);
+const THEMES = [
+  ['林墨 Forest Ink', '深翠静谧 · 专注沉浸', 'linear-gradient(135deg,#1d4d35,#52e0a1)'],
+  ['暮色 Dusk', '暖棕余晖 · 柔和护眼', 'linear-gradient(135deg,#5a3c22,#e0a96d)'],
+  ['晚晴 Wanqing', '靛蓝清朗 · 通透理性', 'linear-gradient(135deg,#2c438a,#8fa2db)'],
+  ['默认 Default', '原生系统 · 极简克制', 'linear-gradient(135deg,#2a2a30,#d4d4dc)'],
+];
+const tsEls = THEMES.map(([t, s, g]) => el('div', 'tcard', tsWrap, `<div class="sw" style="background:${g}"></div><div><strong>${t}</strong><span>${s}</span></div>`));
+
+// --- 4. Neon 3-Way Git Merge
+roots.merge.el.innerHTML = `<div class="persp"><div class="merge-stage" id="mStage">
+  <h2>Per-Skill Git 仓库 · 三方合并升级</h2>
+  <div class="sub">git merge-tree --write-tree --merge-base=v1.2 · 内存计算，绝不污染工作区</div>
+  <svg width="1272" height="460" viewBox="0 0 1272 460" style="margin-top:26px">
+    <defs>
+      <filter id="glowG" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="6" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+    </defs>
+    <path id="pUp" d="M 80 110 L 440 110 L 820 110 C 970 110, 1000 240, 1120 240" stroke="#52e0a1" stroke-width="8" fill="none" stroke-linecap="round" filter="url(#glowG)"/>
+    <path id="pMain" d="M 80 240 L 1120 240" stroke="#60a5fa" stroke-width="8" fill="none" stroke-linecap="round" filter="url(#glowG)"/>
+    <path id="pBase" d="M 80 370 L 380 370 C 500 370, 520 240, 640 240" stroke="rgba(255,255,255,0.25)" stroke-width="5" stroke-dasharray="6 14" fill="none"/>
+    <g id="mNodes">
+      <circle cx="80" cy="110" r="14" fill="#52e0a1"/><circle cx="440" cy="110" r="14" fill="#52e0a1"/><circle cx="820" cy="110" r="14" fill="#52e0a1"/>
+      <circle cx="80" cy="240" r="14" fill="#60a5fa"/><circle cx="360" cy="240" r="14" fill="#60a5fa"/><circle cx="640" cy="240" r="14" fill="#60a5fa"/>
+      <circle cx="80" cy="370" r="12" fill="#708d7e"/>
+    </g>
+    <g id="mDone">
+      <circle cx="1120" cy="240" r="36" fill="#f5b553" filter="url(#glowG)"/>
+      <path d="M 1105 240 L 1116 251 L 1138 228" stroke="#07120c" stroke-width="8" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+    <text x="80" y="72" font-size="24" font-weight="700" fill="#52e0a1">upstream · 上游发布 v1.3 (+12 新特性)</text>
+    <text x="80" y="205" font-size="24" font-weight="700" fill="#60a5fa">main · 你的 3 处本地提示词定制</text>
+    <text x="80" y="425" font-size="20" font-weight="600" fill="#7a9c8b">baseline · v1.2 · 随时 heron rollback 一键回滚</text>
+    <text id="mLbl" x="1120" y="320" text-anchor="middle" font-size="26" font-weight="800" fill="#f5b553">v1.3 自动合并 ✓</text>
+  </svg>
+</div></div>`;
+const pUp = document.getElementById('pUp'), pMain = document.getElementById('pMain');
+const L_UP = pUp.getTotalLength(), L_MAIN = pMain.getTotalLength();
+pUp.style.strokeDasharray = L_UP; pMain.style.strokeDasharray = L_MAIN;
+
+// --- 7. Statement & 8. End
+roots.stmt.el.innerHTML = `<div class="stmt" id="stmtBox"><div class="s1">Agent Skill<br><span class="mint">归于一处，从此有序</span></div></div>`;
+roots.end.el.innerHTML = `<div class="endcard" id="endBox">
+  <div class="elogo"><img src="../build/assets/icon.png"></div>
+  <div class="ename">Heron<span class="cn">苍鹭</span></div>
+  <div class="esub">Agent Skill 的单一真实源 <span class="etag">MIT 免费开源</span></div>
+  <div class="eurl">github.com/v5note/heron</div>
+  <div class="eplat">v0.2.0 · macOS · Windows · Linux · Rust + Tauri 2</div>
+</div>`;
+
+const hud = document.getElementById('hud'), hIdx = document.getElementById('hIdx'), hTtl = document.getElementById('hTtl'), hProg = document.getElementById('hProg');
+const wm = document.getElementById('wm');
+
+window.renderAt = async function(t) {
+  // Background volumetric light drift
+  document.getElementById('g1').style.transform = `translate(${300 + Math.sin(t*0.5)*180}px, ${-120 + Math.cos(t*0.4)*100}px)`;
+  document.getElementById('g2').style.transform = `translate(${1080 + Math.cos(t*0.45)*140}px, ${420 + Math.sin(t*0.35)*120}px)`;
+  wm.style.opacity = t < FIN ? 0.88 : clamp(1 - (t - FIN)/0.3);
+
+  let activeHud = null;
+  for (const s of SCENES) {
+    const vis = t >= s.t0 && t < s.t1;
+    s.el.style.display = vis ? 'block' : 'none';
+    if (!vis) continue;
+    const u = t - s.t0, D = s.t1 - s.t0;
+    const fin = eo5(prog(u, 0, 0.36));
+    const fout = eo(prog(t, s.t1 - 0.22, 0.22));
+
+    if (s.hud) activeHud = { idx: s.hud[0], ttl: s.hud[1], p: clamp(u / D), a: fin * (1 - fout) };
+
+    if (s.id === 'hook') {
+      const collapse = eo5(prog(t, s.t1 - 0.35, 0.35));
+      const h1 = document.getElementById('hkH1');
+      h1.innerHTML = t < 1.95
+        ? 'Agent Skill<br><span class="em">散落 6 个隐藏目录</span>'
+        : '改了一处提示词<br><span class="em">其余副本全部过时</span>';
+      const sc = lerp(0.92, 1.05, u / D) * lerp(1, 0.2, collapse);
+      hookEl.querySelector('.hook-center').style.transform = `scale(${sc})`;
+      hookEl.querySelector('.hook-center').style.opacity = clamp(u / 0.25) * (1 - collapse);
+      hookChips.forEach((c, i) => {
+        const a = prog(t, 0.1 + i * 0.12, 0.3);
+        const x = lerp(c._x, W/2 - 140, collapse) + Math.sin(t*1.2 + i)*12;
+        const y = lerp(c._y, H/2 - 28, collapse) + Math.cos(t*1.1 + i)*10;
+        c.style.transform = `translate(${x}px, ${y}px) scale(${(a > 0 ? back(a) : 0) * lerp(1, 0.15, collapse)})`;
+        c.style.opacity = clamp(a * 3) * (1 - collapse);
+      });
+    } else if (s.id === 'adopt') {
+      const term = document.getElementById('cTerm');
+      const ry = lerp(-8, 4, eio(u / D)), rx = lerp(5, 0, eio(u / D));
+      term.style.transform = `translateY(${(1-fin)*70}px) rotateX(${rx}deg) rotateY(${ry}deg) scale(${lerp(0.88, 1.02, fin) * lerp(1, 0.94, fout)})`;
+      term.style.opacity = fin * (1 - fout);
+      const shown = Math.min(ADOPT_LINES.length, Math.floor((u / (D * 0.82)) * ADOPT_LINES.length) + 1);
+      document.getElementById('cTbody').innerHTML = ADOPT_LINES.slice(0, shown).join('\n');
+    } else if (s.id === 'graph' || s.id === 'lib' || s.id === 'market' || s.id === 'themes') {
+      const dir = (s.id === 'graph' || s.id === 'market') ? 1 : -1;
+      const ry = lerp(dir * -9, dir * 5, eio(u / D));
+      const rx = lerp(4, -1, eio(u / D));
+      const tx = (1 - fin) * dir * 180 - fout * dir * 140;
+      const shiftX = (s.id === 'market' || s.id === 'themes') ? -120 : 0;
+      s.win.style.transform = `translate(${tx + shiftX}px, ${(1-fin)*30}px) rotateX(${rx}deg) rotateY(${ry}deg) scale(${lerp(0.92, 1.0, fin)})`;
+      s.win.style.opacity = fin * (1 - fout);
+      const z = lerp(1.02, 1.24, eio(u / D));
+      const panX = s.id === 'graph' ? lerp(4, -6, eio(u/D)) : lerp(-3, 4, eio(u/D));
+      s.img.style.transform = `scale(${z}) translate(${panX}%, ${lerp(2, -3, eio(u/D))}%)`;
+
+      if (s.id === 'market') {
+        mpEls.forEach((m, i) => {
+          const k = eo5(prog(u, 0.12 + i * 0.1, 0.35));
+          m.style.transform = `translateX(${(1-k)*90}px)`;
+          m.style.opacity = k * (1 - fout);
+        });
+      }
+      if (s.id === 'themes') {
+        tsEls.forEach((c, i) => {
+          const k = eo5(prog(u, 0.15 + i * 0.16, 0.35));
+          c.style.transform = `translateX(${(1-k)*90}px)`;
+          c.style.opacity = k * (1 - fout);
+        });
+      }
+    } else if (s.id === 'merge') {
+      const m = document.getElementById('mStage');
+      m.style.transform = `rotateX(${lerp(4, 0, eio(u/D))}deg) rotateY(${lerp(-6, 4, eio(u/D))}deg) scale(${lerp(0.92, 1.02, fin)})`;
+      m.style.opacity = fin * (1 - fout);
+      pUp.style.strokeDashoffset = L_UP * (1 - eio(prog(u, 0.1, 1.1)));
+      pMain.style.strokeDashoffset = L_MAIN * (1 - eio(prog(u, 0.2, 1.0)));
+      const dk = prog(u, 1.15, 0.35);
+      const md = document.getElementById('mDone');
+      md.style.transformBox = 'fill-box'; md.style.transformOrigin = 'center';
+      md.style.transform = `scale(${dk > 0 ? back(dk) : 0})`;
+      document.getElementById('mLbl').style.opacity = clamp((u - 1.3) / 0.25);
+    } else if (s.id === 'stmt') {
+      const b = document.getElementById('stmtBox');
+      b.style.transform = `scale(${lerp(0.88, 1.06, eio(u/D))})`;
+      b.style.opacity = fin * (1 - fout);
+      b.style.filter = fin < 1 ? `blur(${(1-fin)*14}px)` : (fout > 0 ? `blur(${fout*14}px)` : 'none');
+    } else if (s.id === 'end') {
+      const b = document.getElementById('endBox');
+      b.style.transform = `scale(${lerp(0.92, 1.02, eo(u/D))})`;
+      b.style.opacity = eo(prog(u, 0, 0.45));
+    }
+  }
+
+  if (activeHud) {
+    hud.style.display = 'flex';
+    hIdx.textContent = activeHud.idx;
+    if (hTtl.innerHTML !== activeHud.ttl) hTtl.innerHTML = activeHud.ttl;
+    hProg.style.width = (activeHud.p * 100).toFixed(1) + '%';
+    hud.style.opacity = activeHud.a;
+    hud.style.transform = `translateY(${(1 - activeHud.a) * 18}px)`;
+  } else {
+    hud.style.display = 'none';
+  }
+  return true;
+};
+
+window.READY = document.fonts.ready.then(() => Promise.all([...document.images].map(i => i.decode().catch(() => {}))));
+</script>
+</body>
+</html>
