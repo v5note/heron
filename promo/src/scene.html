@@ -1,0 +1,590 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>Heron promo scene</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { background: #000; overflow: hidden; }
+  body { font-family: "PingFang SC", -apple-system, "SF Pro Display", "Helvetica Neue", sans-serif; -webkit-font-smoothing: antialiased; }
+  #stage { position: relative; overflow: hidden; }
+  .abs { position: absolute; left: 0; top: 0; }
+  #bg { position: absolute; inset: 0; background: linear-gradient(140deg, #f7e2d8 0%, #f3e7ec 38%, #e8def3 70%, #dde7f6 100%); }
+  .blob { position: absolute; border-radius: 50%; filter: blur(90px); opacity: .75; }
+  .scene { position: absolute; left: 0; top: 0; width: 100%; height: 100%; display: none; will-change: transform, filter, opacity; }
+  .persp { position: absolute; inset: 0; perspective: 2600px; }
+  .win { position: absolute; left: 0; top: 0; transform-origin: 0 0; border-radius: 18px; overflow: hidden; background: #fff;
+         box-shadow: 0 50px 120px rgba(70, 40, 90, .28), 0 14px 36px rgba(40, 20, 50, .16), 0 0 0 1px rgba(0,0,0,.06); }
+  .win img { display: block; width: 100%; height: 100%; }
+  .decor { position: absolute; border-radius: 12px; overflow: hidden; box-shadow: 0 30px 70px rgba(70,40,90,.22), 0 0 0 1px rgba(0,0,0,.05); }
+  .decor img { width: 100%; display: block; }
+
+  /* caption pill — the "island" */
+  #pill { position: absolute; left: 50%; display: none; white-space: nowrap; }
+  #pill .bgp { position: absolute; inset: 0; background: #0e0e10; border-radius: 999px;
+               box-shadow: 0 18px 40px rgba(20, 10, 30, .28), inset 0 0 0 1px rgba(255,255,255,.08); }
+  #pill .row { position: relative; display: flex; align-items: center; height: 100%; color: #fff; font-weight: 600; letter-spacing: .02em; }
+  #pill .ic { border-radius: 26%; background: #fff; flex: none; overflow: hidden; display:flex; align-items:center; justify-content:center; }
+  #pill .ic img { width: 100%; height: 100%; }
+  #pill k, .k { color: #ffb24a; font-style: normal; }
+
+  /* hook cards */
+  .fcard { position: absolute; background: rgba(255,255,255,.96); border-radius: 16px; overflow: hidden;
+           box-shadow: 0 30px 70px rgba(70,40,90,.22), 0 0 0 1px rgba(0,0,0,.05); }
+  .fcard .hd { display: flex; align-items: center; gap: 8px; padding: 0 16px; height: 44px; background: #f4f2f6; border-bottom: 1px solid #e9e6ee;
+               font: 600 16px "SF Mono", Menlo, monospace; color: #3b3546; }
+  .fcard .dots { display:flex; gap:6px; margin-right: 6px; }
+  .fcard .dots i { width: 11px; height: 11px; border-radius: 50%; background: #ff5f57; display:block; }
+  .fcard .dots i:nth-child(2) { background: #febc2e; } .fcard .dots i:nth-child(3) { background: #28c840; }
+  .fcard .ls { padding: 10px 14px; }
+  .fcard .it { display: flex; align-items: center; gap: 10px; height: 38px; padding: 0 8px; border-radius: 9px; font: 500 17px "SF Mono", Menlo, monospace; color: #463f52; }
+  .fcard .it .fi { width: 22px; height: 22px; border-radius: 6px; background: #ece7f4; color:#7a6a99; font: 700 12px -apple-system; display:flex; align-items:center; justify-content:center; }
+  .fcard .it.hl { background: #fff1e3; color: #6b3d0a; }
+  .fcard .tag { margin-left: auto; font: 700 13px -apple-system; padding: 3px 9px; border-radius: 999px; background: #eee; color: #666; }
+  .fcard .tag.warn { background: #ffe1dc; color: #c4321c; }
+  .fcard .badge { position: absolute; right: 12px; top: 8px; font: 700 13px -apple-system; color: #fff; background: #ef4b37; padding: 5px 10px; border-radius: 999px; box-shadow: 0 6px 14px rgba(239,75,55,.35); }
+
+  /* merge scene */
+  .mcard { position: absolute; background: #fff; border-radius: 22px; overflow: hidden;
+           box-shadow: 0 50px 120px rgba(70,40,90,.26), 0 0 0 1px rgba(0,0,0,.05); }
+  .mcard h3 { font-size: 26px; font-weight: 700; color: #1f1a29; }
+  .mcard .sub { font-size: 17px; color: #7a7388; margin-top: 4px; }
+  .term { position: absolute; background: #121417; border-radius: 18px; overflow: hidden; color: #d9dde3;
+          box-shadow: 0 50px 120px rgba(30,20,40,.35), 0 0 0 1px rgba(255,255,255,.06); font: 500 22px "SF Mono", Menlo, monospace; }
+  .term .bar { height: 42px; background: #1c1f24; display:flex; align-items:center; gap: 8px; padding: 0 16px; }
+  .term .bar i { width: 12px; height: 12px; border-radius: 50%; background: #ff5f57; display:block; }
+  .term .bar i:nth-child(2){background:#febc2e} .term .bar i:nth-child(3){background:#28c840}
+  .term .body { padding: 22px 26px; line-height: 1.75; white-space: pre; }
+  .term .p { color: #7ee2a8; } .term .ok { color: #7ee2a8; } .term .dim { color: #8b93a1; } .term .hi { color: #ffb24a; }
+
+  /* tag + end */
+  .tagline { position: absolute; left: 0; width: 100%; text-align: center; font-weight: 800; color: #17131f; letter-spacing: .01em; }
+  .tagline span.ch { display: inline-block; }
+  .end { position: absolute; left: 0; width: 100%; display: flex; flex-direction: column; align-items: center; }
+  .end .logo { filter: drop-shadow(0 24px 40px rgba(60,30,80,.25)) drop-shadow(0 4px 10px rgba(0,0,0,.12)); }
+  .end .name { font-weight: 800; color: #15111c; letter-spacing: -.01em; display:flex; align-items: baseline; }
+  .end .name .cn { font-weight: 600; color: #3a3346; margin-left: .3em; }
+  .end .caret { display:inline-block; width: .06em; background: #15111c; margin-left: .04em; align-self: stretch; }
+  .end .subl { display: flex; align-items: center; color: #3b3446; font-weight: 500; }
+  .end .free { background: #15111c; color: #fff; font-weight: 700; border-radius: 999px; }
+  .end .url { color: #5b5468; border: 1.5px solid rgba(40,30,60,.14); background: rgba(255,255,255,.55); border-radius: 999px; font-family: "SF Mono", Menlo, monospace; }
+  .end .plat { color: #8a8297; letter-spacing: .12em; }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute"><defs id="fdefs"></defs></svg>
+<div id="stage">
+  <div id="bg">
+    <div class="blob" id="b1"></div><div class="blob" id="b2"></div><div class="blob" id="b3"></div>
+  </div>
+  <div id="decorRoot" class="scene" style="display:block"></div>
+  <div id="world"></div>
+  <div id="pill"><div class="bgp"></div><div class="row"><div class="ic"><img src="../build/assets/icon.png"></div><div class="tx"></div></div></div>
+</div>
+<script>
+// ------------------------------------------------------------------ config
+const Q = new URLSearchParams(location.search);
+const W = +(Q.get('w') || 1920), H = +(Q.get('h') || 1080), V = Q.get('v') || '24';
+const P = H > W;                 // portrait
+const FPS = 30;
+const stage = document.getElementById('stage');
+stage.style.width = W + 'px'; stage.style.height = H + 'px';
+
+// ------------------------------------------------------------------ helpers
+const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
+const lerp = (a, b, t) => a + (b - a) * t;
+const eio = t => t < .5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+const eo = t => 1 - Math.pow(1 - t, 3);
+const eo5 = t => 1 - Math.pow(1 - t, 5);
+const ei = t => t * t * t;
+const back = t => { const c1 = 1.70158, c3 = c1 + 1; return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2); };
+const prog = (t, a, d) => clamp((t - a) / d);
+const el = (tag, cls, parent, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; if (parent) parent.appendChild(e); return e; };
+
+// source clip ranges extracted from 1.mov (seconds, 30fps, 2560x1440)
+const RANGES = [[8, 35], [36, 47], [62, 71], [106, 113], [134, 141], [156, 164], [186, 227]];
+function clipSrc(ts) {
+  for (const [a, b] of RANGES) {
+    if (ts >= a - 0.001 && ts < b) {
+      const n = Math.floor((b - a) * FPS);
+      const i = clamp(Math.floor((ts - a) * FPS) + 1, 1, n);
+      return `../build/clips/${a}/${String(i).padStart(4, '0')}.jpg`;
+    }
+  }
+  // clamp to nearest range end
+  let best = null, bd = 1e9;
+  for (const [a, b] of RANGES) { const d = ts < a ? a - ts : ts - b; if (d < bd) { bd = d; best = [a, b]; } }
+  const [a, b] = best; const n = Math.floor((b - a) * FPS);
+  return `../build/clips/${a}/${String(ts < a ? 1 : n).padStart(4, '0')}.jpg`;
+}
+
+// ------------------------------------------------------------------ timelines
+// music grid: 24s -> beat 0.5714, first body beat 1.146 ; 48s -> stretched x1.02466
+function grid(v) {
+  if (v === '24') return { b0: 1.146, bar: 2.2857, brk: 18.6, fin: 19.25, end: 24 };
+  const s = 48 / 46.845; return { b0: 1.146 * s, bar: 2.2857 * s, brk: 42.43, fin: 43.10, end: 48 };
+}
+const G = grid(V);
+const bar = n => G.b0 + n * G.bar;
+
+// camera: fx,fy = focus point in window (0..1); z = zoom vs. base width
+// portrait zoom gets multiplied by PZ
+const PZ = 1.62;
+function T24() {
+  return {
+    scenes: [
+      { type: 'hook', t0: 0, t1: bar(1) },
+      { type: 'clip', t0: bar(1), t1: bar(2), src: 159.8, rate: 1.0, enter: 'collapse', cam: [[.5, .5, 1.05], [.5, .5, 1.55]] },
+      { type: 'clip', t0: bar(2), t1: bar(3), src: 8.6, rate: 1.6, cam: [[.5, .5, 1.0], [.47, .45, 1.32]] },
+      { type: 'clip', t0: bar(3), t1: bar(4), src: 15.6, rate: 1.8, cam: [[.66, .3, 1.45], [.6, .36, 1.7]] },
+      { type: 'clip', t0: bar(4), t1: bar(5), src: 38.0, rate: 1.3, cam: [[.5, .38, 1.2], [.56, .34, 1.45]] },
+      { type: 'clip', t0: bar(5), t1: bar(6), src: 109.8, rate: 1.2, cam: [[.5, .46, 1.35], [.5, .44, 1.65]] },
+      { type: 'clip', t0: bar(6), t1: bar(7), src: 66.2, rate: 1.0, cam: [[.5, .5, 1.4], [.52, .48, 1.75]] },
+      { type: 'clip', t0: bar(7), t1: G.brk, src: 188.2, rate: 5.0, cam: [[.45, .35, 1.25], [.45, .35, 1.4]], exit: 'up' },
+      { type: 'tag', t0: G.fin - 0.05, t1: 21.25 },
+      { type: 'end', t0: 21.25, t1: 24.2 },
+    ],
+    caps: [
+      [0.12, 2.0, 'Agent Skill 散落各处，<k>一份又一份</k>'],
+      [2.0, bar(1), '改了一处，<k>其余全过时</k>'],
+      [bar(1), bar(2), '一键收拢 · <k>只留一份真实源</k>'],
+      [bar(2), bar(3), '关系星图：<k>谁在用哪个 Skill</k>，一眼看清'],
+      [bar(3), bar(4), '<k>13 款 AI 客户端</k>，逐个开关投影'],
+      [bar(4), bar(5), '公共库：一份真实源，<k>按需分发</k>'],
+      [bar(5), bar(6), '<k>⌘K</k> 全局秒搜，Skill 随手找'],
+      [bar(6), bar(7), '6 大市场，<k>收藏一键分发</k>'],
+      [bar(7), G.brk - 0.05, '<k>4 套主题</k> · 深浅随心'],
+    ],
+    decorOut: G.brk,
+  };
+}
+function T48() {
+  return {
+    scenes: [
+      { type: 'hook', t0: 0, t1: bar(2) },
+      { type: 'clip', t0: bar(2), t1: bar(4), src: 134.0, rate: 1.0, enter: 'collapse', cam: [[.5, .45, 1.0], [.42, .36, 1.45]] },
+      { type: 'clip', t0: bar(4), t1: bar(6), src: 159.6, rate: 0.9, cam: [[.5, .5, 1.2], [.5, .5, 1.75]] },
+      { type: 'clip', t0: bar(6), t1: bar(8), src: 8.0, rate: 1.2, cam: [[.5, .5, 1.0], [.48, .44, 1.35]] },
+      { type: 'clip', t0: bar(8), t1: bar(10), src: 14.5, rate: 1.2, cam: [[.68, .3, 1.4], [.6, .36, 1.75]] },
+      { type: 'clip', t0: bar(10), t1: bar(12), src: 37.0, rate: 1.0, cam: [[.45, .4, 1.15], [.58, .34, 1.5]] },
+      { type: 'clip', t0: bar(12), t1: bar(13), src: 109.6, rate: 1.2, cam: [[.5, .46, 1.35], [.5, .44, 1.65]] },
+      { type: 'clip', t0: bar(13), t1: bar(14), src: 66.2, rate: 1.0, cam: [[.5, .5, 1.4], [.52, .48, 1.75]] },
+      { type: 'merge', t0: bar(14), t1: bar(16) },
+      { type: 'clip', t0: bar(16), t1: bar(17), src: 188.2, rate: 3.0, cam: [[.45, .35, 1.2], [.45, .35, 1.4]] },
+      { type: 'clip', t0: bar(17), t1: G.brk, src: 214.0, rate: 1.5, cam: [[.5, .5, 1.1], [.47, .46, 1.3]], exit: 'up' },
+      { type: 'tag', t0: G.fin - 0.05, t1: 45.5 },
+      { type: 'end', t0: 45.5, t1: 48.2 },
+    ],
+    caps: [
+      [0.12, bar(1), 'Agent Skill 散落各处，<k>一份又一份</k>'],
+      [bar(1), bar(2), '改了一处，<k>其余全过时</k>'],
+      [bar(2), bar(3), '<k>扫描本机</k>，未纳管的 Skill 全部现形'],
+      [bar(3), bar(4), '.claude / .codex / .cursor… <k>一次扫全</k>'],
+      [bar(4), bar(5), '先备份再收拢，<k>只留一份真实源</k>'],
+      [bar(5), bar(6), '原位换成受管链接，<k>绝不静默覆盖</k>'],
+      [bar(6), bar(7), '关系星图：<k>谁在用哪个 Skill</k>，一眼看清'],
+      [bar(7), bar(8), '<k>Symlink / Copy</k> 投影方式，自由切换'],
+      [bar(8), bar(9), '<k>13 款 AI 客户端</k>，动态感知'],
+      [bar(9), bar(10), '逐个 Agent 开关，<k>生效状态</k>看得见'],
+      [bar(10), bar(11), '公共库：<k>一份真实源</k>，按需分发'],
+      [bar(11), bar(12), '分发到哪些 Agent，<k>一键开关</k>'],
+      [bar(12), bar(13), '<k>⌘K</k> 全局秒搜，Skill 随手找'],
+      [bar(13), bar(14), '6 大市场，<k>收藏一键分发</k>'],
+      [bar(14), bar(15), '三方合并升级，<k>本地改动不丢</k>'],
+      [bar(15), bar(16), '<k>heron.lock</k> 一行复现团队环境'],
+      [bar(16), bar(17), '<k>4 套主题</k> · 深浅随心'],
+      [bar(17), G.brk - 0.05, 'Rust + Tauri 2 原生，<k>仅 5–15 MB</k>'],
+    ],
+    decorOut: G.brk,
+  };
+}
+const TL = V === '24' ? T24() : T48();
+
+// ------------------------------------------------------------------ layout constants
+const BW = P ? 1000 : 1480;            // base window width
+const BH = BW * 1440 / 2560;
+const CX = W / 2, CY = P ? H * 0.53 : H * 0.54;
+const RADIUS = P ? 14 : 18;
+
+// ------------------------------------------------------------------ background
+function setupBg() {
+  const b = [['b1', '#f9c8b2', .62], ['b2', '#d8c6f4', .7], ['b3', '#c9def8', .55]];
+  for (const [id, c, s] of b) { const e = document.getElementById(id); const d = Math.max(W, H) * s; e.style.width = e.style.height = d + 'px'; e.style.background = c; }
+}
+function renderBg(t) {
+  const m = Math.max(W, H);
+  const set = (id, x, y) => { const e = document.getElementById(id); const d = parseFloat(e.style.width); e.style.transform = `translate(${x - d / 2}px, ${y - d / 2}px)`; };
+  set('b1', W * .12 + Math.sin(t * .35) * m * .05, H * .1 + Math.cos(t * .3) * m * .04);
+  set('b2', W * .9 + Math.cos(t * .28) * m * .05, H * .75 + Math.sin(t * .33) * m * .05);
+  set('b3', W * .2 + Math.sin(t * .22 + 1) * m * .05, H * .95 + Math.cos(t * .25) * m * .04);
+}
+
+// ------------------------------------------------------------------ motion-blur filters
+let fid = 0;
+function makeFilter() {
+  const id = 'mb' + (fid++);
+  document.getElementById('fdefs').insertAdjacentHTML('beforeend',
+    `<filter id="${id}" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="0 0"/></filter>`);
+  return { id, node: document.getElementById(id).firstChild };
+}
+function applyBlur(elm, f, bx, by) {
+  bx = Math.min(Math.abs(bx), 80); by = Math.min(Math.abs(by), 80);
+  if (bx < 0.4 && by < 0.4) { elm.style.filter = 'none'; return; }
+  f.node.setAttribute('stdDeviation', `${bx.toFixed(1)} ${by.toFixed(1)}`);
+  elm.style.filter = `url(#${f.id})`;
+}
+
+// ------------------------------------------------------------------ decor (blurred background windows)
+const DECOR = P ? [
+  { src: 'decor1', x: -.18, y: .03, w: .62, blur: 5, r: -4, par: .6 },
+  { src: 'decor2', x: .62, y: .80, w: .62, blur: 6, r: 3, par: .9 },
+  { src: 'decor3', x: -.22, y: .84, w: .55, blur: 7, r: 2, par: .4 },
+  { src: 'decor4', x: .68, y: .06, w: .5, blur: 8, r: 5, par: .5 },
+] : [
+  { src: 'decor1', x: -.08, y: -.1, w: .30, blur: 5, r: -3, par: .6 },
+  { src: 'decor2', x: .80, y: .70, w: .30, blur: 6, r: 3, par: .9 },
+  { src: 'decor3', x: -.06, y: .74, w: .24, blur: 7, r: 2, par: .4 },
+  { src: 'decor4', x: .82, y: -.08, w: .24, blur: 8, r: 4, par: .5 },
+];
+const decorRoot = document.getElementById('decorRoot');
+const decorEls = DECOR.map(d => {
+  const e = el('div', 'decor', decorRoot, `<img src="../build/assets/${d.src}.jpg">`);
+  e.style.width = d.w * W + 'px'; e.style.filter = `blur(${d.blur}px)`; e.style.left = '0'; e.style.top = '0';
+  return e;
+});
+const decorFilter = makeFilter();
+function renderDecor(t) {
+  // decor visible from first clip scene until break
+  const start = TL.scenes[1].t0;
+  const vin = eo(prog(t, start, .6));
+  const out = ei(prog(t, TL.decorOut - 0.15, .45));
+  decorRoot.style.display = (vin <= 0 || out >= 1) ? 'none' : 'block';
+  DECOR.forEach((d, i) => {
+    const e = decorEls[i];
+    const cx = d.x * W + d.w * W / 2, cy = d.y * H;
+    const dirx = cx < W / 2 ? -1 : 1, diry = cy < H / 2 ? -1 : 1;
+    const x = d.x * W + Math.sin(t * .4 + i) * 14 * d.par + dirx * (1 - vin) * W * .25 + dirx * out * W * .5;
+    const y = d.y * H + Math.cos(t * .35 + i * 2) * 12 * d.par + diry * (1 - vin) * H * .15 + diry * out * H * .3;
+    e.style.transform = `translate(${x}px, ${y}px) rotate(${d.r}deg)`;
+    e.style.opacity = vin;
+  });
+}
+
+// ------------------------------------------------------------------ scenes
+const FOLDERS = [
+  ['~/.claude/skills', 'v1.3'], ['~/.cursor/skills', 'v1.0'], ['~/.codex/skills', 'v0.9'],
+  ['~/.trae/skills', 'v1.1'], ['~/.agents/skills', 'v1.3'], ['./.github/skills', 'v0.8'],
+];
+const OTHERS = [['ai-code-review', 'A'], ['huashu-design', 'H'], ['find-skills', 'F'], ['grill-me', 'G'], ['logo-design', 'L']];
+
+const world = document.getElementById('world');
+const scenes = TL.scenes.map((s, i) => {
+  s.root = el('div', 'scene', world);
+  s.f = makeFilter();
+  s.i = i;
+  if (s.type === 'clip') buildClip(s);
+  if (s.type === 'hook') buildHook(s);
+  if (s.type === 'merge') buildMerge(s);
+  if (s.type === 'tag') buildTag(s);
+  if (s.type === 'end') buildEnd(s);
+  return s;
+});
+
+function buildClip(s) {
+  const p = el('div', 'persp', s.root);
+  s.win = el('div', 'win', p, '<img>');
+  s.img = s.win.querySelector('img');
+  s.win.style.width = BW + 'px'; s.win.style.height = BH + 'px'; s.win.style.borderRadius = RADIUS + 'px';
+}
+function camAt(s, u) {
+  const k = eio(clamp(u / (s.t1 - s.t0)));
+  const [a, b] = s.cam;
+  const zf = P ? PZ : 1;
+  return { fx: lerp(a[0], b[0], k), fy: lerp(a[1], b[1], k), z: lerp(a[2], b[2], k) * zf };
+}
+function renderClip(s, t) {
+  const u = t - s.t0;
+  const c = camAt(s, u);
+  const ry = lerp(-5, 3, eio(clamp(u / (s.t1 - s.t0))));
+  const rx = lerp(4, -1, eio(clamp(u / (s.t1 - s.t0))));
+  s.win.style.transform = `translate(${CX}px, ${CY}px) rotateX(${rx}deg) rotateY(${ry}deg) scale(${c.z}) translate(${-c.fx * BW}px, ${-c.fy * BH}px)`;
+  const src = clipSrc(s.src + Math.max(0, u) * s.rate);
+  if (s.img.getAttribute('src') !== src) s.img.setAttribute('src', src);
+}
+
+// --- hook: scattered skill folders
+function buildHook(s) {
+  const pos = P ? [
+    [.06, .17, -5], [.52, .2, 4], [.02, .41, 3], [.5, .45, -4], [.08, .66, -2], [.52, .7, 5],
+  ] : [
+    [.05, .2, -5], [.37, .14, 3], [.69, .2, -3], [.08, .56, 4], [.4, .6, -2], [.71, .57, 5],
+  ];
+  const cw = P ? 450 : 420;
+  s.cards = FOLDERS.map(([path, ver], i) => {
+    const c = el('div', 'fcard', s.root);
+    c.style.width = cw + 'px';
+    const o1 = OTHERS[i % 5], o2 = OTHERS[(i + 2) % 5];
+    c.innerHTML = `<div class="hd"><div class="dots"><i></i><i></i><i></i></div>${path}</div>
+      <div class="ls">
+        <div class="it"><span class="fi">${o1[1]}</span>${o1[0]}<span class="tag">SKILL.md</span></div>
+        <div class="it hl"><span class="fi" style="background:#ffe0bf;color:#a2560b">C</span>code-review<span class="tag ver">${ver}</span></div>
+        <div class="it"><span class="fi">${o2[1]}</span>${o2[0]}<span class="tag">SKILL.md</span></div>
+      </div><div class="badge">副本 ×6</div>`;
+    c._p = pos[i];
+    c._ver = c.querySelector('.ver');
+    c._badge = c.querySelector('.badge');
+    return c;
+  });
+}
+function renderHook(s, t) {
+  const hits = [0.06, 0.2, 0.36, 0.55, 0.75, 0.95];
+  const tWarn = V === '24' ? 2.0 : bar(1);
+  const tc = s.t1;                 // collapse into the window at the next scene start
+  s.cards.forEach((c, i) => {
+    const [px, py, rot] = c._p;
+    const a = prog(t, hits[i], .35);
+    const sc = a <= 0 ? 0 : back(a);
+    const k = eo5(prog(t, tc - 0.02, .42));
+    const drift = Math.sin(t * .9 + i) * 8;
+    let x = px * W, y = py * H + drift;
+    const cw = c.offsetWidth, ch = c.offsetHeight;
+    // collapse to center
+    const tx = CX - cw / 2, ty = CY - ch / 2;
+    x = lerp(x, tx, k); y = lerp(y, ty, k);
+    const s2 = sc * lerp(1, .15, k);
+    c.style.transform = `translate(${x}px, ${y}px) rotate(${rot * (1 - k)}deg) scale(${s2})`;
+    c.style.opacity = clamp(a * 3) * (1 - clamp((k - .6) / .4));
+    const w = prog(t, tWarn + i * 0.06, .25);
+    c._badge.style.opacity = w; c._badge.style.transform = `scale(${w > 0 ? back(w) : 0})`;
+    c._ver.classList.toggle('warn', w > .5);
+  });
+}
+
+// --- merge (48s): 3-way merge graph + terminal
+function buildMerge(s) {
+  const card = el('div', 'mcard', s.root);
+  const term = el('div', 'term', s.root);
+  const cw = P ? 900 : 760, ch = P ? 520 : 560;
+  card.style.width = cw + 'px'; card.style.height = ch + 'px';
+  const tw = P ? 900 : 860, th = P ? 470 : 470;
+  term.style.width = tw + 'px'; term.style.height = th + 'px';
+  if (P) {
+    card.style.left = (W - cw) / 2 + 'px'; card.style.top = H * 0.2 + 'px';
+    term.style.left = (W - tw) / 2 + 'px'; term.style.top = H * 0.2 + ch + 50 + 'px';
+  } else {
+    card.style.left = W * 0.06 + 'px'; card.style.top = H * 0.22 + 'px';
+    term.style.left = W * 0.06 + cw + 40 + 'px'; term.style.top = H * 0.27 + 'px';
+  }
+  const gx = 60, gw = cw - 120;
+  card.innerHTML = `<div style="padding:34px 40px 0"><h3>升级 code-review · 三方合并</h3><div class="sub">git merge-tree --write-tree · 不碰工作区</div></div>
+  <svg width="${cw}" height="${ch - 120}" viewBox="0 0 ${cw} ${ch - 120}" style="position:absolute;left:0;top:120px">
+    <path class="ln up" d="M ${gx} 90 L ${gx + gw * .33} 90 L ${gx + gw * .62} 90 C ${gx + gw * .75} 90, ${gx + gw * .78} 190, ${gx + gw * .88} 190" stroke="#2fb67c" stroke-width="7" fill="none" stroke-linecap="round"/>
+    <path class="ln me" d="M ${gx} 190 L ${gx + gw * .88} 190" stroke="#3d7cf5" stroke-width="7" fill="none" stroke-linecap="round"/>
+    <path class="ln bs" d="M ${gx} 290 L ${gx + gw * .3} 290 C ${gx + gw * .42} 290, ${gx + gw * .42} 190, ${gx + gw * .52} 190" stroke="#c9c2d6" stroke-width="5" fill="none" stroke-dasharray="2 12" stroke-linecap="round"/>
+    <g class="nodes">
+      <circle cx="${gx}" cy="90" r="13" fill="#2fb67c"/><circle cx="${gx + gw * .33}" cy="90" r="13" fill="#2fb67c"/><circle cx="${gx + gw * .62}" cy="90" r="13" fill="#2fb67c"/>
+      <circle cx="${gx}" cy="190" r="13" fill="#3d7cf5"/><circle cx="${gx + gw * .28}" cy="190" r="13" fill="#3d7cf5"/><circle cx="${gx + gw * .52}" cy="190" r="13" fill="#3d7cf5"/>
+      <circle cx="${gx}" cy="290" r="11" fill="#b9b1c8"/>
+    </g>
+    <g class="done"><circle cx="${gx + gw * .88}" cy="190" r="30" fill="#ffb24a"/><path d="M ${gx + gw * .88 - 13} 191 l 9 9 l 17 -19" stroke="#fff" stroke-width="7" fill="none" stroke-linecap="round" stroke-linejoin="round"/></g>
+    <text x="${gx}" y="55" font-size="20" font-weight="700" fill="#2fb67c">upstream · 上游 +12 行新特性</text>
+    <text x="${gx}" y="160" font-size="20" font-weight="700" fill="#3d7cf5">main · 你的 3 处本地改动</text>
+    <text x="${gx}" y="335" font-size="18" font-weight="600" fill="#9a92a8">baseline · v1.2</text>
+    <text class="res" x="${gx + gw * .88}" y="260" text-anchor="middle" font-size="22" font-weight="800" fill="#1f1a29">v1.3 ✓ 自动合并</text>
+  </svg>`;
+  term.innerHTML = `<div class="bar"><i></i><i></i><i></i></div><div class="body"></div>`;
+  s.card = card; s.term = term; s.tbody = term.querySelector('.body');
+  s.lines = [...card.querySelectorAll('.ln')].map(p => { const L = p.getTotalLength(); p.style.strokeDasharray = p.classList.contains('bs') ? '2 12' : L; return [p, L]; });
+  s.done = card.querySelector('.done'); s.res = card.querySelector('.res'); s.nodes = card.querySelectorAll('.nodes circle');
+}
+const TERM = [
+  ['$ ', 'heron outdated', 'cmd'],
+  ['  ', 'code-review   v1.2 → v1.3   <span class="hi">可升级</span>', 'out'],
+  ['$ ', 'heron upgrade code-review', 'cmd'],
+  ['  ', '<span class="ok">✓</span> 三方合并完成 · 保留 3 处本地改动', 'out'],
+  ['$ ', 'heron lock export', 'cmd'],
+  ['  ', '<span class="ok">✓</span> heron.lock 已导出 <span class="dim">· 无绝对路径</span>', 'out'],
+  ['$ ', 'heron lock apply --file heron.lock', 'cmd'],
+  ['  ', '<span class="ok">✓</span> 团队环境已复现 <span class="dim">· 12 个 Skill</span>', 'out'],
+];
+function renderMerge(s, t) {
+  const u = t - s.t0, D = s.t1 - s.t0;
+  // graph draw
+  s.lines.forEach(([p, L], i) => {
+    if (p.classList.contains('bs')) { p.style.opacity = clamp((u - .2) / .4); return; }
+    const k = eio(prog(u, .25 + i * .15, 1.4));
+    p.style.strokeDashoffset = L * (1 - k);
+  });
+  s.nodes.forEach((n, i) => { const k = prog(u, .2 + i * .12, .3); n.style.transform = `scale(${k > 0 ? back(k) : 0})`; n.style.transformBox = 'fill-box'; n.style.transformOrigin = 'center'; });
+  const dk = prog(u, 1.9, .4); s.done.style.transformBox = 'fill-box'; s.done.style.transformOrigin = 'center';
+  s.done.style.transform = `scale(${dk > 0 ? back(dk) : 0})`; s.res.style.opacity = clamp((u - 2.1) / .3);
+  // terminal typing
+  const per = (D - 0.6) / TERM.length;
+  let html = '';
+  TERM.forEach(([pre, txt, kind], i) => {
+    const a = .3 + i * per;
+    if (u < a) return;
+    if (kind === 'cmd') {
+      const n = Math.floor(clamp((u - a) / (per * .8)) * txt.length);
+      html += `<span class="p">${pre}</span>${txt.slice(0, n)}${n < txt.length ? '<span style="background:#d9dde3">&nbsp;</span>' : ''}\n`;
+    } else html += `${pre}${txt}\n`;
+  });
+  s.tbody.innerHTML = html;
+  // gentle float
+  s.card.style.transform = `translateY(${Math.sin(u * 1.2) * 6}px) rotate(-1.2deg)`;
+  s.term.style.transform = `translateY(${Math.cos(u * 1.1) * 6}px) rotate(1deg)`;
+}
+
+// --- tagline
+function buildTag(s) {
+  const d = el('div', 'tagline', s.root);
+  const fs = P ? 104 : 112;
+  d.style.fontSize = fs + 'px'; d.style.lineHeight = 1.3;
+  d.style.top = (H / 2 - fs * 1.35) + 'px';
+  const L1 = 'Agent Skill', L2 = ['只留', '一份', '，就够了'];
+  let i = 0;
+  const wrap = (txt, cls) => [...txt].map(ch => `<span class="ch ${cls || ''}" data-i="${i++}">${ch === ' ' ? '&nbsp;' : ch}</span>`).join('');
+  d.innerHTML = `<div>${wrap(L1)}</div><div>${wrap(L2[0])}${wrap(L2[1], 'k')}${wrap(L2[2])}</div>`;
+  s.chars = [...d.querySelectorAll('.ch')];
+  s.d = d;
+}
+function renderTag(s, t) {
+  const u = t - s.t0;
+  s.chars.forEach((c, i) => {
+    const k = prog(u, i * 0.035, .45);
+    const e = eo(k);
+    c.style.opacity = e;
+    c.style.transform = `translateY(${(1 - e) * 40}px) scale(${lerp(1.25, 1, e)})`;
+    c.style.filter = k < 1 ? `blur(${(1 - e) * 14}px)` : 'none';
+  });
+  // exit: scale up a touch & blur away
+  const x = prog(t, s.t1 - .3, .3);
+  s.d.style.transform = `scale(${1 + u * 0.02 + x * .15})`;
+  s.d.style.opacity = 1 - x;
+  s.d.style.filter = x > 0 ? `blur(${x * 16}px)` : 'none';
+}
+
+// --- end card
+function buildEnd(s) {
+  const d = el('div', 'end', s.root);
+  const sc = P ? 1.15 : 1;
+  const ic = 190 * sc, nfs = 120 * sc;
+  d.style.top = (P ? H * 0.31 : H * 0.17) + 'px';
+  d.innerHTML = `
+    <img class="logo" src="../build/assets/icon.png" style="width:${ic}px;height:${ic}px">
+    <div class="name" style="font-size:${nfs}px;margin-top:${28 * sc}px;height:${nfs * 1.15}px"><span class="en"></span><span class="caret"></span><span class="cn" style="font-size:${nfs * .52}px">苍鹭</span></div>
+    <div class="subl" style="font-size:${36 * sc}px;margin-top:${18 * sc}px;gap:${16 * sc}px">Agent Skill 的单一真实源<span class="free" style="font-size:${24 * sc}px;padding:${6 * sc}px ${16 * sc}px">免费开源</span></div>
+    <div class="url" style="font-size:${24 * sc}px;margin-top:${30 * sc}px;padding:${9 * sc}px ${24 * sc}px">github.com/v5note/heron</div>
+    <div class="plat" style="font-size:${20 * sc}px;margin-top:${26 * sc}px">macOS · Windows · Linux</div>`;
+  s.d = d; s.logo = d.querySelector('.logo'); s.en = d.querySelector('.en'); s.caret = d.querySelector('.caret');
+  s.cn = d.querySelector('.cn'); s.parts = [d.querySelector('.subl'), d.querySelector('.url'), d.querySelector('.plat')];
+}
+function renderEnd(s, t) {
+  const u = t - s.t0;
+  const lk = prog(u, 0, .5);
+  s.logo.style.transform = `translateY(${(1 - eo(lk)) * 30}px) scale(${lk > 0 ? lerp(.6, 1, back(lk)) : .6})`;
+  s.logo.style.opacity = clamp(lk * 2.5);
+  const name = 'Heron';
+  const n = Math.floor(clamp((u - .3) / .45) * name.length + 0.0001);
+  s.en.textContent = name.slice(0, n);
+  s.caret.style.opacity = (u > .25 && u < 1.25) ? (Math.floor(u * 4) % 2 ? .25 : 1) : 0;
+  const ck = prog(u, .8, .35); s.cn.style.opacity = eo(ck); s.cn.style.transform = `translateX(${(1 - eo(ck)) * -16}px)`;
+  s.parts.forEach((p, i) => {
+    const k = eo(prog(u, .95 + i * .14, .45));
+    p.style.opacity = k; p.style.transform = `translateY(${(1 - k) * 22}px)`; p.style.filter = k < 1 ? `blur(${(1 - k) * 8}px)` : 'none';
+  });
+  s.d.style.transform = `scale(${1 + u * 0.012})`;
+}
+
+// ------------------------------------------------------------------ transitions
+const WHIP_IN = 0.32, WHIP_OUT = 0.2;
+function sceneOffset(s, t) {
+  // returns {dx, dy, sc, op, vis}
+  const i = s.i, prev = TL.scenes[i - 1], next = TL.scenes[i + 1];
+  let dx = 0, dy = 0, sc = 1, op = 1;
+  const isWhip = x => x && (x.type === 'clip' || x.type === 'merge');
+  // enter
+  if (s.enter === 'collapse') {
+    const k = prog(t, s.t0 + 0.12, .45);
+    sc = lerp(.22, 1, eo5(k)); op = clamp(k * 2.2);
+  } else if ((s.type === 'clip' || s.type === 'merge') && isWhip(prev)) {
+    const k = prog(t, s.t0, WHIP_IN);
+    dx = (1 - eo5(k)) * W * 1.05;
+  }
+  // exit
+  if (s.exit === 'up') {
+    const k = prog(t, s.t1 - 0.12, .4);
+    dy = -ei(k) * H * 1.2; sc *= lerp(1, .9, k);
+  } else if ((s.type === 'clip' || s.type === 'merge') && isWhip(next)) {
+    const k = prog(t, s.t1 - WHIP_OUT, WHIP_OUT);
+    dx += -ei(k) * W * 1.05;
+  }
+  return { dx, dy, sc, op };
+}
+function visibleRange(s) {
+  let a = s.t0, b = s.t1;
+  if (s.exit === 'up') b = s.t1 + 0.3;
+  if (s.type === 'hook') b = s.t1 + 0.45;
+  return [a, b];
+}
+
+// ------------------------------------------------------------------ caption pill
+const pill = document.getElementById('pill');
+const pbg = pill.querySelector('.bgp'), ptx = pill.querySelector('.tx'), pic = pill.querySelector('.ic'), prow = pill.querySelector('.row');
+const PH = P ? 96 : 78, PFS = P ? 40 : 33;
+pill.style.height = PH + 'px'; pill.style.top = (P ? H * 0.115 : H * 0.055) + 'px';
+prow.style.fontSize = PFS + 'px'; prow.style.padding = `0 ${PH * .42}px 0 ${PH * .16}px`; prow.style.gap = PH * .2 + 'px';
+pic.style.width = pic.style.height = (PH - PH * .28) + 'px';
+function renderPill(t) {
+  const c = TL.caps.find(c => t >= c[0] && t < c[1]);
+  if (!c) { pill.style.display = 'none'; return; }
+  pill.style.display = 'block';
+  if (ptx.innerHTML !== c[2]) ptx.innerHTML = c[2];
+  const ui = t - c[0], uo = c[1] - t;
+  const kin = eo5(clamp(ui / .38)), kout = clamp(1 - uo / .14);
+  const k = kin * (1 - ei(kout));
+  // island morph: reveal from center
+  const inset = (1 - k) * 46;
+  pill.style.clipPath = `inset(0 ${inset}% 0 ${inset}% round 999px)`;
+  pill.style.transform = `translateX(-50%) scale(${lerp(.86, 1, k)})`;
+  const tk = clamp((ui - .1) / .3) * (1 - kout);
+  ptx.style.opacity = tk; ptx.style.filter = tk < 1 ? `blur(${(1 - tk) * 8}px)` : 'none';
+  ptx.style.transform = `translateY(${(1 - eo(clamp((ui - .1) / .3))) * 10}px)`;
+}
+
+// ------------------------------------------------------------------ main render
+setupBg();
+let lastPos = new Map();
+window.renderAt = async function (t, dt = 1 / FPS) {
+  renderBg(t);
+  renderDecor(t);
+  const waits = [];
+  for (const s of scenes) {
+    const [a, b] = visibleRange(s);
+    const vis = t >= a && t < b;
+    s.root.style.display = vis ? 'block' : 'none';
+    if (!vis) continue;
+    const o = sceneOffset(s, t), o2 = sceneOffset(s, t - dt);
+    s.root.style.transform = `translate(${o.dx}px, ${o.dy}px) scale(${o.sc})`;
+    s.root.style.transformOrigin = `${CX}px ${CY}px`;
+    s.root.style.opacity = o.op;
+    const vx = (o.dx - o2.dx) * 0.33, vy = (o.dy - o2.dy) * 0.33;
+    let bz = 0;
+    if (s.enter === 'collapse') { const k = prog(t, s.t0 + 0.12, .45); bz = (1 - eo5(k)) * 18 * (k > 0 ? 1 : 0); }
+    applyBlur(s.root, s.f, Math.abs(vx) + bz, Math.abs(vy) + bz);
+    if (s.type === 'clip') { renderClip(s, t); waits.push(s.img.decode().catch(() => {})); }
+    else if (s.type === 'hook') renderHook(s, t);
+    else if (s.type === 'merge') renderMerge(s, t);
+    else if (s.type === 'tag') renderTag(s, t);
+    else if (s.type === 'end') renderEnd(s, t);
+  }
+  renderPill(t);
+  const imgs = [...document.images].filter(i => !i.complete);
+  await Promise.all(waits.concat(imgs.map(i => i.decode().catch(() => {}))));
+  return true;
+};
+window.DURATION = G.end;
+window.READY = document.fonts.ready.then(() => Promise.all([...document.images].map(i => i.decode().catch(() => {}))));
+</script>
+</body>
+</html>
