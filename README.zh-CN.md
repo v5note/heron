@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Release-v0.2.0-111814.svg" alt="Release v0.2.0" />
+  <img src="https://img.shields.io/badge/Release-v0.2.1-111814.svg" alt="Release v0.2.1" />
   <img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License MIT" />
   <img src="https://img.shields.io/badge/Rust-1.80%2B%20(2021)-orange.svg" alt="Rust Version" />
   <img src="https://img.shields.io/badge/Tauri-v2-24c8db.svg" alt="Tauri 2" />
@@ -18,7 +18,7 @@
 </p>
 
 <p align="center">
-  中文文档 · <a href="README.md">English</a> · <a href="releases/0.2.0.md">v0.2.0 更新日志</a> · <a href="promo/">宣传片与封面</a>
+  中文文档 · <a href="README.md">English</a> · <a href="releases/0.2.1.md">v0.2.1 更新日志</a> · <a href="promo/">宣传片与封面</a>
 </p>
 
 <p align="center">
@@ -242,10 +242,10 @@ heron lock apply --file heron.lock      # 团队新成员一条命令安装缺�
 ### 安装与初始化
 
 * **桌面应用（推荐）**：从 [Releases](https://github.com/v5note/heron/releases) 下载对应平台安装包：
-  * **macOS (Apple Silicon)**：`Heron_0.2.0_aarch64.dmg`
-  * **macOS (Intel)**：`Heron_0.2.0_x64.dmg`
-  * **Windows (x64)**：`Heron_0.2.0_x64-setup.exe`
-  * **Linux (x64)**：`Heron_0.2.0_amd64.AppImage` / `heron_0.2.0_amd64.deb`
+  * **macOS (Apple Silicon)**：`Heron_0.2.1_aarch64.dmg`
+  * **macOS (Intel)**：`Heron_0.2.1_x64.dmg`
+  * **Windows (x64)**：`Heron_0.2.1_x64-setup.exe`
+  * **Linux (x64)**：`Heron_0.2.1_amd64.AppImage` / `heron_0.2.1_amd64.deb`
   * *首次打开说明*：发布包采用 Tauri 内置的 **minisign 更新签名**（未做付费系统级代码签名）。首次启动时，macOS 请右键点击 → 打开，Windows 请点「更多信息」→「仍要运行」，Linux AppImage 请 `chmod +x` 后运行；后续应用内自动更新均经过 minisign 公钥验签。详见 [`docs/SIGNING.md`](docs/SIGNING.md)。
 * **命令行使用**：可从源码编译或使用独立的 `heron` 可执行文件：
   ```bash
