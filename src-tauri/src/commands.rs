@@ -142,7 +142,7 @@ pub(crate) async fn clients_list(
 pub(crate) async fn visibility_cached(
     app: tauri::AppHandle,
 ) -> Result<Vec<heron_service::verify::VerifyReport>, Msg> {
-    with_ctx(app, |ctx| heron_service::verify::cached(ctx)).await
+    with_ctx(app, heron_service::verify::cached).await
 }
 
 /// Run a blocking mutable `Ctx` operation on Tauri's blocking pool so the UI thread never stalls.
@@ -325,7 +325,7 @@ pub(crate) fn market_set_enabled(
 pub(crate) async fn favorite_list(
     app: tauri::AppHandle,
 ) -> Result<Vec<heron_store::models::FavoriteRow>, Msg> {
-    with_ctx(app, |ctx| heron_service::favorites::list(ctx)).await
+    with_ctx(app, heron_service::favorites::list).await
 }
 
 #[tauri::command]
