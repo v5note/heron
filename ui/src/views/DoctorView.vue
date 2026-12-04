@@ -2,18 +2,20 @@
 // 体检页读的是 `store.doctorRun`，不是这个页面自己的请求状态：自动体检（扫描跑完顺手跑一次）和用户
 // 点「运行体检」共用同一份在跑状态，所以两种入口在这页面上看起来完全一样。
 // 上一份报告在重跑期间不清空，只变暗并明确标「检查中」；被取消的那一份永远不当成干净通过展示。
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, onMounted, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
+import { useRouter } from "vue-router";
 import ActionPill from "../components/ActionPill.vue";
 import AppIcon from "../components/AppIcon.vue";
 import AppOverlay from "../components/AppOverlay.vue";
 import PageHeader from "../components/PageHeader.vue";
 import { api } from "../api";
-import type { RemoveOutcome, RemovePlan } from "../api/types";
+import type { Issue, RemoveOutcome, RemovePlan } from "../api/types";
 import { displayPath } from "../utils/paths";
 import { useAppStore } from "../stores/app";
 
 const store = useAppStore();
+const router = useRouter();
 const { t, te } = useI18n();
 onMounted(() => {
   if (!store.doctor) void store.runDoctor();
@@ -63,6 +65,115 @@ watch(
 function label(prefix: string, value: string) {
   const key = `${prefix}.${value}`;
   return te(key) ? t(key) : value;
+}
+
+/* ---------- 单项与批量修复 ---------- */
+
+const fixingKeys = reactive<Record<string, boolean>>({});
+const batchRunning = ref(false);
+const batchAction = ref<"reproject" | "unproject" | null>(null);
+const batchDone = ref(0);
+const batchTotal = ref(0);
+
+const brokenLinkIssues = computed(() =>
+  (store.doctor?.issues ?? []).filter((i) => i.id === "broken-link"),
+);
+
+function actionKey(issue: Issue, action: string): string {
+  return `${issue.id}::${issue.subject}::${action}`;
+}
+
+function isRowBusy(issue: Issue): boolean {
+  return batchRunning.value || issue.actions.some((a) => Boolean(fixingKeys[actionKey(issue, a)]));
+}
+
+function actionBtnClass(action: string): string {
+  if (action === "reproject" || action === "merge") return "btn sm tint";
+  if (action === "unproject" || action === "remove") return "btn sm danger-ghost";
+  return "btn sm";
+}
+
+function dropIssueFromReport(issueId: string, subject: string) {
+  if (!store.doctor) return;
+  store.doctor = {
+    ...store.doctor,
+    issues: store.doctor.issues.filter((i) => !(i.id === issueId && i.subject === subject)),
+  };
+}
+
+async function handleAction(issue: Issue, action: string) {
+  const key = actionKey(issue, action);
+  if (fixingKeys[key] || batchRunning.value) return;
+
+  if (action === "open-directory") {
+    const dir = issue.subject.replace(/[/\\]SKILL\.md$/i, "");
+    try {
+      await api.openDir(dir);
+    } catch (e) {
+      store.fail(e);
+    }
+    return;
+  }
+  if (action === "export-diagnostics") {
+    const text = `[${issue.severity}] ${issue.id}: ${issue.subject}`;
+    try {
+      await navigator.clipboard.writeText(text);
+      store.toast("ok", t("doctor.diagCopied"));
+    } catch (e) {
+      store.fail(e);
+    }
+    return;
+  }
+  if (action === "restore-from-backup") {
+    void router.push("/settings");
+    return;
+  }
+
+  fixingKeys[key] = true;
+  try {
+    await api.doctorFixIssue(issue.id, issue.subject, action);
+    dropIssueFromReport(issue.id, issue.subject);
+    store.toast("ok", t("doctor.fixDone", { action: label("doctor.actionLabels", action) }));
+    await store.refreshAll();
+  } catch (e) {
+    store.fail(e);
+  } finally {
+    delete fixingKeys[key];
+  }
+}
+
+async function batchFixBrokenLinks(action: "reproject" | "unproject") {
+  const list = [...brokenLinkIssues.value];
+  if (!list.length || batchRunning.value) return;
+  batchRunning.value = true;
+  batchAction.value = action;
+  batchDone.value = 0;
+  batchTotal.value = list.length;
+  let ok = 0;
+  let failed = 0;
+  try {
+    for (const issue of list) {
+      try {
+        await api.doctorFixIssue(issue.id, issue.subject, action);
+        dropIssueFromReport(issue.id, issue.subject);
+        ok++;
+      } catch {
+        failed++;
+      } finally {
+        batchDone.value++;
+      }
+    }
+    if (failed > 0) {
+      store.toast("warn", t("doctor.fixBatchPartial", { ok, failed }));
+    } else {
+      store.toast("ok", t("doctor.fixBatchDone", { ok, action: label("doctor.actionLabels", action) }));
+    }
+    await store.refreshAll();
+    void store.runDoctor();
+  } finally {
+    batchRunning.value = false;
+    batchAction.value = null;
+  }
 }
 
 /* ---------- 一键移除不存在的 Skill ---------- */
@@ -163,6 +274,33 @@ async function runPurge() {
           @run="store.runDoctor()"
           @cancel="store.cancelDoctor()"
         />
+        <!-- 批量修复坏链 -->
+        <template v-if="brokenLinkIssues.length && !run.running">
+          <button
+            type="button"
+            class="btn tint"
+            :disabled="batchRunning"
+            @click="batchFixBrokenLinks('reproject')"
+          >
+            {{
+              batchRunning && batchAction === "reproject"
+                ? t("doctor.batchRunning", { done: batchDone, total: batchTotal })
+                : t("doctor.batchReproject", { n: brokenLinkIssues.length })
+            }}
+          </button>
+          <button
+            type="button"
+            class="btn danger-ghost"
+            :disabled="batchRunning"
+            @click="batchFixBrokenLinks('unproject')"
+          >
+            {{
+              batchRunning && batchAction === "unproject"
+                ? t("doctor.batchRunning", { done: batchDone, total: batchTotal })
+                : t("doctor.batchUnproject", { n: brokenLinkIssues.length })
+            }}
+          </button>
+        </template>
         <!-- 体检本身仍然只读；这是页面上唯一会改磁盘的入口，所以只在真有一致的删除可做时才出现。 -->
         <button
           v-if="missingSlugs.length && !run.running"
@@ -216,7 +354,20 @@ async function runPurge() {
               </td>
               <td class="mono">{{ label("doctor.issues", issue.id) }}</td>
               <td><span class="path">{{ issue.subject }}</span></td>
-              <td class="muted">{{ issue.actions.join(" · ") }}</td>
+              <td>
+                <div class="action-btns">
+                  <button
+                    v-for="act in issue.actions"
+                    :key="act"
+                    type="button"
+                    :class="actionBtnClass(act)"
+                    :disabled="isRowBusy(issue)"
+                    @click="handleAction(issue, act)"
+                  >
+                    {{ label("doctor.actionLabels", act) }}
+                  </button>
+                </div>
+              </td>
             </tr>
             <tr v-if="!store.doctor"><td colspan="4" class="empty">{{ t("common.loading") }}</td></tr>
           </tbody>
@@ -281,6 +432,16 @@ async function runPurge() {
 
 <style scoped>
 .counts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 16px; }
+.action-btns { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.danger-ghost {
+  color: var(--bad);
+  border-color: color-mix(in srgb, var(--bad-fill) 35%, var(--line));
+  background: transparent;
+}
+.danger-ghost:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--bad-fill) 12%, transparent);
+  border-color: color-mix(in srgb, var(--bad-fill) 55%, var(--line));
+}
 .count { padding: 14px 16px; }
 .count .stat { font-size: 24px; }
 .count .stat.bad { color: var(--bad); }

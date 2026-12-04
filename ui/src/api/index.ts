@@ -6,11 +6,12 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type {
-  AdoptPlan, AppPaths, ClientRow, ConflictPayload, CustomClientInput, DetectedMeta, DetectedPreview,
-  DetectedRow, DiffReport, DiscoveredProject, Drift, FavoriteRow, InstallPlan, InstallPreview,
-  LockFile, MarketInfo, MarketItem, ProjectSkill, ProxyConfig,
-  RemoveDetectedOutcome, RemoveOutcome, RemovePlan, ScanReport, SkillRow, StarPrompt,
-  TargetRow, TrashEntry, TrashPreview, UnknownAgentCandidate, UpgradeCandidate, UpgradeOutcome, VisibilityReport,
+  AdoptPlan, AgentUnmanagedSkill, AppPaths, ClientRow, ConflictPayload, CustomClientInput,
+  DetectedMeta, DetectedPreview, DetectedRow, DiffReport, DiscoveredProject, DoctorFixOutcome,
+  Drift, FavoriteRow, InstallPlan, InstallPreview, LiveBindProjectReport, LockFile, MarketInfo,
+  MarketItem, ProjectSkill, ProxyConfig, RemoveDetectedOutcome, RemoveOutcome, RemovePlan,
+  ScanReport, SkillRow, StarPrompt, TargetRow, TrashEntry, TrashPreview, UnknownAgentCandidate,
+  UpgradeCandidate, UpgradeOutcome, VisibilityReport,
 } from "./types";
 
 export interface AppError {
@@ -97,6 +98,9 @@ export const api = {
     keepOriginal: boolean,
     placement?: string | null,
   ) => call<T>("adopt_paths", { paths, dryRun, keepOriginal, placement: placement ?? null }),
+  adoptLiveBindAndProject: (paths: string[], targetIds: string[], mode: string | null) =>
+    call<LiveBindProjectReport>("adopt_live_bind_and_project", { paths, targetIds, mode }),
+  agentUnmanagedList: () => call<AgentUnmanagedSkill[]>("agent_unmanaged_list"),
   skills: () => call<SkillRow[]>("skills_list"),
   targets: () => call<TargetRow[]>("targets_list"),
   /** Client registry with per-machine presence: joins onto `targets` rows by `kind`. */
@@ -145,6 +149,8 @@ export const api = {
   doctorStart: () => call<StartAck>("doctor_start"),
   /** Asks for that check-up to stop; the partial report still arrives on `doctor://done`. */
   doctorCancel: () => call<CancelAck>("doctor_cancel"),
+  doctorFixIssue: (issueId: string, subject: string, action: string) =>
+    call<DoctorFixOutcome>("doctor_fix_issue", { issueId, subject, action }),
   markets: () => call<MarketInfo[]>("markets_list"),
   marketSetEnabled: (market: string, enabled: boolean) =>
     call<void>("market_set_enabled", { market, enabled }),

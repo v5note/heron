@@ -136,6 +136,8 @@ export interface DetectedMeta {
   path: string;
   name: string | null;
   description: string | null;
+  entryKind: "dir" | "foreign_link" | "broken_link" | "file";
+  linkTarget: string | null;
 }
 
 /** What the app will do with the content, per entry. */
@@ -262,6 +264,21 @@ export interface RemoveDetectedOutcome {
   trash: string | null;
 }
 
+export interface AgentUnmanagedSkill {
+  clientId: string;
+  path: string;
+  name: string;
+  displayName: string;
+  entryKind: "dir" | "foreign_link" | "broken_link";
+  linkTarget: string | null;
+}
+
+export interface LiveBindProjectReport {
+  adopted: string[];
+  projected: number;
+  errors: string[];
+}
+
 export interface VisibilityReport {
   slug: string;
   target_id: string;
@@ -296,6 +313,13 @@ export interface DoctorReport {
   issues: Issue[];
   /** True when the run was stopped mid-pass: what is here is real, but nothing after it was checked. */
   canceled: boolean;
+}
+
+export interface DoctorFixOutcome {
+  issueId: string;
+  subject: string;
+  action: string;
+  detail: string;
 }
 
 export interface MarketItem {

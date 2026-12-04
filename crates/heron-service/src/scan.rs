@@ -260,21 +260,33 @@ pub fn filter_detected_snapshot(snap: DetectedFilterSnapshot) -> Vec<DetectedRow
         HashSet::new()
     };
 
+    if store_hashes.is_empty() {
+        return survivors.into_iter().map(|(row, _)| row).collect();
+    }
+
+    let hash_targets: Vec<(usize, PathBuf)> = survivors
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, (row, dir))| {
+            if row.kind == HitKind::Skill.as_str() {
+                dir.clone().map(|d| (idx, d))
+            } else {
+                None
+            }
+        })
+        .collect();
+    let survivor_hashes = fingerprint_dirs_parallel(&hash_targets);
+    let mut keep = vec![true; survivors.len()];
+    for (idx, hash) in survivor_hashes {
+        if store_hashes.contains(&hash) {
+            keep[idx] = false;
+        }
+    }
+
     survivors
         .into_iter()
-        .filter(|(row, dir)| {
-            if let (false, Some(dir)) = (store_hashes.is_empty(), dir.as_ref()) {
-                if row.kind == HitKind::Skill.as_str() {
-                    if let Ok(hash) = heron_scan::fingerprint::fingerprint_default(dir) {
-                        if store_hashes.contains(hash.as_str()) {
-                            return false;
-                        }
-                    }
-                }
-            }
-            true
-        })
-        .map(|(row, _)| row)
+        .enumerate()
+        .filter_map(|(idx, (row, _))| keep[idx].then_some(row))
         .collect()
 }
 
@@ -290,18 +302,115 @@ pub fn without_projection_outputs(ctx: &Ctx, rows: Vec<DetectedRow>) -> Result<V
     Ok(filter_detected_snapshot(snap))
 }
 
+#[derive(Clone, PartialEq, Eq)]
+struct CachedFingerprint {
+    dir_mtime_ns: Option<i64>,
+    skill_md_mtime_ns: Option<i64>,
+    skill_md_size: Option<u64>,
+    hash: String,
+}
+
+fn dir_cache_stamp(dir: &std::path::Path) -> (Option<i64>, Option<i64>, Option<u64>) {
+    let dir_mtime = file_mtime_ns(dir);
+    let skill_md = dir.join("SKILL.md");
+    let md_meta = std::fs::metadata(&skill_md).ok();
+    let md_mtime = md_meta
+        .as_ref()
+        .and_then(|m| m.modified().ok())
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_nanos() as i64);
+    let md_size = md_meta.map(|m| m.len());
+    (dir_mtime, md_mtime, md_size)
+}
+
+/// Fingerprint a skill directory with an mtime-validated in-memory cache so repeated
+/// `detected_list` refreshes do not re-hash unchanged store and candidate trees on disk.
+fn cached_fingerprint(dir: &std::path::Path) -> Option<String> {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+
+    static CACHE: OnceLock<Mutex<HashMap<PathBuf, CachedFingerprint>>> = OnceLock::new();
+    let key = heron_platform::paths::normalize(dir);
+    let (dir_mtime_ns, skill_md_mtime_ns, skill_md_size) = dir_cache_stamp(dir);
+
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(guard) = cache.lock() {
+        if let Some(entry) = guard.get(&key) {
+            if entry.dir_mtime_ns == dir_mtime_ns
+                && entry.skill_md_mtime_ns == skill_md_mtime_ns
+                && entry.skill_md_size == skill_md_size
+            {
+                return Some(entry.hash.clone());
+            }
+        }
+    }
+
+    let hash = heron_scan::fingerprint::fingerprint_default(dir)
+        .ok()?
+        .as_str()
+        .to_owned();
+    if let Ok(mut guard) = cache.lock() {
+        if guard.len() > 2048 {
+            guard.clear();
+        }
+        guard.insert(
+            key,
+            CachedFingerprint {
+                dir_mtime_ns,
+                skill_md_mtime_ns,
+                skill_md_size,
+                hash: hash.clone(),
+            },
+        );
+    }
+    Some(hash)
+}
+
+/// Compute fingerprints for multiple directories in parallel using bounded worker threads.
+fn fingerprint_dirs_parallel(targets: &[(usize, PathBuf)]) -> Vec<(usize, String)> {
+    let workers = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4)
+        .min(8)
+        .max(1);
+    if targets.len() <= 2 || workers <= 1 {
+        return targets
+            .iter()
+            .filter_map(|(idx, dir)| cached_fingerprint(dir).map(|h| (*idx, h)))
+            .collect();
+    }
+    let chunk_size = targets.len().div_ceil(workers);
+    std::thread::scope(|scope| {
+        let handles: Vec<_> = targets
+            .chunks(chunk_size)
+            .map(|chunk| {
+                scope.spawn(move || {
+                    chunk
+                        .iter()
+                        .filter_map(|(idx, dir)| cached_fingerprint(dir).map(|h| (*idx, h)))
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .flat_map(|h| h.join().unwrap_or_default())
+            .collect()
+    })
+}
+
 /// Compute normalized Blake3 fingerprints for all skills currently stored under `~/.heron/skills`
 /// or externally live-bound (`storage_path`), so copied projections are recognized even without
 /// projection DB rows or `.heron-projection.json`.
 fn collect_store_hashes(store_root: &std::path::Path, skill_dirs: &[PathBuf]) -> HashSet<String> {
-    let mut hashes = HashSet::new();
     let mut seen_dirs: HashSet<PathBuf> = HashSet::new();
-    let mut candidate_dirs: Vec<PathBuf> = Vec::new();
+    let mut candidate_dirs: Vec<(usize, PathBuf)> = Vec::new();
     let mut push_if_new = |p: PathBuf| {
         if p.is_dir() && p.join("SKILL.md").is_file() {
             let norm = heron_platform::paths::normalize(&p);
             if seen_dirs.insert(norm) {
-                candidate_dirs.push(p);
+                let idx = candidate_dirs.len();
+                candidate_dirs.push((idx, p));
             }
         }
     };
@@ -313,12 +422,10 @@ fn collect_store_hashes(store_root: &std::path::Path, skill_dirs: &[PathBuf]) ->
     for dir in skill_dirs {
         push_if_new(dir.clone());
     }
-    for dir in candidate_dirs {
-        if let Ok(hash) = heron_scan::fingerprint::fingerprint_default(&dir) {
-            hashes.insert(hash.as_str().to_owned());
-        }
-    }
-    hashes
+    fingerprint_dirs_parallel(&candidate_dirs)
+        .into_iter()
+        .map(|(_, hash)| hash)
+        .collect()
 }
 
 /// Stage 3: write what the walk found.
@@ -400,10 +507,13 @@ fn file_size(path: &std::path::Path) -> Option<i64> {
 /// fields are read back from the file. Read-only and best-effort: an unreadable or sloppy file
 /// yields empty fields instead of failing the whole list.
 #[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct DetectedMeta {
     pub path: String,
     pub name: Option<String>,
     pub description: Option<String>,
+    pub entry_kind: String,
+    pub link_target: Option<String>,
 }
 
 pub fn describe(paths: &[String]) -> Vec<DetectedMeta> {
@@ -415,12 +525,18 @@ pub fn describe(paths: &[String]) -> Vec<DetectedMeta> {
                 (frontmatter.name, frontmatter.description)
             });
             let (name, description) = fields.unwrap_or((None, None));
+            let (entry_kind, link_target) =
+                crate::detected_ops::probe_entry_kind(std::path::Path::new(path))
+                    .map(|(_, kind, target)| (kind, target))
+                    .unwrap_or_else(|_| ("dir".to_owned(), None));
             DetectedMeta {
                 path: path.clone(),
                 name: name.map(|v| v.trim().to_owned()).filter(|v| !v.is_empty()),
                 description: description
                     .map(|v| v.trim().to_owned())
                     .filter(|v| !v.is_empty()),
+                entry_kind,
+                link_target,
             }
         })
         .collect()

@@ -55,6 +55,14 @@ function kindLabel(kind: DetectedPreview["entryKind"]): string {
       return t("preview.kindDir");
   }
 }
+
+async function openTargetDir(target: string) {
+  try {
+    await api.openDir(target);
+  } catch (e) {
+    store.fail(e);
+  }
+}
 </script>
 
 <template>
@@ -85,7 +93,15 @@ function kindLabel(kind: DetectedPreview["entryKind"]): string {
           </div>
           <div v-if="data.linkTarget" class="meta-kv">
             <span class="meta-k">{{ t("preview.linkTarget") }}</span>
-            <span class="mono">{{ data.linkTarget }}</span>
+            <span class="mono" style="flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis">{{ displayPath(data.linkTarget, store.home) }}</span>
+            <button
+              v-if="data.entryKind === 'foreign_link'"
+              type="button"
+              class="btn sm"
+              @click="openTargetDir(data.linkTarget)"
+            >
+              {{ t("discover.openRealDir") }}
+            </button>
           </div>
         </div>
 

@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Release-v0.2.0-111814.svg" alt="Release v0.2.0" />
+  <img src="https://img.shields.io/badge/Release-v0.2.1-111814.svg" alt="Release v0.2.1" />
   <img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License MIT" />
   <img src="https://img.shields.io/badge/Rust-1.80%2B%20(2021)-orange.svg" alt="Rust Version" />
   <img src="https://img.shields.io/badge/Tauri-v2-24c8db.svg" alt="Tauri 2" />
@@ -18,7 +18,7 @@
 </p>
 
 <p align="center">
-  中文文档 · <a href="README.md">English</a> · <a href="releases/0.2.0.md">v0.2.0 更新日志</a> · <a href="promo/">宣传片与封面</a>
+  中文文档 · <a href="README.md">English</a> · <a href="releases/0.2.1.md">v0.2.1 更新日志</a> · <a href="promo/">宣传片与封面</a>
 </p>
 
 <p align="center">
@@ -94,7 +94,7 @@ flowchart LR
     D["远程上游 / 市场<br/>(GitHub, skills.sh, ClawHub, ModelScope 等)"] -->|"heron upgrade<br/>(git merge-tree 三方合并)"| B
 ```
 
-1. **收拢（Adopt）**：扫描磁盘上所有 Skill，先备份至安全网，物理移入单一真实源 `~/.heron/skills/`，相同内容自动哈希去重，原位置替换为反向链接（也支持保留原位置或就地绑定 `live-bind`）；
+1. **收拢（Adopt）**：扫描磁盘上所有 Skill，先备份至安全网，物理移入单一真实源 `~/.heron/skills/`，相同内容自动哈希去重，原位置替换为反向链接（也支持保留原位置或就地引用 `live-bind`，详见[放置方式说明](docs/GUIDE.md#放置方式复制进库就地引用与保留原位置)）；
 2. **分发（Project）**：从存储区单向投影到显式指定的客户端目录或项目目录，支持批量投影与逐落点精准开关；
 3. **升级（Upgrade）**：对比上游版本，在隔离树上完成三方合并，有冲突在 UI/CLI 呈现可视化逐文件对比合并，绝不污染工作区。
 
@@ -242,10 +242,10 @@ heron lock apply --file heron.lock      # 团队新成员一条命令安装缺�
 ### 安装与初始化
 
 * **桌面应用（推荐）**：从 [Releases](https://github.com/v5note/heron/releases) 下载对应平台安装包：
-  * **macOS (Apple Silicon)**：`Heron_0.2.0_aarch64.dmg`
-  * **macOS (Intel)**：`Heron_0.2.0_x64.dmg`
-  * **Windows (x64)**：`Heron_0.2.0_x64-setup.exe`
-  * **Linux (x64)**：`Heron_0.2.0_amd64.AppImage` / `heron_0.2.0_amd64.deb`
+  * **macOS (Apple Silicon)**：`Heron_0.2.1_aarch64.dmg`
+  * **macOS (Intel)**：`Heron_0.2.1_x64.dmg`
+  * **Windows (x64)**：`Heron_0.2.1_x64-setup.exe`
+  * **Linux (x64)**：`Heron_0.2.1_amd64.AppImage` / `heron_0.2.1_amd64.deb`
   * *首次打开说明*：发布包采用 Tauri 内置的 **minisign 更新签名**（未做付费系统级代码签名）。首次启动时，macOS 请右键点击 → 打开，Windows 请点「更多信息」→「仍要运行」，Linux AppImage 请 `chmod +x` 后运行；后续应用内自动更新均经过 minisign 公钥验签。详见 [`docs/SIGNING.md`](docs/SIGNING.md)。
 * **命令行使用**：可从源码编译或使用独立的 `heron` 可执行文件：
   ```bash
@@ -476,7 +476,7 @@ scripts/dev.sh bundle                # 生成平台原生安装包（.dmg / NSIS
 
 ## 文档与参考
 
-- **[上手指南 (docs/GUIDE.md)](docs/GUIDE.md)** —— 从零整理混乱机器的实战教学
+- **[上手指南 / 用户手册 (docs/GUIDE.md)](docs/GUIDE.md)** / **[English Guide (docs/GUIDE.en.md)](docs/GUIDE.en.md)** —— 从零整理混乱机器的实战教学，含[待收拢放置方式说明（复制进库 / 就地引用 / 保留原位置）](docs/GUIDE.md#放置方式复制进库就地引用与保留原位置)
 - **[命令与错误码参考 (docs/REFERENCE.md)](docs/REFERENCE.md)** —— 完整 CLI 命令规范与结构化错误码
 - **[发布与签名 (docs/SIGNING.md)](docs/SIGNING.md)** —— minisign 更新签名、首次运行放行说明与发布流程
 - **[设计文档 v2 (docs/DESIGN-heron-v2.md)](docs/DESIGN-heron-v2.md)** —— 深度架构设计思想、权衡与背景

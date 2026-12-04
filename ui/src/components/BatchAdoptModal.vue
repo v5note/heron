@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
+import { useRouter } from "vue-router";
 import AppIcon from "./AppIcon.vue";
 import AppOverlay from "./AppOverlay.vue";
 import { api } from "../api";
@@ -19,6 +20,7 @@ const emit = defineEmits<{
 
 const store = useAppStore();
 const { t } = useI18n();
+const router = useRouter();
 const executing = ref(false);
 const checkingDups = ref(false);
 const strategy = ref<"replace" | "liveBind">("replace");
@@ -130,6 +132,10 @@ async function runAdopt() {
     executing.value = false;
   }
 }
+function openDiscoverList() {
+  emit("close");
+  void router.push("/discover");
+}
 </script>
 
 <template>
@@ -203,6 +209,9 @@ async function runAdopt() {
     </div>
 
     <div class="overlay-foot">
+      <button type="button" class="btn tint" :disabled="executing" @click="openDiscoverList">
+        {{ t("batchAdopt.openDiscover") }}
+      </button>
       <div class="right">
         <button type="button" class="btn ghost" @click="emit('close')">{{ t("common.cancel") }}</button>
         <button

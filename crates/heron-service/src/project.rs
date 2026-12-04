@@ -62,7 +62,11 @@ pub fn plan(ctx: &Ctx, req: &ProjectRequest) -> Result<(ProjectPlan, ProjectionR
 
     let existing = projection::list_for_skill(ctx.db.conn(), &req.slug)?
         .into_iter()
-        .find(|p| p.target_id == target.id && p.link_name == link_name);
+        .find(|p| {
+            p.target_id == target.id
+                && (p.link_name == link_name
+                    || heron_platform::paths::same_path_ci(std::path::Path::new(&p.path), &dest))
+        });
 
     let recorded_hash = existing
         .as_ref()
@@ -100,21 +104,59 @@ pub fn apply(
     })?;
 
     let applied = heron_projection::apply::apply_plan(plan)?;
+    let existing = projection::list_for_skill(ctx.db.conn(), &req.slug)?
+        .into_iter()
+        .find(|p| {
+            p.target_id == req.target_id
+                && heron_platform::paths::same_path_ci(
+                    std::path::Path::new(&p.path),
+                    &request.dest,
+                )
+        });
+
     let Some(last) = applied.last() else {
-        // No-op: already present.
-        ctx.db.write(|tx| event::finish(tx, event_id, false))?;
+        // No-op on disk: destination already matches `request.source`. If the index does not yet
+        // track this projection (e.g. a pre-existing user symlink matching a newly live-bound
+        // skill), record it so the graph and verifier see it as managed.
+        ctx.db.write(|tx| {
+            if existing.is_none() {
+                projection::insert(
+                    tx,
+                    &ProjectionRow {
+                        slug: req.slug.clone(),
+                        target_id: req.target_id.clone(),
+                        link_name: request
+                            .dest
+                            .file_name()
+                            .map(|n| n.to_string_lossy().to_string())
+                            .unwrap_or_default(),
+                        path: request.dest.to_string_lossy().to_string(),
+                        mode: mode_str(request.mode).to_owned(),
+                        version: None,
+                        content_hash: request.source_hash.as_ref().map(|h| h.to_string()),
+                        inode_kind: Some(
+                            if request.mode.is_link() {
+                                "symlink"
+                            } else {
+                                "dir"
+                            }
+                            .to_owned(),
+                        ),
+                        ..Default::default()
+                    },
+                )?;
+            }
+            event::finish(tx, event_id, false)?;
+            Ok(())
+        })?;
         return Ok(ProjectOutcome {
             slug: req.slug.clone(),
             target_id: req.target_id.clone(),
             path: request.dest.to_string_lossy().to_string(),
             mode: mode_str(request.mode).to_owned(),
-            applied: false,
+            applied: existing.is_none(),
         });
     };
-
-    let existing = projection::list_for_skill(ctx.db.conn(), &req.slug)?
-        .into_iter()
-        .find(|p| p.target_id == req.target_id && p.path == last.path.to_string_lossy());
     ctx.db.write(|tx| {
         match existing {
             Some(row) => {

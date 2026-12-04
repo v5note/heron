@@ -25,7 +25,7 @@
     "library": "Public Library",
     "discover": "Inbox",
     "favorites": "Favorites",
-    "sources": "Install & Market",
+    "sources": "Market",
     "projects": "Projects",
     "upgrades": "Updates",
     "doctor": "Health",
@@ -34,10 +34,10 @@
       "workbench": "Workbench",
       "agents": "Local Agents",
       "pipeline": "Collect · Distribute",
-      "maintain": "Maintain"
+      "maintain": "Extensions & Maintenance"
     },
     "dock": {
-      "discover": "Inbox",
+      "sources": "Market",
       "upgrades": "Updates",
       "doctor": "Health",
       "projects": "Projects",
@@ -87,7 +87,7 @@
     "hintClose": "close",
     "groupNav": "Pages",
     "groupSkill": "My skills",
-    "groupDetected": "Detected",
+    "groupDetected": "Inbox",
     "groupFavorite": "Favorites",
     "groupUpgrade": "Upgrades",
     "groupClient": "Clients",
@@ -191,7 +191,7 @@
     "removed": "Removed {slug} ({n} links retracted)"
   },
   "discover": {
-    "title": "Discover",
+    "title": "Inbox",
     "subtitle": "These skills exist on disk but Heron does not manage them yet.",
     "path": "Path",
     "client": "Client",
@@ -265,7 +265,28 @@
     "copyPath": "Copy address",
     "copied": "Copied",
     "copyFailed": "Copy failed — check clipboard permissions",
-    "ready": "Ready to adopt"
+    "ready": "Ready to adopt",
+    "projectToAgents": "Project to Agents",
+    "projectModalTitle": "Project directly to Agents",
+    "projectModalLead": "Live-bind into the library without moving the original folder, then project to selected agents.",
+    "projectModalSkills": "Skills to project ({n})",
+    "projectModalMode": "Projection mode",
+    "projectModalTargets": "Target agents",
+    "projectConfirm": "Project now ({n})",
+    "deleteTitle": "Delete unadopted skill",
+    "deleteLead": "Remove {name}?",
+    "deleteNote": "Local directories are moved safely to Trash; symlinks and broken links are only unlinked without deleting their targets.",
+    "deleting": "Deleting…",
+    "projecting": "Projecting…",
+    "projectDoneToast": "Live-bound {skills} skill(s) and projected to {n} target(s)",
+    "projectFailedToast": "{n} projection(s) failed: {detail}",
+    "openRealDir": "Reveal target",
+    "adoptAndRepoint": "Adopt & repoint",
+    "repointNote": "Copies {target} into the library and repoints this symlink to the library copy",
+    "loadingTitle": "Loading unadopted skills…",
+    "loadingStepDetected": "Reading candidate skills…",
+    "loadingStepLinks": "Inspecting Agent symlinks and broken links…",
+    "loadingStepMeta": "Reading skill metadata…"
   },
   "favorites": {
     "title": "My favourites",
@@ -559,7 +580,24 @@
       "frontmatter-invalid": "Invalid frontmatter",
       "store-missing": "Store missing",
       "duplicate-content": "Duplicate content"
-    }
+    },
+    "actionLabels": {
+      "reproject": "Reproject",
+      "unproject": "Unproject",
+      "ignore": "Ignore",
+      "open-directory": "Open folder",
+      "export-diagnostics": "Copy diagnostic",
+      "restore-from-backup": "Open trash",
+      "remove": "Remove",
+      "merge": "Merge"
+    },
+    "batchReproject": "Reproject all ({n})",
+    "batchUnproject": "Clear all ({n})",
+    "batchRunning": "Fixing ({done}/{total})…",
+    "fixDone": "Completed “{action}”",
+    "fixBatchDone": "Completed {ok} “{action}” fixes",
+    "fixBatchPartial": "{ok} succeeded, {failed} failed",
+    "diagCopied": "Diagnostic details copied to clipboard"
   },
   "settings": {
     "title": "Settings",
@@ -862,8 +900,9 @@
     "modeCopy": "Copy",
     "connectedSkills": "Connected skills",
     "noneConnected": "No skills connected to this agent yet.",
-    "unmanagedSection": "Unadopted (original folder)",
+    "unmanagedSection": "Not managed by Heron",
     "unmanagedCount": "{n}",
+    "deleteUnmanagedBtn": "Delete",
     "quickEnableSection": "Quick enable from library",
     "allConnected": "All library skills are connected to this agent.",
     "skillInspectorDesc": "Library skill",
@@ -915,7 +954,8 @@
     "sourceClient": "From {client}",
     "dupBadge": "Identical copy in library — will deduplicate",
     "running": "Consolidating…",
-    "selectAll": "Select all"
+    "selectAll": "Select all",
+    "openDiscover": "Open Inbox"
   },
   "distribute": {
     "title": "Install & distribute to agents",
@@ -933,7 +973,9 @@
     "searchPlaceholder": "Search skills by name or description…",
     "connectedAgents": "{n} agents",
     "manageInGraph": "Open in Graph",
-    "deleteBtn": "Move to trash"
+    "deleteBtn": "Move to trash",
+    "marketInstall": "Market",
+    "marketInstallHint": "Install skills from marketplaces or Git repositories"
   },
   "sourcesExtra": {
     "featuredBadge": "Direct install",

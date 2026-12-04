@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Release-v0.2.0-111814.svg" alt="Release v0.2.0" />
+  <img src="https://img.shields.io/badge/Release-v0.2.1-111814.svg" alt="Release v0.2.1" />
   <img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License MIT" />
   <img src="https://img.shields.io/badge/Rust-1.80%2B%20(2021)-orange.svg" alt="Rust Version" />
   <img src="https://img.shields.io/badge/Tauri-v2-24c8db.svg" alt="Tauri 2" />
@@ -18,7 +18,7 @@
 </p>
 
 <p align="center">
-  English · <a href="README.zh-CN.md">中文文档</a> · <a href="releases/0.2.0.md">v0.2.0 Release Notes</a> · <a href="promo/">Promo Videos &amp; Covers</a>
+  English · <a href="README.zh-CN.md">中文文档</a> · <a href="releases/0.2.1.md">v0.2.1 Release Notes</a> · <a href="promo/">Promo Videos &amp; Covers</a>
 </p>
 
 <p align="center">
@@ -94,7 +94,7 @@ flowchart LR
     D["Remote Upstream / Markets<br/>(GitHub, skills.sh, ClawHub, ModelScope, etc.)"] -->|"heron upgrade<br/>(git merge-tree Three-way Merge)"| B
 ```
 
-1. **Adopt**: Scans the disk for existing skills, creates safe backups, moves physical files into the central store (`~/.heron/skills/`), deduplicates identical content by hash, and replaces original locations with managed links (or keeps/live-binds in place);
+1. **Adopt**: Scans the disk for existing skills, creates safe backups, moves physical files into the central store (`~/.heron/skills/`), deduplicates identical content by hash, and replaces original locations with managed links (or keeps/live-binds in place — see [Placement Modes](docs/GUIDE.en.md#placement-modes-copy-into-the-store-bind-in-place-and-keep-original-in-place));
 2. **Project**: Unidirectionally projects skills from the store to explicitly selected client paths or workspace projects with per-target toggles;
 3. **Upgrade**: Checks upstream releases and executes three-way merges in an isolated git tree. If conflicts occur, an interactive visual conflict resolver is surfaced, never dirtying your working tree.
 
@@ -242,10 +242,10 @@ heron lock apply --file heron.lock      # Install missing skills to reproduce th
 ### Install
 
 * **Desktop Application (Recommended)**: Download the installer for your platform from [Releases](https://github.com/v5note/heron/releases):
-  * **macOS (Apple Silicon)**: `Heron_0.2.0_aarch64.dmg`
-  * **macOS (Intel)**: `Heron_0.2.0_x64.dmg`
-  * **Windows (x64)**: `Heron_0.2.0_x64-setup.exe`
-  * **Linux (x64)**: `Heron_0.2.0_amd64.AppImage` / `heron_0.2.0_amd64.deb`
+  * **macOS (Apple Silicon)**: `Heron_0.2.1_aarch64.dmg`
+  * **macOS (Intel)**: `Heron_0.2.1_x64.dmg`
+  * **Windows (x64)**: `Heron_0.2.1_x64-setup.exe`
+  * **Linux (x64)**: `Heron_0.2.1_amd64.AppImage` / `heron_0.2.1_amd64.deb`
   * *First-launch note*: Releases use Tauri's **minisign update signing** without paid OS code-signing certificates. On first launch, right-click → Open on macOS, click *"More info" → "Run anyway"* on Windows, or `chmod +x` the AppImage on Linux. Subsequent in-app updates are cryptographically verified via minisign. See [`docs/SIGNING.md`](docs/SIGNING.md) for details.
 * **Command Line**: Build from source or use the standalone `heron` binary:
   ```bash
@@ -475,7 +475,7 @@ scripts/dev.sh bundle                # Native installer packages (.dmg / NSIS in
 
 ## Documentation & References
 
-- **[Getting Started Guide (docs/GUIDE.md)](docs/GUIDE.md)** —— Step-by-step tutorial from chaos to order
+- **[Getting Started Guide — English (docs/GUIDE.en.md)](docs/GUIDE.en.md)** / **[中文指南 (docs/GUIDE.md)](docs/GUIDE.md)** —— Step-by-step tutorial including [Adopt Placement Modes (Copy / Bind in Place / Keep Original)](docs/GUIDE.en.md#placement-modes-copy-into-the-store-bind-in-place-and-keep-original-in-place)
 - **[Command & Error Reference (docs/REFERENCE.md)](docs/REFERENCE.md)** —— Complete CLI manual and structured error codes
 - **[Release & Signing (docs/SIGNING.md)](docs/SIGNING.md)** —— Minisign update signing, Gatekeeper/SmartScreen notes, and release workflow
 - **[Design Document v2 (docs/DESIGN-heron-v2.md)](docs/DESIGN-heron-v2.md)** —— Architectural decisions and background rationale

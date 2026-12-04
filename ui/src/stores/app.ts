@@ -4,10 +4,10 @@ import { defineStore } from "pinia";
 import { api, onEvent, type AdoptResult, type AppError, type CancelAck, type StartAck } from "../api";
 import { readAutostart, writeAutostart } from "../api/autostart";
 import type {
-  AppPaths, ClientRow, CustomClientInput, DetectedRow, DoctorDone, DoctorProgress, DoctorReport,
-  FavoriteRow, MarketInfo, Msg, ScanPhase, ScanProgress, SkillRow, StarPrompt, TargetRow,
-  UnknownAgentCandidate, UpgradeCandidate, UpgradeOutcome, UpgradesDone, UpgradesProgress,
-  VerifyDone, VerifyProgress, VisibilityReport,
+  AgentUnmanagedSkill, AppPaths, ClientRow, CustomClientInput, DetectedRow, DoctorDone,
+  DoctorProgress, DoctorReport, FavoriteRow, LiveBindProjectReport, MarketInfo, Msg, ScanPhase,
+  ScanProgress, SkillRow, StarPrompt, TargetRow, UnknownAgentCandidate, UpgradeCandidate,
+  UpgradeOutcome, UpgradesDone, UpgradesProgress, VerifyDone, VerifyProgress, VisibilityReport,
 } from "../api/types";
 import { messageFor } from "../i18n";
 import {
@@ -145,6 +145,8 @@ const runWatchdogs: Record<RunKey, number | undefined> = { verify: undefined, do
 // machine-wide walk should start exactly once at boot — not again on each re-init.
 let bootScanDone = false;
 let initInFlight: Promise<void> | null = null;
+let loadDetectedInFlight: Promise<void> | null = null;
+let loadAgentUnmanagedInFlight: Promise<void> | null = null;
 let verifyDirty = false;
 let verifyDebounceTimer: number | undefined;
 
@@ -316,6 +318,11 @@ export const useAppStore = defineStore("app", {
     /** 见 `FavoriteDraft`：来源页 → 收藏页抽屉的一次性交接。 */
     favDraft: null as FavoriteDraft | null,
     detected: [] as DetectedRow[],
+    detectedLoading: false,
+    detectedLoaded: false,
+    agentUnmanaged: [] as AgentUnmanagedSkill[],
+    agentUnmanagedLoading: false,
+    agentUnmanagedLoaded: false,
     targets: [] as TargetRow[],
     clients: [] as ClientRow[],
     unknownAgents: [] as UnknownAgentCandidate[],
@@ -358,7 +365,11 @@ export const useAppStore = defineStore("app", {
       return { ...defaultShortcuts(isMacPlatform(s.platform)), ...s.shortcutOverrides };
     },
     hasCustomShortcuts: (s): boolean => Object.keys(s.shortcutOverrides).length > 0,
-    unmanaged: (s) => s.detected.filter((d) => d.adopt_state === "candidate" && d.kind !== "nested-suspect"),
+    // Project-scoped skills belong to the Projects page and must not be mixed into global adoption.
+    unmanaged: (s) =>
+      s.detected.filter(
+        (d) => d.adopt_state === "candidate" && d.kind !== "nested-suspect" && d.scope !== "project",
+      ),
     nested: (s) => s.detected.filter((d) => d.kind === "nested-suspect"),
     /** Client registry keyed by id; `target.kind` is that id. */
     clientById(s): Record<string, ClientRow> {
@@ -594,6 +605,7 @@ export const useAppStore = defineStore("app", {
           this.loadFavorites(),
           this.loadMarkets(),
           this.loadUnknownAgents(),
+          this.loadAgentUnmanaged(),
           this.starLoad(),
         ]);
         // Wait for event listeners before starting streamed jobs so terminal events are never missed.
@@ -626,6 +638,7 @@ export const useAppStore = defineStore("app", {
       await Promise.all([
         track(this.loadSkills()),
         track(this.loadDetected()),
+        track(this.loadAgentUnmanaged()),
         track(this.loadTargets()),
         track(this.loadClients()),
         track(this.loadUnknownAgents()),
@@ -675,17 +688,42 @@ export const useAppStore = defineStore("app", {
       }
     },
     async loadDetected() {
-      try {
-        const rows = await api.detected("candidate");
-        // A refresh during a walk may land before the backend has written the newest batches; the
-        // cards already streamed in must not disappear because of it.
-        const seen = new Set(rows.map((row) => row.path));
-        this.detected = [...this.detected.filter((row) => this.scan.newPaths.includes(row.path) && !seen.has(row.path)), ...rows];
-        this.scan.newPaths = [];
-        this.scan.newDelays = {};
-      } catch (e) {
-        this.fail(e);
-      }
+      if (loadDetectedInFlight) return loadDetectedInFlight;
+      this.detectedLoading = true;
+      loadDetectedInFlight = (async () => {
+        try {
+          const rows = await api.detected("candidate");
+          // A refresh during a walk may land before the backend has written the newest batches; the
+          // cards already streamed in must not disappear because of it.
+          const seen = new Set(rows.map((row) => row.path));
+          this.detected = [...this.detected.filter((row) => this.scan.newPaths.includes(row.path) && !seen.has(row.path)), ...rows];
+          this.scan.newPaths = [];
+          this.scan.newDelays = {};
+        } catch (e) {
+          this.fail(e);
+        } finally {
+          this.detectedLoading = false;
+          this.detectedLoaded = true;
+          loadDetectedInFlight = null;
+        }
+      })();
+      return loadDetectedInFlight;
+    },
+    async loadAgentUnmanaged() {
+      if (loadAgentUnmanagedInFlight) return loadAgentUnmanagedInFlight;
+      this.agentUnmanagedLoading = true;
+      loadAgentUnmanagedInFlight = (async () => {
+        try {
+          this.agentUnmanaged = await api.agentUnmanagedList();
+        } catch {
+          // Non-fatal in browser-only preview without Rust host.
+        } finally {
+          this.agentUnmanagedLoading = false;
+          this.agentUnmanagedLoaded = true;
+          loadAgentUnmanagedInFlight = null;
+        }
+      })();
+      return loadAgentUnmanagedInFlight;
     },
     async loadTargets() {
       try {
@@ -813,6 +851,7 @@ export const useAppStore = defineStore("app", {
         });
       }
       this.visibility = rest;
+      void this.loadAgentUnmanaged();
       if (this.verifyRun.running) {
         verifyDirty = true;
       }
@@ -984,11 +1023,12 @@ export const useAppStore = defineStore("app", {
       const scan = this.scan;
       // Newest batch on top, in arrival order, each waiting its slot in the fade-in.
       this.detected = [...fresh, ...this.detected];
-      fresh.forEach((row, i) => {
+      const discoverable = fresh.filter((row) => row.scope !== "project" && row.kind !== "nested-suspect");
+      discoverable.forEach((row, i) => {
         scan.newDelays[row.path] = Math.min(i, 4) * 55;
         scan.newPaths.push(row.path);
       });
-      scan.newCount += fresh.length;
+      scan.newCount += discoverable.length;
       scan.found = Math.max(scan.found, scan.newCount);
     },
     finishScan(kind: "done" | "canceled", found: number, truncated: boolean, limit = DIR_CEILING) {
@@ -1010,6 +1050,7 @@ export const useAppStore = defineStore("app", {
         void this.loadClients();
         void this.loadTargets();
         void this.loadUnknownAgents();
+        void this.loadAgentUnmanaged();
         // 扫描完成后自动体检: the fresh inventory a just-finished scan wrote is exactly what a
         // check-up needs, so run one now when the setting is on. It is a job with its own `doctorRun`
         // state, so nothing here waits for it and the 体检 controls show it running exactly as if the
@@ -1284,11 +1325,24 @@ export const useAppStore = defineStore("app", {
         this.fail(e);
       }
     },
+    async liveBindAndProject(paths: string[], targetIds: string[], mode: ProjectionMode) {
+      this.busy = true;
+      let result: LiveBindProjectReport = { adopted: [], projected: 0, errors: [] };
+      try {
+        result = await api.adoptLiveBindAndProject(paths, targetIds, mode);
+        await this.refreshAll();
+      } catch (e) {
+        this.fail(e);
+      } finally {
+        this.busy = false;
+      }
+      return result;
+    },
     async removeDetectedSafe(path: string) {
       this.busy = true;
       try {
         const out = await api.detectedRemoveSafe(path);
-        await this.loadDetected();
+        await Promise.all([this.loadDetected(), this.loadAgentUnmanaged()]);
         const key = out.action === "unlinked" ? "graph.toastUnlinked" : "graph.toastTrashed";
         this.toast("ok", messageFor(key));
         return out;

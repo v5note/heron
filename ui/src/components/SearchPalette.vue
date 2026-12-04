@@ -70,7 +70,7 @@ const NAV: { to: string; icon: IconName; labelKey: string }[] = [
   { to: "/library", icon: "library", labelKey: "nav.library" },
   { to: "/discover", icon: "discover", labelKey: "nav.discover" },
   { to: "/favorites", icon: "star", labelKey: "nav.favorites" },
-  { to: "/sources", icon: "sources", labelKey: "nav.sources" },
+  { to: "/sources", icon: "market", labelKey: "nav.sources" },
   { to: "/upgrades", icon: "upgrades", labelKey: "nav.upgrades" },
   { to: "/doctor", icon: "doctor", labelKey: "nav.doctor" },
   { to: "/projects", icon: "projects", labelKey: "nav.projects" },

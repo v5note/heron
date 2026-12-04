@@ -127,6 +127,13 @@ pub struct AdoptReport {
     pub errors: Vec<String>,
 }
 
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct LiveBindProjectReport {
+    pub adopted: Vec<String>,
+    pub projected: usize,
+    pub errors: Vec<String>,
+}
+
 /// Fingerprints of the managed skills, taken once for a whole batch.
 ///
 /// Deduplicating each row against the store meant re-hashing every skill directory per selected
@@ -499,8 +506,22 @@ pub fn execute(ctx: &mut Ctx, plan: &AdoptPlan, placement: AdoptPlacement) -> Re
     }
 
     // 5) Mark the detected row as adopted and close the undo window.
+    // When replacing a foreign symlink, also mark any detected row pointing at its resolved real
+    // directory as adopted so the real dir does not linger as a duplicate candidate.
+    let resolved_skill_md = match (&plan.entry, placement) {
+        (EntryState::ForeignLink { target }, AdoptPlacement::Replace) => Some(
+            Path::new(target)
+                .join("SKILL.md")
+                .to_string_lossy()
+                .to_string(),
+        ),
+        _ => None,
+    };
     ctx.db.write(|tx| {
         detected::set_state(tx, &plan.detail.path, "adopted")?;
+        if let Some(real_md) = &resolved_skill_md {
+            detected::set_state(tx, real_md, "adopted")?;
+        }
         event::finish(tx, event_id, false)?;
         Ok(())
     })?;
@@ -641,14 +662,83 @@ pub(super) fn record_upstream(
     ctx.db.write(|tx| binding::replace_primary(tx, &row))
 }
 
+/// Synthesize a `DetectedRow` for an unmanaged on-disk skill path (such as a foreign symlink
+/// inside a client's skills directory that the scanner canonicalized to its real target).
+fn synthesize_detected_row(ctx: &Ctx, raw_path: &str) -> Result<Option<DetectedRow>> {
+    let p = PathBuf::from(raw_path);
+    let (skill_dir, skill_md) = if p
+        .file_name()
+        .is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case("SKILL.md"))
+    {
+        let Some(parent) = p.parent() else {
+            return Ok(None);
+        };
+        (parent.to_path_buf(), p)
+    } else {
+        let md = p.join("SKILL.md");
+        (p, md)
+    };
+    if !skill_md.is_file() {
+        return Ok(None);
+    }
+
+    let real_path = skill_dir
+        .canonicalize()
+        .ok()
+        .map(|r| r.to_string_lossy().to_string());
+
+    let client_id = skill_dir.parent().and_then(|parent| {
+        crate::clients::loaded_specs(&ctx.db)
+            .ok()?
+            .into_iter()
+            .find(|spec| {
+                spec.global_paths
+                    .iter()
+                    .any(|g| heron_platform::paths::same_path_ci(g, parent))
+            })
+            .map(|spec| spec.id)
+    });
+
+    let md_str = skill_md.to_string_lossy().to_string();
+    let observed_slug = crate::scan::describe(std::slice::from_ref(&md_str))
+        .into_iter()
+        .next()
+        .and_then(|m| m.name)
+        .or_else(|| {
+            skill_dir
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+        });
+
+    Ok(Some(DetectedRow {
+        path: md_str,
+        real_path,
+        client_id,
+        scope: Some("global".to_owned()),
+        project_path: None,
+        observed_slug,
+        content_hash: None,
+        frontmatter_ok: Some(true),
+        kind: "skill".to_owned(),
+        last_seen_at: String::new(),
+        adopt_state: "candidate".to_owned(),
+        mtime_ns: None,
+        size_bytes: None,
+    }))
+}
+
 /// Plan a batch of candidate paths using a single shared dedup hash of the store.
 pub fn plan_paths(ctx: &Ctx, paths: &[String]) -> Result<Vec<AdoptPlan>> {
     let rows = detected::list_by_state(ctx.db.conn(), "candidate")?;
     let by_path: HashMap<&str, &DetectedRow> = rows.iter().map(|r| (r.path.as_str(), r)).collect();
-    let matched: Vec<&DetectedRow> = paths
-        .iter()
-        .filter_map(|p| by_path.get(p.as_str()).copied())
-        .collect();
+    let mut matched: Vec<DetectedRow> = Vec::with_capacity(paths.len());
+    for p in paths {
+        if let Some(row) = by_path.get(p.as_str()) {
+            matched.push((*row).clone());
+        } else if let Some(synth) = synthesize_detected_row(ctx, p)? {
+            matched.push(synth);
+        }
+    }
 
     let hash_tasks: Vec<(usize, PathBuf, bool)> = matched
         .iter()
@@ -728,7 +818,7 @@ pub fn plan_paths(ctx: &Ctx, paths: &[String]) -> Result<Vec<AdoptPlan>> {
             Some(Err(e)) => return Err(e),
             None => None,
         };
-        plans.push(plan_with_index_hash(ctx, row, &index, hash)?);
+        plans.push(plan_with_index_hash(ctx, &row, &index, hash)?);
     }
     Ok(plans)
 }
@@ -769,6 +859,75 @@ pub fn execute_paths(
         }
     }
     report
+}
+
+/// Live-bind standalone external skills (registering `storage_path` without moving the original
+/// directory) and immediately project them to the selected Agent targets.
+pub fn live_bind_and_project(
+    ctx: &mut Ctx,
+    paths: &[String],
+    target_ids: &[String],
+    mode: Option<ProjectionMode>,
+) -> Result<LiveBindProjectReport> {
+    let plans = plan_paths(ctx, paths)?;
+    let mut report = LiveBindProjectReport {
+        adopted: vec![],
+        projected: 0,
+        errors: vec![],
+    };
+    for plan in &plans {
+        let adopted_slugs = match execute(ctx, plan, AdoptPlacement::LiveBind) {
+            Ok(outcome) => {
+                report.errors.extend(outcome.errors);
+                outcome.adopted
+            }
+            Err(e) => {
+                let msg = e.as_msg();
+                report.errors.push(format!(
+                    "{}: {} {}",
+                    plan.detail.path,
+                    msg.code,
+                    msg.params
+                        .get("detail")
+                        .map(String::as_str)
+                        .unwrap_or_default()
+                ));
+                continue;
+            }
+        };
+        for slug in adopted_slugs {
+            if !report.adopted.contains(&slug) {
+                report.adopted.push(slug.clone());
+            }
+            for target_id in target_ids {
+                let req = crate::project::ProjectRequest {
+                    slug: slug.clone(),
+                    target_id: target_id.clone(),
+                    mode,
+                    link_name: None,
+                };
+                match crate::project::plan(ctx, &req)
+                    .and_then(|(p_plan, p_req)| crate::project::apply(ctx, &req, &p_plan, &p_req))
+                {
+                    Ok(_) => {
+                        report.projected += 1;
+                    }
+                    Err(e) => {
+                        let msg = e.as_msg();
+                        report.errors.push(format!(
+                            "{slug} -> {target_id}: {} {}",
+                            msg.code,
+                            msg.params
+                                .get("detail")
+                                .map(String::as_str)
+                                .unwrap_or_default()
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    Ok(report)
 }
 
 /// List all active skills, backfilling any legacy blank descriptions from `SKILL.md` once per

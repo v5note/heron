@@ -1,0 +1,420 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>Promo Studio — Universal Video Engine</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { background: #000; overflow: hidden; }
+  body { font-family: "PingFang SC", -apple-system, "SF Pro Display", "Helvetica Neue", sans-serif; -webkit-font-smoothing: antialiased; }
+  #stage { position: relative; overflow: hidden; }
+  .scene { position: absolute; inset: 0; display: none; will-change: transform, opacity, filter; }
+  .persp { position: absolute; inset: 0; perspective: 2400px; }
+
+  /* ==================== THEME: PASTEL ISLAND ==================== */
+  .theme-pastel #bg { position: absolute; inset: 0; background: linear-gradient(140deg, #f7e2d8 0%, #f3e7ec 38%, #e8def3 70%, #dde7f6 100%); }
+  .theme-pastel .orb { position: absolute; border-radius: 50%; filter: blur(95px); opacity: .72; }
+  .theme-pastel .grid-bg { display: none; }
+  .theme-pastel #pill {
+    position: absolute; left: 50%; top: 5.5%; z-index: 40; display: none; white-space: nowrap;
+    height: 78px; padding: 0 32px 0 14px; border-radius: 999px; background: #0e0e10; color: #fff;
+    align-items: center; gap: 16px; font-size: 33px; font-weight: 600;
+    box-shadow: 0 18px 40px rgba(20,10,30,.28), inset 0 0 0 1px rgba(255,255,255,.08);
+  }
+  .theme-pastel.portrait #pill { top: 10%; height: 92px; font-size: 38px; }
+  .theme-pastel #pill .pic { width: 54px; height: 54px; border-radius: 26%; background: #fff; padding: 5px; flex: none; }
+  .theme-pastel #pill .pic img { width: 100%; height: 100%; object-fit: contain; }
+  .theme-pastel #pill k { color: #ffb24a; font-style: normal; }
+  .theme-pastel .pwin {
+    position: absolute; left: 50%; top: 54%; border-radius: 18px; overflow: hidden; background: #fff;
+    box-shadow: 0 50px 120px rgba(70,40,90,.28), 0 14px 36px rgba(40,20,50,.16), 0 0 0 1px rgba(0,0,0,.06);
+  }
+  .theme-pastel .pwin img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .theme-pastel .hcard {
+    position: absolute; background: rgba(255,255,255,.95); border-radius: 16px; padding: 20px 24px;
+    box-shadow: 0 28px 64px rgba(70,40,90,.22), 0 0 0 1px rgba(0,0,0,.05);
+    display: flex; align-items: center; gap: 14px; font: 700 24px "SF Mono", Menlo, monospace; color: #2b2436;
+  }
+  .theme-pastel .hcard .htag { margin-left: auto; font: 700 14px -apple-system; padding: 4px 11px; border-radius: 999px; background: #ffe1dc; color: #c4321c; }
+
+  /* ==================== THEME: DARK CINEMA ==================== */
+  .theme-dark { color: #eef6f1; }
+  .theme-dark #bg { position: absolute; inset: 0; background: radial-gradient(ellipse 80% 70% at 50% 45%, #112219 0%, #09110d 55%, #050807 100%); }
+  .theme-dark .grid-bg {
+    position: absolute; inset: 0;
+    background-image: linear-gradient(rgba(111,173,142,0.06) 1px, transparent 1px), linear-gradient(90deg, rgba(111,173,142,0.06) 1px, transparent 1px);
+    background-size: 64px 64px;
+    mask-image: radial-gradient(circle at 50% 50%, rgba(0,0,0,0.85) 20%, transparent 78%);
+    -webkit-mask-image: radial-gradient(circle at 50% 50%, rgba(0,0,0,0.85) 20%, transparent 78%);
+  }
+  .theme-dark .orb { position: absolute; border-radius: 50%; filter: blur(110px); }
+  .theme-dark #hud {
+    position: absolute; left: 72px; bottom: 54px; z-index: 40; display: none; align-items: center; gap: 20px;
+    padding: 18px 28px 20px 22px; border-radius: 18px;
+    background: rgba(9,15,12,0.80); backdrop-filter: blur(22px);
+    border: 1px solid rgba(116,212,164,0.24); box-shadow: 0 24px 64px rgba(0,0,0,0.65);
+  }
+  .theme-dark.portrait #hud { left: 44px; right: 44px; bottom: 88px; }
+  .theme-dark #hud .bar-accent { width: 5px; height: 52px; border-radius: 4px; background: linear-gradient(180deg,#52e0a1,#2ea873); flex: none; }
+  .theme-dark #hud .idx { font: 700 17px "SF Mono", Menlo, monospace; color: #52e0a1; letter-spacing: 0.14em; }
+  .theme-dark #hud .ttl { font-size: 34px; font-weight: 800; color: #f4faf6; margin-top: 2px; }
+  .theme-dark #hud .ttl k { color: #52e0a1; font-style: normal; }
+  .theme-dark #hud .ptrk { position: absolute; left: 22px; right: 22px; bottom: 0; height: 2.5px; background: rgba(255,255,255,0.08); }
+  .theme-dark #hud .pfill { height: 100%; background: linear-gradient(90deg,#52e0a1,#f5b553); width: 0%; }
+  .theme-dark .pwin {
+    position: absolute; left: 50%; top: 47%; border-radius: 20px; overflow: hidden; background: #0d1410;
+    box-shadow: 0 50px 140px rgba(0,0,0,0.85), 0 0 0 1px rgba(116,212,164,0.26), 0 0 80px rgba(52,211,153,0.14);
+  }
+  .theme-dark .pwin img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .theme-dark .hcard {
+    position: absolute; padding: 14px 22px; border-radius: 14px;
+    background: rgba(16,26,20,0.88); border: 1px solid rgba(255,255,255,0.12);
+    box-shadow: 0 24px 60px rgba(0,0,0,0.65);
+    display: flex; align-items: center; gap: 12px; font: 600 22px "SF Mono", Menlo, monospace; color: #d9ece1;
+  }
+  .theme-dark .hcard .htag { font: 700 13px -apple-system; padding: 3px 10px; border-radius: 999px; background: rgba(248,113,113,0.18); color: #f87171; border: 1px solid rgba(248,113,113,0.35); }
+
+  /* ==================== THEME: KINETIC EDITORIAL ==================== */
+  .theme-editorial { color: #111; }
+  .theme-editorial #bg { position: absolute; inset: 0; background: #f5f1e8; }
+  .theme-editorial .grid-bg {
+    position: absolute; inset: 0;
+    background-image: linear-gradient(rgba(17,17,17,0.055) 1px, transparent 1px), linear-gradient(90deg, rgba(17,17,17,0.055) 1px, transparent 1px);
+    background-size: 96px 96px;
+  }
+  .theme-editorial .orb { display: none; }
+  .theme-editorial #topbar {
+    position: absolute; left: 48px; right: 48px; top: 34px; height: 52px; z-index: 40;
+    display: flex; align-items: center; justify-content: space-between;
+    border-bottom: 2px solid #111; padding-bottom: 10px;
+    font: 700 18px "SF Mono", Menlo, monospace; letter-spacing: 0.06em;
+  }
+  .theme-editorial #topbar .tb-l { display: flex; align-items: center; gap: 12px; }
+  .theme-editorial #topbar .tb-ic { width: 32px; height: 32px; border-radius: 7px; border: 2px solid #111; background: #fff; padding: 3px; }
+  .theme-editorial #topbar .tb-ic img { width: 100%; height: 100%; object-fit: contain; }
+  .theme-editorial #topbar .tb-tag { background: #111; color: #f5f1e8; padding: 4px 12px; border-radius: 6px; font-size: 14px; }
+  .bento { position: absolute; left: 48px; right: 48px; top: 112px; bottom: 48px; display: grid; gap: 24px; }
+  .bento.left-text { grid-template-columns: 560px 1fr; }
+  .bento.right-text { grid-template-columns: 1fr 560px; }
+  .portrait .bento.left-text { grid-template-columns: 1fr; grid-template-rows: 620px 1fr; }
+  .portrait .bento.right-text { grid-template-columns: 1fr; grid-template-rows: 1fr 620px; }
+  .epanel { border: 2.5px solid #111; border-radius: 22px; overflow: hidden; background: #fff; box-shadow: 10px 10px 0 #111; position: relative; }
+  .epanel.cobalt { background: #2563eb; color: #fff; }
+  .epanel.ink { background: #111111; color: #f5f1e8; }
+  .epanel.vermilion { background: #e53e30; color: #fff; }
+  .epanel.marigold { background: #f59e0b; color: #111; }
+  .epanel img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .epad { padding: 44px 40px; height: 100%; display: flex; flex-direction: column; justify-content: space-between; }
+  .ebignum { font: 900 136px "SF Pro Display", -apple-system; line-height: 0.92; letter-spacing: -0.04em; }
+  .ekicker { font: 700 18px "SF Mono", Menlo, monospace; letter-spacing: 0.12em; opacity: 0.78; margin-bottom: 12px; }
+  .etitle { font-size: 50px; font-weight: 900; line-height: 1.15; letter-spacing: -0.02em; }
+  .esub { font-size: 23px; font-weight: 600; line-height: 1.5; margin-top: 16px; opacity: 0.88; }
+  .epills { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 20px; }
+  .epill { padding: 7px 15px; border-radius: 999px; font: 700 18px "SF Mono", Menlo, monospace; border: 2px solid currentColor; }
+
+  /* Shared Terminal */
+  .term-box {
+    background: #101417; color: #dce7e0; border-radius: 20px; overflow: hidden;
+    border: 1px solid rgba(116,212,164,0.24); box-shadow: 0 50px 130px rgba(0,0,0,0.75);
+  }
+  .term-bar { height: 46px; padding: 0 20px; background: #19211d; display: flex; align-items: center; gap: 9px; font: 600 15px "SF Mono", Menlo, monospace; color: #7fa38f; }
+  .term-bar i { width: 12px; height: 12px; border-radius: 50%; background: #ff5f57; display: block; }
+  .term-bar i:nth-child(2){background:#febc2e} .term-bar i:nth-child(3){background:#28c840}
+  .term-pre { padding: 32px 38px; font: 500 25px "SF Mono", Menlo, monospace; line-height: 1.85; white-space: pre-wrap; }
+  .term-pre .g { color: #52e0a1; } .term-pre .y { color: #f5b553; } .term-pre .m { color: #748c7e; }
+
+  /* Shared Hook Center & Finale */
+  .center-box { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 60px; }
+  .stmt-txt { font-size: 108px; font-weight: 900; line-height: 1.18; letter-spacing: -0.02em; }
+  .portrait .stmt-txt { font-size: 88px; }
+  .end-logo { width: 176px; height: 176px; border-radius: 40px; background: #fff; padding: 18px; box-shadow: 0 28px 70px rgba(0,0,0,0.28); }
+  .end-logo img { width: 100%; height: 100%; object-fit: contain; }
+  .end-name { font-size: 112px; font-weight: 900; margin-top: 28px; letter-spacing: -0.025em; }
+  .end-name span { font-size: 56px; font-weight: 600; opacity: 0.72; margin-left: 16px; }
+  .end-sub { font-size: 34px; margin-top: 14px; display: flex; align-items: center; gap: 16px; flex-wrap: wrap; justify-content: center; }
+  .end-badge { font-size: 22px; font-weight: 800; padding: 6px 18px; border-radius: 999px; background: #14121a; color: #fff; }
+  .theme-dark .end-badge { background: #52e0a1; color: #07120c; }
+  .theme-editorial .end-badge { background: #e53e30; color: #fff; border: 2px solid #111; }
+  .end-url { margin-top: 28px; font: 600 24px "SF Mono", Menlo, monospace; padding: 10px 26px; border-radius: 999px; border: 1.5px solid currentColor; opacity: 0.85; }
+  .end-plat { margin-top: 20px; font: 600 18px "SF Mono", Menlo, monospace; letter-spacing: 0.14em; opacity: 0.6; }
+
+  #wm { position: absolute; right: 64px; top: 44px; z-index: 35; display: none; align-items: center; gap: 11px; }
+  #wm .wic { width: 36px; height: 36px; border-radius: 9px; background: #fff; padding: 4px; box-shadow: 0 6px 20px rgba(0,0,0,0.35); }
+  #wm .wic img { width: 100%; height: 100%; object-fit: contain; }
+  #wm span { font: 700 19px -apple-system; }
+  #wm .wver { font: 600 13px "SF Mono", Menlo, monospace; padding: 3px 9px; border-radius: 999px; border: 1px solid rgba(82,224,161,0.4); color: #52e0a1; }
+  #curtain { position: absolute; inset: 0; background: #111; z-index: 60; transform: translateX(100%); pointer-events: none; }
+</style>
+</head>
+<body>
+<div id="stage">
+  <div id="bg"><div class="grid-bg"></div><div class="orb" id="o1"></div><div class="orb" id="o2"></div></div>
+  <div id="topbar" style="display:none">
+    <div class="tb-l"><div class="tb-ic"><img id="tbLogo"></div><span id="tbBrand"></span></div>
+    <div style="display:flex;align-items:center;gap:14px"><span id="tbSec">00 / INTRO</span><span class="tb-tag" id="tbVer"></span></div>
+  </div>
+  <div id="wm"><div class="wic"><img id="wmLogo"></div><span id="wmName"></span><span class="wver" id="wmVer"></span></div>
+  <div id="world"></div>
+  <div id="pill"><div class="pic"><img id="pillLogo"></div><div id="pillTx"></div></div>
+  <div id="hud"><div class="bar-accent"></div><div><div class="idx" id="hIdx"></div><div class="ttl" id="hTtl"></div></div><div class="ptrk"><div class="pfill" id="hProg"></div></div></div>
+  <div id="curtain"></div>
+</div>
+
+<script>
+const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
+const lerp = (a, b, t) => a + (b - a) * t;
+const eo = t => 1 - Math.pow(1 - t, 3);
+const eo5 = t => 1 - Math.pow(1 - t, 5);
+const eio = t => t < .5 ? 4*t*t*t : 1 - Math.pow(-2*t+2, 3)/2;
+const back = t => { const c1 = 1.70158, c3 = c1 + 1; return 1 + c3*Math.pow(t-1,3) + c1*Math.pow(t-1,2); };
+const prog = (t, a, d) => clamp((t - a) / d);
+const el = (tag, cls, p, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; if (p) p.appendChild(e); return e; };
+
+let CFG, STYLE, W, H, P, DUR, TIMELINE = [];
+
+window.initVideo = async function(cfg, opts) {
+  CFG = cfg;
+  STYLE = opts.style || 'dark-cinema';
+  W = opts.w || 1920; H = opts.h || 1080; P = H > W;
+  DUR = opts.duration || 24;
+
+  const stage = document.getElementById('stage');
+  stage.style.width = W + 'px'; stage.style.height = H + 'px';
+  const themeCls = STYLE === 'pastel-island' ? 'theme-pastel' : (STYLE === 'kinetic-editorial' ? 'theme-editorial' : 'theme-dark');
+  stage.className = `${themeCls} ${P ? 'portrait' : 'landscape'}`;
+
+  // Background orbs
+  const o1 = document.getElementById('o1'), o2 = document.getElementById('o2');
+  o1.style.width = o1.style.height = Math.max(W, H) * 0.55 + 'px';
+  o2.style.width = o2.style.height = Math.max(W, H) * 0.50 + 'px';
+  o1.style.background = STYLE === 'pastel-island' ? '#f9c8b2' : 'rgba(52,211,153,0.22)';
+  o2.style.background = STYLE === 'pastel-island' ? '#d8c6f4' : 'rgba(245,181,83,0.12)';
+
+  const b = cfg.brand || {}, v = cfg.video || {};
+  const logo = b.logo || '';
+  document.getElementById('pillLogo').src = logo;
+  document.getElementById('wmLogo').src = logo;
+  document.getElementById('tbLogo').src = logo;
+  document.getElementById('wmName').textContent = b.name || '';
+  document.getElementById('wmVer').textContent = b.version || '';
+  document.getElementById('tbBrand').textContent = `${(b.name || '').toUpperCase()} ${b.cnName || ''}`;
+  document.getElementById('tbVer').textContent = b.version || 'v1.0';
+  if (STYLE === 'dark-cinema') document.getElementById('wm').style.display = 'flex';
+  if (STYLE === 'kinetic-editorial') document.getElementById('topbar').style.display = 'flex';
+
+  // Compute beat-aligned timeline scaled to DUR (base 24s = 105 BPM)
+  const sc = DUR / 24.0;
+  const tHookEnd = 3.43 * sc;
+  const tBodyEnd = 18.60 * sc;
+  const tFin = 19.25 * sc;
+  const tEndStart = 21.30 * sc;
+  const slides = v.slides || [];
+  const slideDur = (tBodyEnd - tHookEnd) / Math.max(1, slides.length);
+
+  const world = document.getElementById('world');
+  world.innerHTML = '';
+  TIMELINE = [];
+
+  // 1. Hook scene
+  const hookEl = el('div', 'scene', world);
+  const hk = v.hook || {};
+  const hkItems = (hk.items || []).slice(0, 6);
+  if (STYLE === 'kinetic-editorial') {
+    hookEl.innerHTML = `<div style="position:absolute;inset:110px 48px 48px;display:flex;flex-direction:column;justify-content:center">
+      <div id="hkBig" style="font-size:${P?88:124}px;font-weight:900;line-height:1.08;letter-spacing:-0.03em">${hk.titleEditorial || hk.title || b.name}</div>
+      <div style="display:flex;flex-wrap:wrap;gap:14px;margin-top:40px" id="hkStks">
+        ${hkItems.map((it, i) => `<div class="hstk" style="padding:13px 22px;border:2.5px solid #111;border-radius:12px;font:700 ${P?22:25}px 'SF Mono',Menlo,monospace;background:${['#fde68a','#bfdbfe','#fecaca','#fff'][i%4]};box-shadow:6px 6px 0 #111">${it.label}</div>`).join('')}
+      </div>
+    </div>`;
+  } else {
+    const coords = P
+      ? [[.06,.22],[.52,.24],[.05,.46],[.52,.48],[.08,.70],[.50,.72]]
+      : [[.07,.16],[.67,.16],[.05,.46],[.71,.46],[.10,.76],[.66,.76]];
+    hookEl.innerHTML = `<div class="center-box" id="hkCenter">
+      <div style="font:700 20px 'SF Mono',Menlo,monospace;letter-spacing:.2em;color:${STYLE==='dark-cinema'?'#52e0a1':'#c4321c'};margin-bottom:16px">${hk.kicker || ''}</div>
+      <div id="hkTitle" style="font-size:${P?72:96}px;font-weight:900;line-height:1.15">${hk.title || ''}</div>
+    </div>`;
+    hkItems.forEach((it, i) => {
+      const c = el('div', 'hcard', hookEl, `<span>${it.label}</span><span class="htag">${it.tag || ''}</span>`);
+      c._x = coords[i][0] * W; c._y = coords[i][1] * H;
+    });
+  }
+  TIMELINE.push({ kind: 'hook', t0: 0, t1: tHookEnd, el: hookEl, lbl: '00 / THE PROBLEM', cap: hk.caption || hk.title || '' });
+
+  // 2. Slide scenes
+  const winW = P ? W * 0.88 : 1400, winH = winW * 9 / 16;
+  const COLORS = ['cobalt', 'ink', 'marigold', 'vermilion'];
+  slides.forEach((sl, idx) => {
+    const sEl = el('div', 'scene', world);
+    const t0 = tHookEnd + idx * slideDur, t1 = t0 + slideDur;
+    const numStr = String(idx + 1).padStart(2, '0');
+    const idxLbl = `${numStr} / ${String(slides.length).padStart(2, '0')}`;
+
+    if (STYLE === 'kinetic-editorial') {
+      const layout = idx % 2 === 0 ? 'left-text' : 'right-text';
+      const col = sl.color || COLORS[idx % COLORS.length];
+      const pillsHtml = (sl.pills || []).length ? `<div class="epills">${sl.pills.map(p => `<span class="epill">${p}</span>`).join('')}</div>` : '';
+      const copyBox = `<div class="epanel ${col} p-copy"><div class="epad">
+        <div><div class="ekicker">${sl.eyebrow || idxLbl}</div><div class="ebignum">${sl.bigNum || numStr}</div></div>
+        <div><div class="etitle">${sl.title || ''}</div><div class="esub">${sl.sub || ''}</div>${pillsHtml}</div>
+      </div></div>`;
+      const mediaBox = sl.type === 'terminal'
+        ? `<div class="epanel ink p-shot"><div style="padding:36px 40px;height:100%;display:flex;align-items:center"><pre class="term-pre" style="padding:0;font-size:${P?21:25}px"></pre></div></div>`
+        : `<div class="epanel p-shot"><img src="${sl.image || ''}"></div>`;
+      sEl.innerHTML = `<div class="bento ${layout}">${layout === 'left-text' ? copyBox + mediaBox : mediaBox + copyBox}</div>`;
+    } else {
+      if (sl.type === 'terminal') {
+        sEl.innerHTML = `<div class="persp"><div class="term-box pwin" style="width:${P?W*0.9:1220}px;height:${P?640:620}px;margin-left:${-(P?W*0.45:610)}px;margin-top:${-(P?320:310)}px">
+          <div class="term-bar"><i></i><i></i><i></i><span style="margin-left:10px">${sl.termTitle || 'terminal'}</span></div>
+          <pre class="term-pre"></pre>
+        </div></div>`;
+      } else {
+        sEl.innerHTML = `<div class="persp"><div class="pwin" style="width:${winW}px;height:${winH}px;margin-left:${-winW/2}px;margin-top:${-winH/2}px"><img src="${sl.image || ''}"></div></div>`;
+      }
+    }
+    TIMELINE.push({ kind: 'slide', sl, idx, idxLbl, t0, t1, el: sEl, lbl: `${numStr} / ${(sl.eyebrow || sl.title || '').replace(/<[^>]+>/g,'')}`, cap: sl.caption || sl.title || '' });
+  });
+
+  // 3. Finale Statement / Flash
+  const finEl = el('div', 'scene', world);
+  const fin = v.finale || {};
+  if (STYLE === 'kinetic-editorial') {
+    finEl.innerHTML = `<div class="center-box" id="flStage"><div id="flWord" style="font-size:${P?104:156}px;font-weight:900;letter-spacing:-0.03em"></div></div>`;
+  } else {
+    finEl.innerHTML = `<div class="center-box" id="stmtBox"><div class="stmt-txt">${fin.statement || b.tagline || b.name}</div></div>`;
+  }
+  TIMELINE.push({ kind: 'finale', t0: STYLE === 'kinetic-editorial' ? tBodyEnd : tFin - 0.1, t1: tEndStart, el: finEl, fin });
+
+  // 4. End Card
+  const endEl = el('div', 'scene', world);
+  const endStyle = STYLE === 'kinetic-editorial' ? 'position:absolute;inset:48px;border:3px solid #111;border-radius:28px;background:#f5f1e8;box-shadow:14px 14px 0 #111;' : '';
+  endEl.innerHTML = `<div class="center-box" id="endBox" style="${endStyle}">
+    ${logo ? `<div class="end-logo"><img src="${logo}"></div>` : ''}
+    <div class="end-name">${b.name || ''}<span>${b.cnName || ''}</span></div>
+    <div class="end-sub">${b.tagline || ''} ${b.badge ? `<span class="end-badge">${b.badge}</span>` : ''}</div>
+    ${b.url ? `<div class="end-url">${b.url}</div>` : ''}
+    ${b.platforms ? `<div class="end-plat">${b.platforms}</div>` : ''}
+  </div>`;
+  TIMELINE.push({ kind: 'end', t0: tEndStart, t1: DUR + 0.5, el: endEl });
+
+  await document.fonts.ready;
+  await Promise.all([...document.images].filter(i => i.src).map(i => i.decode().catch(() => {})));
+  return true;
+};
+
+window.renderAt = async function(t) {
+  const o1 = document.getElementById('o1'), o2 = document.getElementById('o2');
+  o1.style.transform = `translate(${W*0.15 + Math.sin(t*0.5)*140}px, ${-100 + Math.cos(t*0.4)*80}px)`;
+  o2.style.transform = `translate(${W*0.58 + Math.cos(t*0.45)*120}px, ${H*0.42 + Math.sin(t*0.35)*100}px)`;
+
+  const pill = document.getElementById('pill'), hud = document.getElementById('hud'), topbar = document.getElementById('topbar'), wm = document.getElementById('wm'), curtain = document.getElementById('curtain');
+  const tBodyEnd = TIMELINE[TIMELINE.length - 2].t0;
+  if (STYLE === 'kinetic-editorial') topbar.style.display = t < tBodyEnd ? 'flex' : 'none';
+  if (STYLE === 'dark-cinema') wm.style.opacity = t < tBodyEnd ? 0.88 : clamp(1 - (t - tBodyEnd) / 0.3);
+
+  // Curtain wipe for editorial hook->slide0
+  if (STYLE === 'kinetic-editorial' && TIMELINE.length > 1) {
+    const ws = TIMELINE[0].t1 - 0.16, wd = 0.32;
+    curtain.style.transform = (t >= ws && t <= ws + wd) ? `translateX(${(1 - 2 * eio((t - ws) / wd)) * 100}%)` : 'translateX(100%)';
+  }
+
+  let activeCap = null;
+  for (const s of TIMELINE) {
+    const vis = t >= s.t0 && t < s.t1;
+    s.el.style.display = vis ? 'block' : 'none';
+    if (!vis) continue;
+    const u = t - s.t0, D = s.t1 - s.t0;
+    const fin = eo5(prog(u, 0, 0.36)), fout = eo(prog(t, s.t1 - 0.22, 0.22));
+    if (s.lbl && STYLE === 'kinetic-editorial') document.getElementById('tbSec').textContent = s.lbl;
+
+    if (s.kind === 'hook') {
+      if (STYLE === 'pastel-island') activeCap = { cap: s.cap, a: fin * (1 - fout) };
+      if (STYLE === 'kinetic-editorial') {
+        document.getElementById('hkBig').style.transform = `translateY(${(1-fin)*45}px)`;
+        document.getElementById('hkBig').style.opacity = fin;
+        s.el.querySelectorAll('.hstk').forEach((st, i) => {
+          const sk = prog(u, 0.3 + i * 0.2, 0.28);
+          st.style.transform = `scale(${sk > 0 ? back(sk) : 0}) rotate(${i%2?2.5:-2.5}deg)`;
+          st.style.opacity = clamp(sk * 4);
+        });
+      } else {
+        const col = eo5(prog(t, s.t1 - 0.35, 0.35));
+        const hc = document.getElementById('hkCenter');
+        hc.style.transform = `scale(${lerp(0.92, 1.05, u/D) * lerp(1, 0.2, col)})`;
+        hc.style.opacity = clamp(u / 0.25) * (1 - col);
+        const hk = CFG.video?.hook || {};
+        if (hk.title2) document.getElementById('hkTitle').innerHTML = u < D * 0.56 ? hk.title : hk.title2;
+        s.el.querySelectorAll('.hcard').forEach((c, i) => {
+          const a = prog(u, 0.1 + i * 0.12, 0.3);
+          const x = lerp(c._x, W/2 - 140, col) + Math.sin(t*1.2+i)*10;
+          const y = lerp(c._y, H/2 - 28, col) + Math.cos(t*1.1+i)*9;
+          c.style.transform = `translate(${x}px, ${y}px) scale(${(a > 0 ? back(a) : 0) * lerp(1, 0.15, col)})`;
+          c.style.opacity = clamp(a * 3) * (1 - col);
+        });
+      }
+    } else if (s.kind === 'slide') {
+      activeCap = { idx: s.idxLbl, cap: s.cap, p: clamp(u / D), a: fin * (1 - fout) };
+      if (STYLE === 'kinetic-editorial') {
+        const pc = s.el.querySelector('.p-copy'), ps = s.el.querySelector('.p-shot');
+        pc.style.transform = `translateY(${(1-fin)*65}px)`; pc.style.opacity = fin;
+        const k2 = eo5(prog(u, 0.08, 0.42));
+        ps.style.transform = `translateY(${(1-k2)*85}px)`; ps.style.opacity = k2;
+        const img = ps.querySelector('img');
+        if (img) img.style.transform = `scale(${lerp(1.02, 1.18, eio(u/D))}) translate(${lerp(2,-3,eio(u/D))}%, ${lerp(1,-2,eio(u/D))}%)`;
+      } else {
+        const dir = s.idx % 2 === 0 ? 1 : -1;
+        const win = s.el.querySelector('.pwin');
+        win.style.transform = `translate(${(1-fin)*dir*160 - fout*dir*140}px, ${(1-fin)*26}px) rotateX(${lerp(4,-1,eio(u/D))}deg) rotateY(${lerp(dir*-8,dir*4,eio(u/D))}deg) scale(${lerp(0.92,1.0,fin)})`;
+        win.style.opacity = fin * (1 - fout);
+        const img = win.querySelector('img');
+        if (img) img.style.transform = `scale(${lerp(1.02, 1.22, eio(u/D))}) translate(${lerp(3*dir, -4*dir, eio(u/D))}%, ${lerp(2, -2, eio(u/D))}%)`;
+      }
+      if (s.sl.type === 'terminal') {
+        const lines = s.sl.lines || [];
+        const shown = Math.min(lines.length, Math.floor((u / (D * 0.84)) * lines.length) + 1);
+        s.el.querySelector('.term-pre').innerHTML = lines.slice(0, shown).join('\n');
+      }
+    } else if (s.kind === 'finale') {
+      if (STYLE === 'kinetic-editorial') {
+        const words = s.fin.flashWords || ['FAST', 'CLEAN', 'SIMPLE', CFG.brand?.name || 'GO'];
+        const pal = [['#2563eb','#fff'],['#f59e0b','#111'],['#e53e30','#fff'],['#111','#f5f1e8']];
+        const fi = Math.min(words.length - 1, Math.floor((u / D) * words.length));
+        const st = document.getElementById('flStage'), fw = document.getElementById('flWord');
+        st.style.background = pal[fi % pal.length][0]; fw.style.color = pal[fi % pal.length][1];
+        fw.textContent = words[fi];
+        const lu = (u / D) * words.length - fi;
+        fw.style.transform = `scale(${lerp(0.84, 1.04, eo5(clamp(lu * 2.2)))})`;
+      } else {
+        const sb = document.getElementById('stmtBox');
+        sb.style.transform = `scale(${lerp(0.88, 1.06, eio(u/D))})`;
+        sb.style.opacity = fin * (1 - fout);
+      }
+    } else if (s.kind === 'end') {
+      const eb = document.getElementById('endBox');
+      eb.style.transform = `scale(${lerp(0.92, 1.01, eo(u/D))})`;
+      eb.style.opacity = eo(prog(u, 0, 0.45));
+    }
+  }
+
+  // Update caption HUD/Pill
+  pill.style.display = 'none'; hud.style.display = 'none';
+  if (activeCap && activeCap.cap) {
+    if (STYLE === 'pastel-island') {
+      pill.style.display = 'flex';
+      document.getElementById('pillTx').innerHTML = activeCap.cap;
+      pill.style.transform = `translateX(-50%) scale(${lerp(0.9, 1, activeCap.a)})`;
+      pill.style.opacity = activeCap.a;
+    } else if (STYLE === 'dark-cinema' && activeCap.idx) {
+      hud.style.display = 'flex';
+      document.getElementById('hIdx').textContent = activeCap.idx;
+      document.getElementById('hTtl').innerHTML = activeCap.cap;
+      document.getElementById('hProg').style.width = ((activeCap.p || 0) * 100).toFixed(1) + '%';
+      hud.style.opacity = activeCap.a;
+      hud.style.transform = `translateY(${(1 - activeCap.a) * 16}px)`;
+    }
+  }
+  return true;
+};
+</script>
+</body>
+</html>

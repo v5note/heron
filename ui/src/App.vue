@@ -36,12 +36,12 @@ interface NavItem {
 const workbenchItems = computed<NavItem[]>(() => [
   { to: "/", key: "overview", icon: "overview" },
   { to: "/library", key: "library", icon: "library", count: store.skills.length },
-  { to: "/sources", key: "sources", icon: "download" },
+  { to: "/discover", key: "discover", icon: "discover", count: store.unmanaged.length, tone: "warn" },
   { to: "/favorites", key: "favorites", icon: "star", count: store.favorites.length },
 ]);
 
 const maintainItems = computed<NavItem[]>(() => [
-  { to: "/discover", key: "discover", icon: "discover", count: store.unmanaged.length, tone: "warn" },
+  { to: "/sources", key: "sources", icon: "market" },
   { to: "/upgrades", key: "upgrades", icon: "upgrades", count: store.upgradable.length, tone: "warn" },
   {
     to: "/doctor",
@@ -385,10 +385,25 @@ async function winClose() {
           :class="{ 'is-active': route.path === item.to }"
           @click="go(item.to)"
         >
-          <AppIcon :name="item.icon" :size="15" class="rail-icon" />
+          <AppIcon
+            :name="item.icon"
+            :size="15"
+            class="rail-icon"
+            :class="{ 'is-warn': item.to === '/discover' && (item.count ?? 0) > 0 }"
+          />
           <span>{{ t(`nav.${item.key}`) }}</span>
           <span
-            v-if="item.count !== undefined && item.count > 0"
+            v-if="item.to === '/discover' && (item.count ?? 0) > 0"
+            class="rail-badge-warn"
+            :class="{ 'count-bump': discoverBump }"
+          >{{ formatBadge(item.count!) }}</span>
+          <span
+            v-else-if="item.to === '/discover'"
+            class="rail-ok-dot"
+            :title="t('nav.dock.healthy')"
+          />
+          <span
+            v-else-if="item.count !== undefined && item.count > 0"
             class="rail-count"
             :class="[item.tone]"
           >{{ item.count }}</span>
@@ -406,11 +421,12 @@ async function winClose() {
           <span class="agent-nav-name">{{ ag.display_name }}</span>
           <span v-if="agentUnmanagedCount(ag.id) > 0" class="agent-warn-dot" :title="t('graph.legendUnmanaged')" />
         </button>
-        <button type="button" class="rail-add-agent" @click="store.customAgentModalOpen = true">
-          <AppIcon name="plus" :size="13" class="rail-icon" />
-          <span>{{ t("shell.addCustomAgent") }}</span>
-        </button>
       </nav>
+
+      <button type="button" class="rail-add-agent" @click="store.customAgentModalOpen = true">
+        <AppIcon name="plus" :size="13" class="rail-icon" />
+        <span>{{ t("shell.addCustomAgent") }}</span>
+      </button>
 
       <div class="rail-bottom">
         <div class="rail-maint-dock" role="navigation" :aria-label="t('nav.group.maintain')">
@@ -427,7 +443,7 @@ async function winClose() {
             <span
               v-if="item.count !== undefined && item.count > 0"
               class="rail-maint-badge"
-              :class="[item.tone, { 'count-bump': item.to === '/discover' && discoverBump }]"
+              :class="[item.tone]"
             >{{ formatBadge(item.count) }}</span>
             <span v-else-if="item.to === '/doctor' && doctorHealthy" class="rail-maint-ok" />
             <AppIcon :name="item.icon" :size="15" class="rail-icon" />
@@ -651,6 +667,7 @@ async function winClose() {
 .rail-scroll { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 1px; padding-right: 4px; margin-right: 2px; }
 .rail-group { font-size: 12px; font-weight: 600; color: var(--dim); padding: 14px 8px 6px; }
 .rail-icon { flex: none; stroke: currentColor; fill: none; stroke-width: 1.6; }
+.rail-icon.is-warn { color: var(--warn-fill, var(--warn)); }
 .rail-item { display: flex; align-items: center; gap: 9px; height: 30px; padding: 0 8px; border-radius: 6px; font-size: 12.5px; color: var(--dim); position: relative; text-align: left; }
 .rail-item:hover { background: var(--raised); color: var(--text); }
 .rail-item.is-active { background: var(--raised); color: var(--text); font-weight: 600; box-shadow: 0 0 0 0.5px var(--line); }
@@ -661,14 +678,38 @@ async function winClose() {
 .agent-nav-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .agent-warn-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--warn-fill); flex: none; margin-left: auto; }
 .rail-add-agent {
-  display: flex; align-items: center; gap: 7px; height: 28px; padding: 0 8px; margin-top: 2px;
+  flex: none;
+  display: flex; align-items: center; gap: 7px; height: 28px; padding: 0 8px; margin: 6px 0 8px;
   border-radius: 6px; font-size: 12px; font-weight: 500; color: var(--accent); text-align: left;
+  transition: background 140ms var(--ease);
 }
 .rail-add-agent:hover { background: var(--accent-weak); }
 .view-flush { padding: 0 !important; overflow: hidden !important; display: flex; flex-direction: column; }
 .rail-count { margin-left: auto; font-family: var(--font-mono); font-size: 11.5px; color: var(--dim); min-width: 16px; text-align: right; }
 .rail-count.warn { color: var(--warn); }
 .rail-count.bad { color: var(--bad); }
+.rail-badge-warn {
+  margin-left: auto;
+  min-width: 18px;
+  height: 17px;
+  padding: 0 5px;
+  border-radius: 99px;
+  background: var(--warn-fill, var(--warn));
+  color: #ffffff;
+  font-size: 10.5px;
+  line-height: 17px;
+  font-weight: 600;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.rail-ok-dot {
+  margin-left: auto;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--good-fill, var(--good));
+  flex: none;
+}
 /* Pinned Bottom Maintenance Utility Dock & Status Bar */
 .rail-bottom {
   flex: none;

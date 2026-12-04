@@ -1,0 +1,126 @@
+{
+  "slug": "heron",
+  "brand": {
+    "name": "Heron",
+    "cnName": "苍鹭",
+    "version": "v0.2.0",
+    "tagline": "Agent Skill 的单一真实源",
+    "badge": "免费开源 · MIT",
+    "url": "github.com/v5note/heron",
+    "platforms": "macOS · Windows · Linux · Rust + Tauri 2",
+    "logo": "../../../website/assets/heron-icon.png"
+  },
+  "cover": {
+    "titleLandscape": "Agent Skill <span class=\"hl\">一份</span>就够了",
+    "titlePortrait": "Agent Skill<br /><span class=\"hl\">一份</span>就够了",
+    "subtitle": "13 款 AI 客户端统一收拢 · 关系星图一键分发",
+    "tags": [
+      { "text": "Claude / Cursor / Codex", "color": "#10b981" },
+      { "text": "三方合并升级不丢改动", "color": "#3b82f6" },
+      { "text": "6 大市场直搜直装", "color": "#f59e0b" }
+    ],
+    "chipHtml": "✦ <k>关系星图</k> · 谁在用哪个 Skill 一眼看清",
+    "mainShot": "../../../images/关系星图-浅色.png",
+    "subShot": "../../../images/关系星图-深色.png"
+  },
+  "video": {
+    "style": "dark-cinema",
+    "duration": 24,
+    "bgm": "synthwave",
+    "hook": {
+      "kicker": "MULTI-AGENT SKILL CHAOS",
+      "title": "Agent Skill<br><span style=\"color:#f87171\">散落 6 个隐藏目录</span>",
+      "title2": "改了一处提示词<br><span style=\"color:#f87171\">其余副本全部过时</span>",
+      "titleEditorial": "别再手动复制<br><span style=\"background:#111;color:#f5f1e8;padding:0 26px 8px;border-radius:14px\">SKILL.md</span> <span style=\"color:#e53e30\">× 6</span>",
+      "caption": "Agent Skill 散落各处，<k>一份又一份</k>",
+      "items": [
+        { "label": "~/.claude/skills", "tag": "DRIFT" },
+        { "label": "~/.cursor/skills", "tag": "DRIFT" },
+        { "label": "~/.codex/skills", "tag": "DRIFT" },
+        { "label": "~/.trae/skills", "tag": "DRIFT" },
+        { "label": "~/.agents/skills", "tag": "DRIFT" },
+        { "label": "./.github/skills", "tag": "DRIFT" }
+      ]
+    },
+    "slides": [
+      {
+        "type": "screenshot",
+        "image": "../../../images/收拢-浅色1.png",
+        "eyebrow": "STEP 01 · ADOPT",
+        "bigNum": "01",
+        "title": "先备份再去重<br>只留一份真实源",
+        "sub": "dry-run 完整预览变更，原位换成受管链接，绝不静默覆盖。",
+        "caption": "一键收拢 · <k>Blake3 去重</k> · 单一真实源",
+        "color": "cobalt"
+      },
+      {
+        "type": "screenshot",
+        "image": "../../../images/关系星图-深色.png",
+        "eyebrow": "RELATIONSHIP GRAPH",
+        "bigNum": "13+",
+        "title": "关系星图<br>映射一眼看清",
+        "sub": "内置 13 款 AI 客户端动态感知，支持自定义 Agent 与逐项开关。",
+        "caption": "关系星图 · <k>13 款 AI 客户端</k> 一眼看清",
+        "color": "ink"
+      },
+      {
+        "type": "screenshot",
+        "image": "../../../images/公共库-深色.png",
+        "eyebrow": "4 PROJECTION MODES",
+        "bigNum": "04",
+        "title": "公共库资产<br>按需单向投影",
+        "sub": "symlink / junction / pointer / copy 跨平台自动适配。",
+        "caption": "公共库 · 一份真实源，<k>按需精准分发</k>",
+        "color": "marigold",
+        "pills": ["symlink", "junction", "pointer", "copy"]
+      },
+      {
+        "type": "screenshot",
+        "image": "../../../images/搜索-浅色.png",
+        "eyebrow": "INSTANT PALETTE",
+        "bigNum": "⌘K",
+        "title": "全局秒搜<br>随手直达",
+        "sub": "已纳管公共库与磁盘待收拢目录，敲下关键词瞬间定位。",
+        "caption": "<k>⌘K</k> 全局秒搜 · Skill 随手找",
+        "color": "vermilion"
+      },
+      {
+        "type": "screenshot",
+        "image": "../../../images/发现与安装-浅色.png",
+        "eyebrow": "6 BUILT-IN MARKETS",
+        "bigNum": "06",
+        "title": "6 大内置市场<br>收藏一键分发",
+        "sub": "统一检索 skills.sh、ClawHub、ModelScope 等生态市场。",
+        "caption": "<k>6 大内置市场</k> · 收藏一键分发",
+        "color": "cobalt",
+        "pills": ["skills.sh", "ClawHub", "ModelScope"]
+      },
+      {
+        "type": "terminal",
+        "termTitle": "heron — 3-way merge & lockfile",
+        "eyebrow": "PER-SKILL GIT",
+        "bigNum": "3×",
+        "title": "三方合并升级<br>团队一行复现",
+        "sub": "git merge-tree 保留本地提示词定制；heron.lock 无绝对路径同步。",
+        "caption": "三方合并升级 · <k>本地改动绝不丢失</k>",
+        "color": "ink",
+        "lines": [
+          "<span class=\"m\"># 检查上游更新并三方合并</span>",
+          "<span class=\"g\">$</span> heron outdated",
+          "  code-review  v1.2 → v1.3  <span class=\"y\">可升级</span>",
+          "<span class=\"g\">$</span> heron upgrade code-review",
+          "  <span class=\"g\">✓</span> 自动合并完成 · 保留 3 处本地改动",
+          "",
+          "<span class=\"m\"># 团队锁文件一行复现</span>",
+          "<span class=\"g\">$</span> heron lock export",
+          "<span class=\"g\">$</span> heron lock apply --file heron.lock",
+          "  <span class=\"g\">✓</span> 12 个 Skill 环境已就绪"
+        ]
+      }
+    ],
+    "finale": {
+      "statement": "Agent Skill<br><span style=\"color:#52e0a1\">只留一份，就够了</span>",
+      "flashWords": ["收拢", "分发", "升级", "只留一份，就够了"]
+    }
+  }
+}

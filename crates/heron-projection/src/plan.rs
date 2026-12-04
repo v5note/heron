@@ -116,17 +116,28 @@ pub fn plan_projection(req: &ProjectionRequest) -> Result<ProjectPlan> {
     } else if req.mode.is_link() {
         // Wanted: a link.
         if info.kind.is_link() {
-            match &info.target {
-                Some(existing) if same_dir(existing, &req.source) => PlanAction::AlreadyPresent,
-                _ if req.already_managed => PlanAction::ReplaceLink {
+            let points_to_source = info
+                .target
+                .as_deref()
+                .is_some_and(|existing| same_dir(existing, &req.source))
+                || req
+                    .dest
+                    .canonicalize()
+                    .ok()
+                    .is_some_and(|resolved| same_dir(&resolved, &req.source));
+            if points_to_source {
+                PlanAction::AlreadyPresent
+            } else if req.already_managed {
+                PlanAction::ReplaceLink {
                     path: req.dest.clone(),
                     target: req.source.clone(),
                     mode: req.mode,
-                },
-                _ => PlanAction::Blocked {
+                }
+            } else {
+                PlanAction::Blocked {
                     path: req.dest.clone(),
                     reason: BlockedReason::ForeignLink,
-                },
+                }
             }
         } else if req.already_managed {
             // A managed copy being converted into a link.
@@ -215,7 +226,13 @@ fn blocked(dest: &Path, reason: BlockedReason, code: &'static str) -> ProjectPla
 }
 
 fn same_dir(a: &Path, b: &Path) -> bool {
-    heron_platform::paths::same_path_ci(a, b)
+    if heron_platform::paths::same_path_ci(a, b) {
+        return true;
+    }
+    match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+        (Ok(ca), Ok(cb)) => heron_platform::paths::same_path_ci(&ca, &cb),
+        _ => false,
+    }
 }
 
 fn current_hash(path: &Path) -> Option<Hash> {

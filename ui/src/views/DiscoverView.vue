@@ -6,12 +6,14 @@ import { useI18n } from "vue-i18n";
 import { useRoute } from "vue-router";
 import AppIcon from "../components/AppIcon.vue";
 import AppOverlay from "../components/AppOverlay.vue";
+import DetectedPreviewModal from "../components/DetectedPreviewModal.vue";
 import FloatBar from "../components/FloatBar.vue";
 import PageHeader from "../components/PageHeader.vue";
 import { clientColor, clientIcon } from "../utils/clients";
+import { displayPath } from "../utils/paths";
 import { routeSearchSeed } from "../utils/routeQuery";
 import type { AdoptPlan, DetectedMeta, DetectedRow } from "../api/types";
-import { useAppStore } from "../stores/app";
+import { useAppStore, type ProjectionMode } from "../stores/app";
 
 const store = useAppStore();
 const { t, te } = useI18n();
@@ -32,13 +34,89 @@ const dialog = ref(false);
 const preview = ref<AdoptPlan[] | null>(null);
 const busy = ref(false);
 const query = ref("");
+const view = ref<"grid" | "list">(localStorage.getItem("heron.discoverView") === "list" ? "list" : "grid");
+function setView(v: "grid" | "list") {
+  view.value = v;
+  localStorage.setItem("heron.discoverView", v);
+}
+
+const skillPreviewOpen = ref(false);
+const skillPreviewPath = ref<string | null>(null);
+const skillPreviewTitle = ref("");
+function openSkillPreview(row: DetectedRow) {
+  skillPreviewPath.value = row.path;
+  skillPreviewTitle.value = nameOf(row);
+  skillPreviewOpen.value = true;
+}
+
+const deleteTarget = ref<DetectedRow | null>(null);
+const deleting = ref(false);
+function askDelete(row: DetectedRow) {
+  deleteTarget.value = row;
+}
+function closeDeleteDialog() {
+  if (!deleting.value) deleteTarget.value = null;
+}
+async function confirmDelete() {
+  const target = deleteTarget.value;
+  if (!target || deleting.value) return;
+  deleting.value = true;
+  try {
+    const out = await store.removeDetectedSafe(target.path);
+    if (out) {
+      selected.value = selected.value.filter((p) => p !== target.path);
+      deleteTarget.value = null;
+    }
+  } finally {
+    deleting.value = false;
+  }
+}
 /** `"all"`, one of the common client ids below, or `"other"` for ids the app does not know. */
 const clientFilter = ref("all");
+const entryFilter = ref<"all" | DetectedMeta["entryKind"]>("all");
 const filterOpen = ref(false);
 const filterBox = ref<HTMLElement | null>(null);
 /** Frontmatter name/description per path. Display only: the card falls back when it is missing. */
 const meta = ref<Record<string, DetectedMeta>>({});
+const metaLoading = ref(false);
 let metaRequest = 0;
+
+const isDiscoverLoading = computed(
+  () =>
+    store.booting ||
+    store.detectedLoading ||
+    store.agentUnmanagedLoading ||
+    metaLoading.value,
+);
+
+const isInitialLoading = computed(
+  () =>
+    rows.value.length === 0 &&
+    (store.booting ||
+      store.detectedLoading ||
+      store.agentUnmanagedLoading ||
+      !store.detectedLoaded ||
+      !store.agentUnmanagedLoaded),
+);
+
+const loadPercent = computed(() => {
+  let pct = 14;
+  if (store.detectedLoaded && !store.detectedLoading) pct += 40;
+  else if (!store.booting) pct += 16;
+  if (store.agentUnmanagedLoaded && !store.agentUnmanagedLoading) pct += 32;
+  if (!metaLoading.value) pct += 14;
+  return Math.min(96, Math.max(14, pct));
+});
+
+const loadStepLabel = computed(() => {
+  if (store.booting || store.detectedLoading || !store.detectedLoaded) {
+    return t("discover.loadingStepDetected");
+  }
+  if (store.agentUnmanagedLoading || !store.agentUnmanagedLoaded) {
+    return t("discover.loadingStepLinks");
+  }
+  return t("discover.loadingStepMeta");
+});
 
 // A page visit must not re-walk the whole disk: load the index (which every page shares) once, and
 // leave the rescan to the explicit "扫描本机" action in the toolbar.
@@ -47,16 +125,148 @@ onMounted(() => {
   // A global-search jump lands here with ?q=<name>; narrow the table to it immediately.
   const seeded = routeSearchSeed(route);
   if (seeded) query.value = seeded;
-  if (!store.ready) void store.init();
-  else void store.loadDetected();
+  if (!store.ready) {
+    void store.init();
+    // Start probing unmanaged Agent symlinks/broken links immediately in parallel with init.
+    void store.loadAgentUnmanaged();
+  } else {
+    void store.loadDetected();
+    void store.loadAgentUnmanaged();
+  }
 });
 
 function closeFilterOnOutside(event: MouseEvent) {
   if (filterBox.value && !filterBox.value.contains(event.target as Node)) filterOpen.value = false;
 }
 
-const rows = computed(() => store.unmanaged);
+function joinSkillMd(dir: string): string {
+  return `${dir.replace(/[\\/]+$/, "")}/SKILL.md`;
+}
+
+const foreignByPath = computed(() =>
+  Object.fromEntries(
+    store.agentUnmanaged
+      .filter((u) => u.entryKind === "foreign_link")
+      .map((u) => [joinSkillMd(u.path), u]),
+  ),
+);
+
+const foreignLinkRows = computed<DetectedRow[]>(() => {
+  const existing = new Set(store.unmanaged.map((r) => fullAddressOf(r)));
+  return store.agentUnmanaged
+    .filter((u) => u.entryKind === "foreign_link" && !existing.has(u.path))
+    .map((u) => ({
+      path: joinSkillMd(u.path),
+      kind: "skill",
+      client_id: u.clientId,
+      scope: "global",
+      observed_slug: u.name,
+      frontmatter_ok: null,
+      adopt_state: "candidate",
+      first_seen_at: 0,
+      last_seen_at: 0,
+    }));
+});
+
+const brokenByPath = computed(() =>
+  Object.fromEntries(
+    store.agentUnmanaged
+      .filter((u) => u.entryKind === "broken_link")
+      .map((u) => [u.path, u]),
+  ),
+);
+
+const brokenRows = computed<DetectedRow[]>(() => {
+  const existing = new Set(store.unmanaged.map((r) => fullAddressOf(r)));
+  return store.agentUnmanaged
+    .filter((u) => u.entryKind === "broken_link" && !existing.has(u.path))
+    .map((u) => ({
+      path: u.path,
+      kind: "skill",
+      client_id: u.clientId,
+      scope: "global",
+      observed_slug: u.name,
+      frontmatter_ok: null,
+      adopt_state: "candidate",
+      first_seen_at: 0,
+      last_seen_at: 0,
+    }));
+});
+
+const rows = computed<DetectedRow[]>(() => [
+  ...store.unmanaged,
+  ...foreignLinkRows.value,
+  ...brokenRows.value,
+]);
 const nested = computed(() => store.nested);
+
+function entryKindOf(row: DetectedRow): DetectedMeta["entryKind"] {
+  if (brokenByPath.value[row.path]) return "broken_link";
+  if (foreignByPath.value[row.path]) return "foreign_link";
+  const m = meta.value[row.path];
+  if (m?.entryKind) return m.entryKind;
+  return row.kind === "legacy-command" ? "file" : "dir";
+}
+
+function linkTargetOf(row: DetectedRow): string | null {
+  return (
+    brokenByPath.value[row.path]?.linkTarget ??
+    foreignByPath.value[row.path]?.linkTarget ??
+    meta.value[row.path]?.linkTarget ??
+    null
+  );
+}
+
+function isBroken(row: DetectedRow): boolean {
+  return entryKindOf(row) === "broken_link";
+}
+
+function isForeignLink(row: DetectedRow): boolean {
+  return entryKindOf(row) === "foreign_link";
+}
+
+async function openRealDir(row: DetectedRow) {
+  const target = linkTargetOf(row);
+  if (!target) return;
+  try {
+    const { api } = await import("../api");
+    await api.openDir(target);
+  } catch (e) {
+    store.fail(e);
+  }
+}
+
+function entryKindLabel(kind: DetectedMeta["entryKind"]): string {
+  switch (kind) {
+    case "foreign_link":
+      return t("graph.tagForeignLink");
+    case "broken_link":
+      return t("graph.tagBrokenLink");
+    case "file":
+      return t("preview.kindFile");
+    default:
+      return t("graph.tagRealDir");
+  }
+}
+
+function entryKindTone(kind: DetectedMeta["entryKind"]): string {
+  if (kind === "broken_link") return "bad";
+  if (kind === "foreign_link" || kind === "dir") return "warn";
+  return "neutral";
+}
+
+function entryKindTitle(row: DetectedRow): string {
+  const kind = entryKindOf(row);
+  const label = entryKindLabel(kind);
+  const target = linkTargetOf(row);
+  return target ? `${label} → ${displayPath(target, store.home)}` : label;
+}
+
+const entryCounts = computed(() => {
+  const counts = { dir: 0, foreign_link: 0, broken_link: 0, file: 0 };
+  for (const r of rows.value) counts[entryKindOf(r)]++;
+  return counts;
+});
 
 /** What the running walk surfaced and nobody has persisted yet: the rows that flow in. */
 const news = computed(() => new Set(store.scan.newPaths));
@@ -69,17 +279,28 @@ function flowIn(path: string): Record<string, string> {
 const visible = computed(() => {
   const needle = query.value.trim().toLowerCase();
   const client = clientFilter.value;
+  const kind = entryFilter.value;
   return rows.value.filter((row) => {
     if (client === "other") {
       if (!row.client_id || COMMON_CLIENTS.value.includes(row.client_id)) return false;
     } else if (client !== "all" && row.client_id !== client) return false;
+    if (kind !== "all" && entryKindOf(row) !== kind) return false;
     if (!needle) return true;
-    return [nameOf(row), descriptionOf(row), row.path, row.observed_slug ?? "", row.client_id ?? ""]
+    return [
+      nameOf(row),
+      descriptionOf(row),
+      row.path,
+      linkTargetOf(row) ?? "",
+      row.observed_slug ?? "",
+      row.client_id ?? "",
+    ]
       .join(" ")
       .toLowerCase()
       .includes(needle);
   });
 });
+
+const selectableVisible = computed(() => visible.value.filter((row) => !isBroken(row)));
 
 // Agent tools that create their own directory to install skills. The dropdown lists the common ones
 // whether or not the scanner produced rows yet; unknown ids are grouped under "other". The backend
@@ -122,7 +343,9 @@ function clientTitle(row: DetectedRow) {
 }
 
 const allSelected = computed(
-  () => visible.value.length > 0 && visible.value.every((row) => selected.value.includes(row.path)),
+  () =>
+    selectableVisible.value.length > 0 &&
+    selectableVisible.value.every((row) => selected.value.includes(row.path)),
 );
 /** Rows the preview expects to take over, and the ones it expects to skip (no slug / already known). */
 const planned = computed(() => (preview.value ?? []).filter((p) => p.slug && p.steps.length > 0));
@@ -131,20 +354,24 @@ const plannedSkips = computed(() => (preview.value ?? []).filter((p) => !p.slug 
 // `detected` only stores the slug, so the cards read name + description straight from the file.
 // Refetch whenever the row set changes (scan, adopt), and drop answers that arrive out of order.
 watch(
-  () => rows.value.map((row) => row.path).join("\n"),
+  () => [...store.unmanaged, ...foreignLinkRows.value].map((row) => row.path).join("\n"),
   async (joined) => {
     const paths = joined ? joined.split("\n") : [];
     const token = ++metaRequest;
     if (!paths.length) {
       meta.value = {};
+      metaLoading.value = false;
       return;
     }
+    metaLoading.value = true;
     try {
       const { api } = await import("../api");
       const list = await api.detectedMeta(paths);
       if (token === metaRequest) meta.value = Object.fromEntries(list.map((m) => [m.path, m]));
     } catch {
       // Presentation data only: the cards still render from the slug and path.
+    } finally {
+      if (token === metaRequest) metaLoading.value = false;
     }
   },
   { immediate: true },
@@ -163,7 +390,11 @@ function nameOf(row: DetectedRow) {
 }
 
 function descriptionOf(row: DetectedRow) {
-  return meta.value[row.path]?.description?.trim() || "";
+  const desc = meta.value[row.path]?.description?.trim();
+  if (desc) return desc;
+  const target = linkTargetOf(row);
+  if (target) return `→ ${displayPath(target, store.home)}`;
+  return "";
 }
 
 /** First letter or character of the name: the generated mark for the card. */
@@ -224,22 +455,35 @@ async function writeClipboard(text: string) {
   }
 }
 
-function toggle(path: string) {
+function toggle(row: DetectedRow) {
+  if (isBroken(row)) {
+    openSkillPreview(row);
+    return;
+  }
+  const path = row.path;
   selected.value = selected.value.includes(path)
     ? selected.value.filter((p) => p !== path)
     : [...selected.value, path];
 }
 
 function toggleAll() {
-  const shown = visible.value.map((row) => row.path);
+  const shown = selectableVisible.value.map((row) => row.path);
   selected.value = allSelected.value
     ? selected.value.filter((p) => !shown.includes(p))
     : [...new Set([...selected.value, ...shown])];
 }
 
-/** The placement this entry will actually get: the user's choice, or the plan's suggestion. */
+const previewTargetPaths = ref<string[] | null>(null);
+const previewPlacementOverride = ref<"replace" | null>(null);
+
+/** The placement this entry will actually get: explicit override, user's choice, or plan default. */
 function howOf(item: AdoptPlan): "replace" | "liveBind" | "keepOriginal" {
-  return placement.value === "auto" ? item.suggested : placement.value;
+  if (previewPlacementOverride.value) return previewPlacementOverride.value;
+  if (placement.value === "auto") {
+    // Foreign symlinks default to adopting the real directory and repointing the symlink to the store.
+    return foreignTarget(item) ? "replace" : item.suggested;
+  }
+  return placement.value;
 }
 
 function howLabel(item: AdoptPlan): string {
@@ -262,6 +506,8 @@ function destOf(item: AdoptPlan): string {
 
 async function openPreview() {
   if (!selected.value.length) return;
+  previewTargetPaths.value = null;
+  previewPlacementOverride.value = null;
   busy.value = true;
   try {
     const { api } = await import("../api");
@@ -274,20 +520,136 @@ async function openPreview() {
   }
 }
 
+async function openForeignAdoptPreview(row: DetectedRow) {
+  if (busy.value) return;
+  previewTargetPaths.value = [row.path];
+  previewPlacementOverride.value = "replace";
+  busy.value = true;
+  try {
+    const { api } = await import("../api");
+    preview.value = await api.adopt<AdoptPlan[]>([row.path], true, false, "replace");
+    dialog.value = true;
+  } catch (e) {
+    previewTargetPaths.value = null;
+    previewPlacementOverride.value = null;
+    store.fail(e);
+  } finally {
+    busy.value = false;
+  }
+}
+
 /** The preview dialog stays up while this runs: closing it early hides what actually happened. */
 const adopting = ref(false);
 
 /** Esc, the scrim, the X and 取消 all go through here; a running adopt must not be dismissed. */
 function closeDialog() {
-  if (!adopting.value) dialog.value = false;
+  if (!adopting.value) {
+    dialog.value = false;
+    previewTargetPaths.value = null;
+    previewPlacementOverride.value = null;
+  }
+}
+
+/**
+ * Standalone external skills (neither in any Agent's skills dir nor in a project's skills dir)
+ * can be live-bound and projected directly to chosen Agents without moving their original folder.
+ */
+function isStandaloneExternal(row: DetectedRow): boolean {
+  if (row.kind !== "skill" || row.scope === "project") return false;
+  return !row.client_id || row.client_id === "custom" || !COMMON_CLIENTS.value.includes(row.client_id);
+}
+
+const selectedExternalRows = computed(() =>
+  rows.value.filter((row) => selected.value.includes(row.path) && isStandaloneExternal(row)),
+);
+
+const projectModalOpen = ref(false);
+const projectModalRows = ref<DetectedRow[]>([]);
+const projectTargetIds = ref<string[]>([]);
+const projectMode = ref<ProjectionMode>(store.projectionMode);
+const projecting = ref(false);
+
+const liveTargets = computed(() =>
+  store.targets.filter((target) => target.scope === "global" && store.isLiveTarget(target)),
+);
+
+const allProjectTargetsSelected = computed(
+  () =>
+    liveTargets.value.length > 0 &&
+    liveTargets.value.every((target) => projectTargetIds.value.includes(target.id)),
+);
+const someProjectTargetsSelected = computed(
+  () =>
+    !allProjectTargetsSelected.value &&
+    liveTargets.value.some((target) => projectTargetIds.value.includes(target.id)),
+);
+
+function toggleAllProjectTargets() {
+  if (allProjectTargetsSelected.value) {
+    projectTargetIds.value = [];
+  } else {
+    projectTargetIds.value = liveTargets.value.map((target) => target.id);
+  }
+}
+
+function toggleProjectTarget(id: string) {
+  projectTargetIds.value = projectTargetIds.value.includes(id)
+    ? projectTargetIds.value.filter((x) => x !== id)
+    : [...projectTargetIds.value, id];
+}
+
+function openProjectModal(targets: DetectedRow[]) {
+  if (!targets.length) return;
+  projectModalRows.value = targets;
+  projectMode.value = store.projectionMode;
+  const detectedIds = liveTargets.value
+    .filter((tgt) => store.clientById[tgt.kind]?.detected === 1)
+    .map((tgt) => tgt.id);
+  projectTargetIds.value = detectedIds.length
+    ? detectedIds
+    : liveTargets.value.slice(0, 3).map((tgt) => tgt.id);
+  projectModalOpen.value = true;
+}
+
+function closeProjectModal() {
+  if (!projecting.value) projectModalOpen.value = false;
+}
+
+async function confirmProjectToAgents() {
+  if (projecting.value || !projectModalRows.value.length || !projectTargetIds.value.length) return;
+  projecting.value = true;
+  const paths = projectModalRows.value.map((r) => r.path);
+  try {
+    const result = await store.liveBindAndProject(paths, projectTargetIds.value, projectMode.value);
+    if (result.errors.length) {
+      store.toast(
+        "warn",
+        t("discover.projectFailedToast", { n: result.errors.length, detail: result.errors.join(" · ") }),
+      );
+    }
+    if (result.projected > 0) {
+      store.toast(
+        "ok",
+        t("discover.projectDoneToast", { skills: result.adopted.length, n: result.projected }),
+      );
+    }
+    selected.value = selected.value.filter((p) => !paths.includes(p));
+    projectModalOpen.value = false;
+  } finally {
+    projecting.value = false;
+  }
 }
 
 async function adopt() {
   if (adopting.value) return;
-  const paths = [...selected.value];
+  const paths = previewTargetPaths.value ? [...previewTargetPaths.value] : [...selected.value];
+  const hasForeignInBatch = (preview.value ?? []).some((p) => Boolean(foreignTarget(p)));
+  const effectivePlacement =
+    previewPlacementOverride.value ??
+    (placement.value === "auto" && hasForeignInBatch ? "replace" : placement.value);
   adopting.value = true;
   try {
-    const result = await store.adopt(paths, placement.value);
+    const result = await store.adopt(paths, effectivePlacement);
     // "It did nothing" is usually one of these: every path failed (e.g. no permission on the
     // original) or the rows were gone before the command ran. Say which, don't fail silently.
     if (result.errors.length) {
@@ -297,8 +659,16 @@ async function adopt() {
     }
     // Adopted rows disappear from the list on refresh. Keep only the ones that failed, so they
     // stay ticked and can be retried without hunting for them again.
-    selected.value = paths.filter((path) => result.errors.some((e) => e.startsWith(path)));
+    if (previewTargetPaths.value) {
+      selected.value = selected.value.filter(
+        (p) => !paths.includes(p) || result.errors.some((e) => e.startsWith(p)),
+      );
+    } else {
+      selected.value = paths.filter((path) => result.errors.some((e) => e.startsWith(path)));
+    }
     preview.value = null;
+    previewTargetPaths.value = null;
+    previewPlacementOverride.value = null;
     dialog.value = false;
   } finally {
     adopting.value = false;
@@ -307,7 +677,10 @@ async function adopt() {
 </script>
 
 <template>
-  <section>
+  <section class="discover-page">
+    <div v-if="isDiscoverLoading" class="discover-load-bar" aria-hidden="true">
+      <div class="discover-load-fill" :style="{ width: loadPercent + '%' }" />
+    </div>
     <PageHeader :title="t('discover.title')" :lead="t('discover.subtitle')">
       <template #actions>
         <label class="placement-select">
@@ -327,11 +700,20 @@ async function adopt() {
         </button>
         <span class="list-count">
           {{
-            query.trim() || clientFilter !== "all"
+            query.trim() || clientFilter !== "all" || entryFilter !== "all"
               ? t("discover.rowsFiltered", { n: visible.length, total: rows.length })
               : t("discover.rows", { n: rows.length })
           }}
         </span>
+        <button
+          v-if="selectedExternalRows.length"
+          type="button"
+          class="btn tint"
+          :disabled="busy || projecting"
+          @click="openProjectModal(selectedExternalRows)"
+        >
+          {{ t("discover.projectToAgents") }} ({{ selectedExternalRows.length }})
+        </button>
         <button class="btn primary" :disabled="!selected.length || busy" @click="openPreview">
           <AppIcon name="plus" :size="14" />{{ busy ? t("discover.collecting") : t("discover.adoptSelected") }} ({{ selected.length }})
         </button>
@@ -390,26 +772,70 @@ async function adopt() {
         </span>
         {{ t("discover.selectAll") }}
       </button>
+      <div
+        v-if="entryCounts.foreign_link > 0 || entryCounts.broken_link > 0"
+        class="seg-control entry-filter-seg"
+      >
+        <button type="button" :class="{ active: entryFilter === 'all' }" @click="entryFilter = 'all'">
+          {{ t("discover.allClients") }} ({{ rows.length }})
+        </button>
+        <button
+          v-if="entryCounts.dir > 0"
+          type="button"
+          :class="{ active: entryFilter === 'dir' }"
+          @click="entryFilter = 'dir'"
+        >
+          {{ t("graph.tagRealDir") }} ({{ entryCounts.dir }})
+        </button>
+        <button
+          v-if="entryCounts.foreign_link > 0"
+          type="button"
+          :class="{ active: entryFilter === 'foreign_link' }"
+          @click="entryFilter = 'foreign_link'"
+        >
+          {{ t("graph.tagForeignLink") }} ({{ entryCounts.foreign_link }})
+        </button>
+        <button
+          v-if="entryCounts.broken_link > 0"
+          type="button"
+          :class="{ active: entryFilter === 'broken_link' }"
+          @click="entryFilter = 'broken_link'"
+        >
+          {{ t("graph.tagBrokenLink") }} ({{ entryCounts.broken_link }})
+        </button>
+      </div>
       <span class="spacer" />
       <button v-if="selected.length" type="button" class="btn ghost sm" @click="selected = []">
         {{ t("discover.clearSelection") }}
       </button>
+      <div class="seg-control">
+        <button type="button" :class="{ active: view === 'grid' }" @click="setView('grid')">
+          {{ t("library.viewGrid") }}
+        </button>
+        <button type="button" :class="{ active: view === 'list' }" @click="setView('list')">
+          {{ t("library.viewList") }}
+        </button>
+      </div>
     </div>
 
-    <div v-if="visible.length" class="grid">
+    <div v-if="visible.length && view === 'grid'" class="grid">
       <article
         v-for="row in visible"
         :key="row.path"
         class="skill-card"
-        :class="{ selected: selected.includes(row.path), 'flow-in': news.has(row.path) }"
+        :class="{
+          selected: selected.includes(row.path),
+          'is-broken': isBroken(row),
+          'flow-in': news.has(row.path),
+        }"
         :style="flowIn(row.path)"
-        role="checkbox"
-        :aria-checked="selected.includes(row.path)"
+        :role="isBroken(row) ? 'article' : 'checkbox'"
+        :aria-checked="isBroken(row) ? undefined : selected.includes(row.path)"
         :aria-label="nameOf(row)"
         tabindex="0"
-        @click="toggle(row.path)"
-        @keydown.space.prevent="toggle(row.path)"
-        @keydown.enter.prevent="toggle(row.path)"
+        @click="toggle(row)"
+        @keydown.space.prevent="toggle(row)"
+        @keydown.enter.prevent="toggle(row)"
       >
         <header class="card-top">
           <span class="glyph" :style="{ '--h': hueOf(nameOf(row)) }" aria-hidden="true">{{ initialOf(nameOf(row)) }}</span>
@@ -421,35 +847,211 @@ async function adopt() {
               </span>
             </div>
             <span class="card-sub">
-              <span class="chip neutral plain">{{ t(`discover.kinds.${row.kind}`) }}</span>
+              <span
+                class="chip plain"
+                :class="entryKindTone(entryKindOf(row))"
+                :title="entryKindTitle(row)"
+              >{{ entryKindLabel(entryKindOf(row)) }}</span>
+              <span v-if="row.kind !== 'skill'" class="chip neutral plain">{{ t(`discover.kinds.${row.kind}`) }}</span>
+              <span v-if="row.frontmatter_ok === false" class="chip warn">{{ t("discover.needsAttention") }}</span>
             </span>
           </div>
-          <span class="tick" :class="{ on: selected.includes(row.path) }" aria-hidden="true" />
+          <span v-if="!isBroken(row)" class="tick" :class="{ on: selected.includes(row.path) }" aria-hidden="true" />
         </header>
         <p class="card-desc" :class="{ none: !descriptionOf(row) }" :title="descriptionOf(row) || undefined">
           {{ descriptionOf(row) || t("discover.noDescription") }}
         </p>
         <footer class="card-foot">
-          <span class="path card-addr" :title="row.path">{{ addressOf(row) }}</span>
-          <span v-if="row.frontmatter_ok === false" class="chip warn">{{ t("discover.needsAttention") }}</span>
-          <button
-            type="button"
-            class="copy-btn"
-            :class="{ copied: copiedPath === row.path }"
-            :title="copiedPath === row.path ? t('discover.copied') : t('discover.copyPath')"
-            :aria-label="copiedPath === row.path ? t('discover.copied') : t('discover.copyPath')"
-            @click.stop.prevent="copyAddress(row)"
-            @keydown.stop
-          >
-            <AppIcon :name="copiedPath === row.path ? 'check' : 'copy'" :size="16" />
-          </button>
+          <div class="card-addr-row">
+            <span class="path card-addr" :title="row.path">{{ addressOf(row) }}</span>
+            <button
+              type="button"
+              class="copy-btn"
+              :class="{ copied: copiedPath === row.path }"
+              :title="copiedPath === row.path ? t('discover.copied') : t('discover.copyPath')"
+              :aria-label="copiedPath === row.path ? t('discover.copied') : t('discover.copyPath')"
+              @click.stop.prevent="copyAddress(row)"
+              @keydown.stop
+            >
+              <AppIcon :name="copiedPath === row.path ? 'check' : 'copy'" :size="15" />
+            </button>
+          </div>
+          <div v-if="isForeignLink(row) && linkTargetOf(row)" class="card-target-row">
+            <span class="path card-target" :title="linkTargetOf(row) ?? undefined">→ {{ displayPath(linkTargetOf(row)!, store.home) }}</span>
+            <button
+              type="button"
+              class="btn sm ghost card-locate-btn"
+              @click.stop.prevent="openRealDir(row)"
+              @keydown.stop
+            >
+              {{ t("discover.openRealDir") }}
+            </button>
+          </div>
+          <div class="card-actions">
+            <button
+              v-if="isForeignLink(row)"
+              type="button"
+              class="btn sm tint card-project-btn"
+              :disabled="busy"
+              @click.stop.prevent="openForeignAdoptPreview(row)"
+              @keydown.stop
+            >
+              {{ t("discover.adoptAndRepoint") }}
+            </button>
+            <button
+              v-else-if="!isBroken(row) && isStandaloneExternal(row)"
+              type="button"
+              class="btn sm tint card-project-btn"
+              @click.stop.prevent="openProjectModal([row])"
+              @keydown.stop
+            >
+              {{ t("discover.projectToAgents") }}
+            </button>
+            <span class="spacer" />
+            <button
+              type="button"
+              class="btn sm"
+              @click.stop.prevent="openSkillPreview(row)"
+              @keydown.stop
+            >
+              {{ t("common.dryRun") }}
+            </button>
+            <button
+              type="button"
+              class="btn sm danger-ghost"
+              @click.stop.prevent="askDelete(row)"
+              @keydown.stop
+            >
+              {{ t("library.remove") }}
+            </button>
+          </div>
         </footer>
       </article>
+    </div>
+
+    <div v-else-if="visible.length && view === 'list'" class="inset-group disc-list">
+      <div
+        v-for="row in visible"
+        :key="row.path"
+        class="inset-row disc-list-row"
+        :class="{
+          selected: selected.includes(row.path),
+          'is-broken': isBroken(row),
+          'flow-in': news.has(row.path),
+        }"
+        :style="flowIn(row.path)"
+        :role="isBroken(row) ? 'listitem' : 'checkbox'"
+        :aria-checked="isBroken(row) ? undefined : selected.includes(row.path)"
+        :aria-label="nameOf(row)"
+        tabindex="0"
+        @click="toggle(row)"
+        @keydown.space.prevent="toggle(row)"
+        @keydown.enter.prevent="toggle(row)"
+      >
+        <span
+          v-if="!isBroken(row)"
+          class="tick list-tick"
+          :class="{ on: selected.includes(row.path) }"
+          aria-hidden="true"
+        />
+        <span v-else class="list-tick-placeholder" aria-hidden="true" />
+        <span class="glyph glyph-sm" :style="{ '--h': hueOf(nameOf(row)) }" aria-hidden="true">{{ initialOf(nameOf(row)) }}</span>
+        <div class="list-main">
+          <div class="list-title-row">
+            <span class="card-name" :title="nameOf(row)">{{ nameOf(row) }}</span>
+            <span v-if="row.client_id" class="src" :style="{ color: clientColor(row.client_id) }" :title="clientTitle(row)" :aria-label="clientTitle(row)">
+              <AppIcon :name="clientIcon(row.client_id)" :size="13" />
+            </span>
+            <span
+              class="chip plain list-chip"
+              :class="entryKindTone(entryKindOf(row))"
+              :title="entryKindTitle(row)"
+            >{{ entryKindLabel(entryKindOf(row)) }}</span>
+            <span v-if="row.kind !== 'skill'" class="chip neutral plain list-chip">{{ t(`discover.kinds.${row.kind}`) }}</span>
+            <span v-if="row.frontmatter_ok === false" class="chip warn list-chip">{{ t("discover.needsAttention") }}</span>
+          </div>
+          <div class="list-meta">
+            <span v-if="row.client_id" class="list-client">{{ clientLabel(row.client_id) }}</span>
+            <span v-if="row.client_id" class="list-sep">·</span>
+            <span class="mono list-path" :title="row.path">{{ addressOf(row) }}</span>
+            <template v-if="isForeignLink(row) && linkTargetOf(row)">
+              <span class="list-sep">→</span>
+              <span class="mono list-path" :title="linkTargetOf(row) ?? undefined">{{ displayPath(linkTargetOf(row)!, store.home) }}</span>
+            </template>
+            <template v-else-if="descriptionOf(row)">
+              <span class="list-sep">·</span>
+              <span class="list-desc" :title="descriptionOf(row)">{{ descriptionOf(row) }}</span>
+            </template>
+          </div>
+        </div>
+        <div class="list-actions">
+          <button
+            v-if="isForeignLink(row) && linkTargetOf(row)"
+            type="button"
+            class="btn sm"
+            @click.stop.prevent="openRealDir(row)"
+            @keydown.stop
+          >
+            {{ t("discover.openRealDir") }}
+          </button>
+          <button
+            v-if="isForeignLink(row)"
+            type="button"
+            class="btn sm tint"
+            :disabled="busy"
+            @click.stop.prevent="openForeignAdoptPreview(row)"
+            @keydown.stop
+          >
+            {{ t("discover.adoptAndRepoint") }}
+          </button>
+          <button
+            v-else-if="!isBroken(row) && isStandaloneExternal(row)"
+            type="button"
+            class="btn sm tint"
+            @click.stop.prevent="openProjectModal([row])"
+            @keydown.stop
+          >
+            {{ t("discover.projectToAgents") }}
+          </button>
+          <button
+            type="button"
+            class="btn sm"
+            @click.stop.prevent="openSkillPreview(row)"
+            @keydown.stop
+          >
+            {{ t("common.dryRun") }}
+          </button>
+          <button
+            type="button"
+            class="btn sm danger-ghost"
+            @click.stop.prevent="askDelete(row)"
+            @keydown.stop
+          >
+            {{ t("library.remove") }}
+          </button>
+        </div>
+      </div>
+    </div>
+    <div v-else-if="isInitialLoading" class="discover-loading-wrap">
+      <div class="discover-loading-card">
+        <AppIcon name="refresh" :size="18" class="spin discover-loading-icon" />
+        <div class="discover-loading-title">{{ t("discover.loadingTitle") }}</div>
+        <div class="discover-loading-track">
+          <div class="discover-loading-fill" :style="{ width: loadPercent + '%' }" />
+        </div>
+        <div class="discover-loading-sub">
+          <span>{{ loadStepLabel }}</span>
+          <span class="mono">{{ loadPercent }}%</span>
+        </div>
+      </div>
     </div>
     <p v-else-if="!rows.length" class="empty">{{ t("common.empty") }}</p>
     <div v-else class="empty no-match">
       <p>{{ query.trim() ? t("discover.noMatch", { q: query.trim() }) : t("common.empty") }}</p>
       <button v-if="query.trim()" class="btn sm" @click="query = ''">{{ t("discover.clearSearch") }}</button>
+      <button v-else-if="entryFilter !== 'all'" class="btn sm" @click="entryFilter = 'all'">
+        {{ t("discover.allClients") }}
+      </button>
       <button v-else-if="clientFilter !== 'all'" class="btn sm" @click="clientFilter = 'all'">
         {{ t("discover.allClients") }}
       </button>
@@ -460,7 +1062,16 @@ async function adopt() {
     </p>
 
     <!-- What the page head carries, kept reachable once it has scrolled away. -->
-    <FloatBar :hidden="dialog">
+    <FloatBar :hidden="dialog || projectModalOpen || skillPreviewOpen || Boolean(deleteTarget)">
+      <button
+        v-if="selectedExternalRows.length"
+        type="button"
+        class="btn tint"
+        :disabled="busy || projecting"
+        @click="openProjectModal(selectedExternalRows)"
+      >
+        {{ t("discover.projectToAgents") }} ({{ selectedExternalRows.length }})
+      </button>
       <button v-if="selected.length" class="btn primary" :disabled="busy" @click="openPreview">
         <AppIcon name="plus" :size="14" />{{ busy ? t("discover.collecting") : t("discover.adoptSelected") }} ({{ selected.length }})
       </button>
@@ -518,6 +1129,9 @@ async function adopt() {
               <p v-if="foreignTarget(item) && howOf(item) === 'liveBind'" class="pv-note">
                 {{ t("discover.liveBindNote", { target: foreignTarget(item) as string }) }}
               </p>
+              <p v-else-if="foreignTarget(item) && howOf(item) === 'replace'" class="pv-note">
+                {{ t("discover.repointNote", { target: displayPath(foreignTarget(item) as string, store.home) }) }}
+              </p>
               <p v-else-if="foreignTarget(item)" class="pv-note warn">
                 {{ t("discover.leaveBehindNote", { target: foreignTarget(item) as string }) }}
               </p>
@@ -551,10 +1165,201 @@ async function adopt() {
         </span>
       </footer>
     </AppOverlay>
+
+    <AppOverlay :open="projectModalOpen" kind="dialog" @close="closeProjectModal">
+      <header class="overlay-head">
+        <div>
+          <h3>{{ t("discover.projectModalTitle") }}</h3>
+          <p>{{ t("discover.projectModalLead") }}</p>
+        </div>
+        <button type="button" class="icon-btn" :disabled="projecting" :aria-label="t('common.close')" @click="closeProjectModal">
+          <AppIcon name="close" :size="15" />
+        </button>
+      </header>
+
+      <div class="overlay-body">
+        <div class="proj-section">
+          <div class="proj-section-head">
+            <span class="proj-label">{{ t("discover.projectModalSkills", { n: projectModalRows.length }) }}</span>
+          </div>
+          <div class="inset-group proj-skill-list">
+            <div v-for="row in projectModalRows" :key="row.path" class="inset-row proj-skill-row">
+              <strong class="proj-skill-name">{{ nameOf(row) }}</strong>
+              <span class="mono proj-skill-path" :title="fullAddressOf(row)">{{ addressOf(row) }}</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="proj-section">
+          <span class="proj-label">{{ t("discover.projectModalMode") }}</span>
+          <div class="seg-control proj-mode-seg">
+            <button
+              type="button"
+              :class="{ active: projectMode === 'symlink' }"
+              :disabled="projecting"
+              @click="projectMode = 'symlink'"
+            >
+              {{ t("graph.modeSymlink") }}
+            </button>
+            <button
+              type="button"
+              :class="{ active: projectMode === 'copy' }"
+              :disabled="projecting"
+              @click="projectMode = 'copy'"
+            >
+              {{ t("graph.modeCopy") }}
+            </button>
+          </div>
+        </div>
+
+        <div class="proj-section">
+          <div class="proj-section-head">
+            <span class="proj-label">{{ t("discover.projectModalTargets") }}</span>
+            <label v-if="liveTargets.length" class="proj-select-all">
+              <span>{{ t("discover.selectAll") }}</span>
+              <input
+                type="checkbox"
+                :checked="allProjectTargetsSelected"
+                :indeterminate="someProjectTargetsSelected"
+                :disabled="projecting"
+                @change="toggleAllProjectTargets"
+              />
+            </label>
+          </div>
+          <div class="inset-group proj-targets-list">
+            <label v-for="target in liveTargets" :key="target.id" class="inset-row proj-target-row">
+              <span class="proj-agent-dot" :style="{ background: clientColor(target.kind) }" />
+              <span class="proj-agent-name">{{ store.clientById[target.kind]?.display_name ?? target.kind }}</span>
+              <span class="mono proj-agent-path">{{ displayPath(target.path, store.home) }}</span>
+              <input
+                type="checkbox"
+                :checked="projectTargetIds.includes(target.id)"
+                :disabled="projecting"
+                @change="toggleProjectTarget(target.id)"
+              />
+            </label>
+          </div>
+        </div>
+      </div>
+
+      <footer class="overlay-foot">
+        <div class="right">
+          <button type="button" class="btn ghost" :disabled="projecting" @click="closeProjectModal">
+            {{ t("common.cancel") }}
+          </button>
+          <button
+            type="button"
+            class="btn accent"
+            :disabled="projecting || !projectTargetIds.length"
+            @click="confirmProjectToAgents"
+          >
+            {{ projecting ? t("discover.projecting") : t("discover.projectConfirm", { n: projectTargetIds.length }) }}
+          </button>
+        </div>
+      </footer>
+    </AppOverlay>
+
+    <DetectedPreviewModal
+      :open="skillPreviewOpen"
+      :path="skillPreviewPath"
+      :title="skillPreviewTitle"
+      @close="skillPreviewOpen = false"
+    />
+
+    <AppOverlay :open="Boolean(deleteTarget)" kind="dialog" @close="closeDeleteDialog">
+      <div class="overlay-head">
+        <div>
+          <h3>{{ t("discover.deleteTitle") }}</h3>
+          <p v-if="deleteTarget">{{ t("discover.deleteLead", { name: nameOf(deleteTarget) }) }}</p>
+        </div>
+        <button type="button" class="icon-btn" :disabled="deleting" :aria-label="t('common.close')" @click="closeDeleteDialog">
+          <AppIcon name="close" :size="15" />
+        </button>
+      </div>
+      <div v-if="deleteTarget" class="overlay-body">
+        <div class="inset-group">
+          <div class="inset-row">
+            <span class="muted">{{ t("preview.dirPath") }}</span>
+            <span class="mono">{{ addressOf(deleteTarget) }}</span>
+          </div>
+        </div>
+        <p class="muted" style="font-size: 12px">{{ t("discover.deleteNote") }}</p>
+      </div>
+      <div class="overlay-foot">
+        <div class="right">
+          <button type="button" class="btn ghost" :disabled="deleting" @click="closeDeleteDialog">
+            {{ t("common.cancel") }}
+          </button>
+          <button type="button" class="btn danger" :disabled="deleting" @click="confirmDelete">
+            {{ deleting ? t("discover.deleting") : t("library.remove") }}
+          </button>
+        </div>
+      </div>
+    </AppOverlay>
   </section>
 </template>
 
 <style scoped>
+.discover-page { position: relative; }
+.discover-load-bar {
+  position: sticky;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2.5px;
+  margin: -4px 0 10px;
+  border-radius: 99px;
+  background: var(--fill-quaternary);
+  overflow: hidden;
+  z-index: 6;
+}
+.discover-load-fill {
+  height: 100%;
+  border-radius: 99px;
+  background: var(--accent);
+  transition: width 220ms var(--ease);
+}
+.discover-loading-wrap {
+  display: grid;
+  place-items: center;
+  padding: 64px 16px;
+}
+.discover-loading-card {
+  width: 280px;
+  padding: 20px 22px;
+  border-radius: var(--radius);
+  background: var(--group-bg);
+  border: 0.5px solid var(--line);
+  box-shadow: var(--popover-shadow);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+.discover-loading-icon { color: var(--accent); }
+.discover-loading-title { font-size: 13px; font-weight: 600; color: var(--text); }
+.discover-loading-track {
+  width: 100%;
+  height: 5px;
+  border-radius: 99px;
+  background: var(--fill-tertiary);
+  overflow: hidden;
+}
+.discover-loading-fill {
+  height: 100%;
+  border-radius: 99px;
+  background: var(--accent);
+  transition: width 220ms var(--ease);
+}
+.discover-loading-sub {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--faint);
+}
 .switch-label { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; color: var(--dim); cursor: pointer; user-select: none; }
 .switch { position: relative; display: inline-block; width: 30px; height: 17px; border-radius: 999px; background: var(--line-strong); cursor: pointer; transition: background 0.15s; }
 /* Where adopted content will live; `auto` defers to each entry's own plan. */
@@ -631,15 +1436,27 @@ async function adopt() {
 .box svg { fill: none; stroke: currentColor; stroke-width: 2.4; }
 
 /* ---------- cards ---------- */
-.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(268px, 1fr)); gap: 10px; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(268px, 1fr)); gap: 12px; }
 .skill-card {
   display: flex; flex-direction: column; gap: 9px; min-width: 0;
-  padding: 12px 13px 11px; border: 1px solid var(--line); border-radius: var(--radius);
-  background: var(--panel); cursor: pointer;
-  transition: border-color 0.15s, background 0.15s;
+  padding: 13px 14px 11px; border: 0.5px solid var(--line); border-radius: var(--radius);
+  background: var(--group-bg); box-shadow: var(--lift); cursor: pointer;
+  transition: transform 150ms var(--ease), box-shadow 150ms var(--ease), border-color 150ms var(--ease), background 150ms var(--ease);
 }
-.skill-card:hover { border-color: var(--line-strong); background: var(--raised); }
-.skill-card.selected { border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); background: var(--accent-weak); }
+.skill-card:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--popover-shadow);
+  border-color: var(--line-strong);
+}
+.skill-card.selected {
+  box-shadow: 0 0 0 2px var(--accent), var(--lift);
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent-weak) 55%, var(--group-bg));
+}
+.skill-card.selected:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 0 0 2px var(--accent), var(--popover-shadow);
+}
 .skill-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .card-top { display: flex; align-items: flex-start; gap: 10px; min-width: 0; }
 /* Monogram: one letter per skill, hue derived from its name. Muted on purpose — identity, not status. */
@@ -678,10 +1495,52 @@ async function adopt() {
 }
 .card-desc.none { color: var(--faint); }
 .card-foot {
-  display: flex; align-items: center; gap: 8px; min-width: 0; margin-top: auto;
-  padding-top: 8px; border-top: 1px solid var(--line);
+  display: flex; flex-direction: column; gap: 7px; min-width: 0; margin-top: auto;
+  padding-top: 8px; border-top: 0.5px solid var(--line);
 }
+.card-addr-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .card-addr { flex: 1; min-width: 0; font-size: 11px; color: var(--faint); }
+.card-target-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.card-target { flex: 1; min-width: 0; font-size: 11px; color: var(--dim); }
+.card-locate-btn { flex: none; height: 20px; padding: 0 6px; font-size: 10.5px; }
+.card-actions { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.danger-ghost { color: var(--bad); }
+.danger-ghost:hover { background: var(--bad-weak, color-mix(in srgb, var(--bad) 12%, transparent)); border-color: color-mix(in srgb, var(--bad) 32%, var(--line)); color: var(--bad); }
+
+/* ---------- list view ---------- */
+.disc-list-row {
+  justify-content: flex-start;
+  gap: 10px;
+  padding: 10px 14px;
+  cursor: pointer;
+  transition: background 140ms var(--ease);
+}
+.disc-list-row:hover { background: var(--fill-quaternary, var(--raised)); }
+.disc-list-row.selected { background: var(--accent-weak); }
+.disc-list-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.list-tick { margin-top: 0; }
+.list-tick-placeholder { width: 16px; height: 16px; flex: none; }
+.skill-card.is-broken { border-color: color-mix(in srgb, var(--bad) 28%, var(--line)); }
+.disc-list-row.is-broken { background: color-mix(in srgb, var(--bad-weak, rgb(255 59 48 / 8%)) 35%, transparent); }
+.glyph-sm { width: 28px; height: 28px; border-radius: 7px; font-size: 12.5px; }
+.list-main { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 2px; }
+.list-title-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.list-chip { height: 18px; padding: 0 6px; font-size: 10.5px; flex: none; }
+.list-meta {
+  display: flex; align-items: center; gap: 5px; min-width: 0;
+  font-size: 11.5px; color: var(--faint);
+}
+.list-client { flex: none; color: var(--dim); }
+.list-sep { flex: none; opacity: 0.55; }
+.list-path {
+  font-size: 11px; color: var(--faint);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 320px; flex: 0 1 auto;
+}
+.list-desc {
+  min-width: 0; flex: 1;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.list-actions { display: flex; align-items: center; gap: 6px; flex: none; }
 /* Sits at the end of the address row, always in the layout so the address never shifts on hover;
    only hover, keyboard focus or the copied state make it visible. */
 .copy-btn {
@@ -734,5 +1593,24 @@ async function adopt() {
   border-radius: 999px; display: inline-grid; place-items: center;
   background: var(--bg); color: var(--text);
 }
+
+.card-project-btn { flex: none; height: 22px; padding: 0 8px; font-size: 11px; }
+.proj-section { display: flex; flex-direction: column; gap: 6px; }
+.proj-section-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.proj-label { font-size: 12px; font-weight: 600; color: var(--dim); }
+.proj-select-all {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-size: 12px; color: var(--dim); cursor: pointer; user-select: none; padding-right: 12px;
+}
+.proj-skill-list { max-height: 120px; overflow-y: auto; }
+.proj-skill-row { justify-content: space-between; gap: 10px; }
+.proj-skill-name { font-size: 12.5px; font-weight: 600; flex: none; }
+.proj-skill-path { font-size: 11px; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.proj-mode-seg { width: 100%; display: grid; grid-template-columns: 1fr 1fr; }
+.proj-targets-list { max-height: 240px; overflow-y: auto; }
+.proj-target-row { cursor: pointer; justify-content: flex-start; }
+.proj-agent-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.proj-agent-name { font-weight: 600; font-size: 13px; flex: none; }
+.proj-agent-path { flex: 1; font-size: 11px; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 </style>
