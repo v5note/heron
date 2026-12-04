@@ -114,13 +114,13 @@ pub(super) fn live_bind(ctx: &mut Ctx, plan: &AdoptPlan, slug: &str) -> Result<A
                         target_id: managed_target.id.clone(),
                         link_name,
                         path: entry_key.clone(),
-                        mode: match ProjectionMode::resolve_auto(
-                            heron_core::PlatformKind::current(),
-                        ) {
-                            ProjectionMode::Junction => "junction",
-                            _ => "symlink",
-                        }
-                        .to_owned(),
+                        mode:
+                            match ProjectionMode::resolve_auto(heron_core::PlatformKind::current())
+                            {
+                                ProjectionMode::Junction => "junction",
+                                _ => "symlink",
+                            }
+                            .to_owned(),
                         version: None,
                         content_hash: None,
                         inode_kind: None,

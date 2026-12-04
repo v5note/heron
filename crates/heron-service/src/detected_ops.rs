@@ -590,7 +590,11 @@ mod tests {
         // 4) Managed Heron projection (should be excluded)
         let store_skill = ctx.store_root().join("managed-one");
         std::fs::create_dir_all(&store_skill).unwrap();
-        std::fs::write(store_skill.join("SKILL.md"), "---\nname: managed-one\n---\n").unwrap();
+        std::fs::write(
+            store_skill.join("SKILL.md"),
+            "---\nname: managed-one\n---\n",
+        )
+        .unwrap();
         let managed_link = agents_dir.join("managed-one");
         link::create_dir_link(&store_skill, &managed_link, ProjectionMode::Symlink).unwrap();
         ctx.db
