@@ -113,7 +113,13 @@ async function never() {
               @click="star"
             >
               <AppIcon name="star" :size="12" />
-              <span>{{ working ? t("star.working") : t("star.action") }}</span>
+              <span>{{
+                working
+                  ? t("star.working")
+                  : store.star.ghAvailable
+                    ? t("star.action")
+                    : t("star.openAction")
+              }}</span>
             </button>
             <button type="button" class="btn sm ghost" :disabled="working" @click="later">
               {{ t("star.later") }}

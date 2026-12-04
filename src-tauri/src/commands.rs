@@ -531,7 +531,16 @@ pub(crate) async fn star_get(
             let mut ctx = state.ctx.lock().unwrap();
             heron_service::star::record_boot_and_read_state(&mut ctx).map_err(err)?
         };
-        Ok(heron_service::star::build_prompt(star_state, eligible))
+        let prompt = heron_service::star::build_prompt(star_state.clone(), eligible);
+        // If the GitHub pre-check confirmed the user already starred the repo, persist it
+        // immediately so future launches never need to probe `gh` or hit GitHub again.
+        if prompt.state == heron_service::star::StarState::Starred
+            && star_state != heron_service::star::StarState::Starred
+        {
+            let mut ctx = state.ctx.lock().unwrap();
+            let _ = heron_service::star::mark_starred(&mut ctx);
+        }
+        Ok(prompt)
     })
     .await
     .map_err(|e| Msg::new("E_INTERNAL").with("detail", e.to_string()))?

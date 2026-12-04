@@ -857,7 +857,8 @@
   "star": {
     "title": "觉得 Heron 还不错？",
     "intro": "如果你目前喜欢 Heron，给 {repo} 点一个 Star 可以帮助其他开发者发现它",
-    "action": "在 GitHub 上点 Star",
+    "action": "一键点 Star",
+    "openAction": "前往 GitHub 点 Star",
     "working": "正在点 Star…",
     "later": "稍后",
     "never": "不再提示",

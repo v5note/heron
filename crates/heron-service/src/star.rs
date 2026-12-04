@@ -43,6 +43,7 @@ pub const REPO_URL: &str = "https://github.com/v5note/heron";
 
 const GH_TIMEOUT: Duration = Duration::from_secs(10);
 const HTTP_TIMEOUT: Duration = Duration::from_secs(10);
+const CHECK_TIMEOUT: Duration = Duration::from_secs(5);
 
 fn now_ms() -> i64 {
     std::time::SystemTime::now()
@@ -81,6 +82,28 @@ pub struct StarPrompt {
     pub repo: String,
     /// The repository URL, for the browser fallback.
     pub repo_url: String,
+}
+
+/// Result of pre-checking `GET /user/starred/{owner}/{repo}` with the user's `gh` token.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StarCheck {
+    /// GitHub returned 204: the user has already starred this repository.
+    AlreadyStarred,
+    /// GitHub returned 404: not starred yet.
+    NotStarred,
+    /// GitHub returned 401/403: token is invalid or lacks scope, so fall back to browser mode.
+    AuthRejected,
+    /// Transient network error or unexpected status: keep `gh` mode usable.
+    Unknown,
+}
+
+fn classify_check_status(status: u16) -> StarCheck {
+    match status {
+        204 => StarCheck::AlreadyStarred,
+        404 => StarCheck::NotStarred,
+        401 | 403 => StarCheck::AuthRejected,
+        _ => StarCheck::Unknown,
+    }
 }
 
 /// Read the persisted star prompt state from SQLite without spawning `gh` or mutating boot counters.
@@ -156,22 +179,54 @@ pub fn record_boot_and_read_state(ctx: &mut Ctx) -> Result<(StarState, bool)> {
     Ok((StarState::Pending, eligible))
 }
 
-/// Probe `gh` availability outside the database lock and construct the prompt DTO.
+/// Probe `gh` availability (and pre-check whether the user already starred the repo) outside the
+/// database lock, then construct the prompt DTO.
 ///
-/// When the prompt is not eligible to show, skip spawning `gh` entirely so `star_get` returns
-/// immediately and never races with startup scans.
+/// When the prompt is not eligible to show, skip both `gh` and network calls entirely so
+/// `star_get` returns immediately and never races with startup scans.
 pub fn build_prompt(state: StarState, eligible: bool) -> StarPrompt {
-    let gh_available = if state == StarState::Pending && eligible {
-        gh_token().is_some()
-    } else {
-        false
+    if state != StarState::Pending || !eligible {
+        return StarPrompt {
+            gh_available: false,
+            state,
+            eligible,
+            repo: format!("{REPO_OWNER}/{REPO_NAME}"),
+            repo_url: REPO_URL.to_owned(),
+        };
+    }
+
+    let Some(token) = gh_token() else {
+        return StarPrompt {
+            gh_available: false,
+            state,
+            eligible,
+            repo: format!("{REPO_OWNER}/{REPO_NAME}"),
+            repo_url: REPO_URL.to_owned(),
+        };
     };
-    StarPrompt {
-        gh_available,
-        state,
-        eligible,
-        repo: format!("{REPO_OWNER}/{REPO_NAME}"),
-        repo_url: REPO_URL.to_owned(),
+
+    match check_already_starred(&token) {
+        StarCheck::AlreadyStarred => StarPrompt {
+            gh_available: false,
+            state: StarState::Starred,
+            eligible: false,
+            repo: format!("{REPO_OWNER}/{REPO_NAME}"),
+            repo_url: REPO_URL.to_owned(),
+        },
+        StarCheck::AuthRejected => StarPrompt {
+            gh_available: false,
+            state,
+            eligible,
+            repo: format!("{REPO_OWNER}/{REPO_NAME}"),
+            repo_url: REPO_URL.to_owned(),
+        },
+        StarCheck::NotStarred | StarCheck::Unknown => StarPrompt {
+            gh_available: true,
+            state,
+            eligible,
+            repo: format!("{REPO_OWNER}/{REPO_NAME}"),
+            repo_url: REPO_URL.to_owned(),
+        },
     }
 }
 
@@ -271,23 +326,46 @@ fn gh_token() -> Option<String> {
     Some(token)
 }
 
-/// The wire call, split out so the status-code mapping above stays testable in one reading.
-///
-/// GitHub requires `Content-Length: 0` (empty body) for `PUT /user/starred/{owner}/{repo}`.
-/// `ureq` v2 returns `Err(ureq::Error::Status(code, _))` for 4xx/5xx responses, so we unwrap
-/// status errors back into `Ok(code)` instead of misclassifying 401/403/404 as network errors.
-fn api_put_star(url: &str, token: &str) -> Result<u16> {
+fn build_http_agent(timeout: Duration) -> ureq::Agent {
     let mut builder = ureq::AgentBuilder::new()
-        .timeout(HTTP_TIMEOUT)
+        .timeout(timeout)
         .user_agent(concat!("heron/", env!("CARGO_PKG_VERSION")));
-    // The star request rides the same proxy the market search uses: a user behind a system proxy
+    // The star requests ride the same proxy the market search uses: a user behind a system proxy
     // would otherwise see the prompt succeed everywhere but here.
     if let Some(proxy) = heron_platform::proxy::resolve() {
         if let Ok(parsed) = ureq::Proxy::new(&proxy.url) {
             builder = builder.proxy(parsed);
         }
     }
-    let agent = builder.build();
+    builder.build()
+}
+
+/// Pre-check `GET /user/starred/{owner}/{repo}` so users who already starred Heron on GitHub
+/// are silently marked `starred` and never bothered by the prompt.
+fn check_already_starred(token: &str) -> StarCheck {
+    let url = format!("https://api.github.com/user/starred/{REPO_OWNER}/{REPO_NAME}");
+    let agent = build_http_agent(CHECK_TIMEOUT);
+    let status = match agent
+        .get(&url)
+        .set("Authorization", &format!("Bearer {token}"))
+        .set("Accept", "application/vnd.github+json")
+        .set("X-GitHub-Api-Version", "2022-11-28")
+        .call()
+    {
+        Ok(response) => response.status(),
+        Err(ureq::Error::Status(code, _)) => code,
+        Err(ureq::Error::Transport(_)) => return StarCheck::Unknown,
+    };
+    classify_check_status(status)
+}
+
+/// The wire call, split out so the status-code mapping above stays testable in one reading.
+///
+/// GitHub requires `Content-Length: 0` (empty body) for `PUT /user/starred/{owner}/{repo}`.
+/// `ureq` v2 returns `Err(ureq::Error::Status(code, _))` for 4xx/5xx responses, so we unwrap
+/// status errors back into `Ok(code)` instead of misclassifying 401/403/404 as network errors.
+fn api_put_star(url: &str, token: &str) -> Result<u16> {
+    let agent = build_http_agent(HTTP_TIMEOUT);
     match agent
         .put(url)
         .set("Authorization", &format!("Bearer {token}"))
@@ -401,5 +479,14 @@ mod tests {
             record_boot_and_read_state(&mut ctx).unwrap(),
             (StarState::Starred, false)
         );
+    }
+
+    #[test]
+    fn precheck_status_codes_map_cleanly() {
+        assert_eq!(classify_check_status(204), StarCheck::AlreadyStarred);
+        assert_eq!(classify_check_status(404), StarCheck::NotStarred);
+        assert_eq!(classify_check_status(401), StarCheck::AuthRejected);
+        assert_eq!(classify_check_status(403), StarCheck::AuthRejected);
+        assert_eq!(classify_check_status(500), StarCheck::Unknown);
     }
 }

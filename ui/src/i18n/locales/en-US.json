@@ -858,6 +858,7 @@
     "title": "Enjoying Heron?",
     "intro": "If you like Heron, starring {repo} helps other developers discover it",
     "action": "Star on GitHub",
+    "openAction": "Open GitHub",
     "working": "Starring…",
     "later": "Later",
     "never": "Never ask again",
