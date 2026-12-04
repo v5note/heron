@@ -527,11 +527,11 @@ pub(crate) async fn star_get(
 ) -> Result<heron_service::star::StarPrompt, Msg> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
-        let star_state = {
-            let ctx = state.ctx.lock().unwrap();
-            heron_service::star::read_state(&ctx).map_err(err)?
+        let (star_state, eligible) = {
+            let mut ctx = state.ctx.lock().unwrap();
+            heron_service::star::record_boot_and_read_state(&mut ctx).map_err(err)?
         };
-        Ok(heron_service::star::build_prompt(star_state))
+        Ok(heron_service::star::build_prompt(star_state, eligible))
     })
     .await
     .map_err(|e| Msg::new("E_INTERNAL").with("detail", e.to_string()))?
@@ -543,15 +543,12 @@ pub(crate) async fn star_get(
 #[tauri::command]
 pub(crate) async fn star_now(app: tauri::AppHandle) -> Result<(), Msg> {
     tauri::async_runtime::spawn_blocking(move || {
-        let state = app.state::<AppState>();
-        let result = {
-            let ctx = state.ctx.lock().unwrap();
-            heron_service::star::star(&ctx)
-        };
+        let result = heron_service::star::star();
         // Only a confirmed star is recorded: an auth failure must leave the prompt askable again.
         if result.is_ok() {
+            let state = app.state::<AppState>();
             let mut ctx = state.ctx.lock().unwrap();
-            let _ = heron_service::star::mark_starred(&mut ctx);
+            heron_service::star::mark_starred(&mut ctx).map_err(err)?;
         }
         result.map_err(err)
     })

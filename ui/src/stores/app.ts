@@ -145,6 +145,7 @@ const runWatchdogs: Record<RunKey, number | undefined> = { verify: undefined, do
 // machine-wide walk should start exactly once at boot — not again on each re-init.
 let bootScanDone = false;
 let initInFlight: Promise<void> | null = null;
+let starLoadInFlight: Promise<void> | null = null;
 let loadDetectedInFlight: Promise<void> | null = null;
 let loadAgentUnmanagedInFlight: Promise<void> | null = null;
 let verifyDirty = false;
@@ -347,6 +348,8 @@ export const useAppStore = defineStore("app", {
     /** GitHub star 引导卡：`visible` 只在卡片应在屏幕上时为真；数据由 `starLoad()` 填。 */
     star: {
       visible: false,
+      loaded: false,
+      eligible: false,
       ghAvailable: false,
       state: "pending" as StarPrompt["state"],
       repo: "v5note/heron",
@@ -1091,19 +1094,31 @@ export const useAppStore = defineStore("app", {
 
     /** Reads the prompt state once per boot; a browser dev session (no host) stays quiet. */
     async starLoad() {
-      try {
-        const prompt = await api.starGet();
-        this.star.ghAvailable = prompt.gh_available;
-        this.star.state = prompt.state;
-        this.star.repo = prompt.repo;
-        this.star.repoUrl = prompt.repo_url;
-      } catch {
-        // 没有 Rust 宿主时（浏览器 vite dev）不引导，也不报错——卡片只是不出现。
-      }
+      if (this.star.loaded) return;
+      if (starLoadInFlight) return starLoadInFlight;
+      starLoadInFlight = (async () => {
+        try {
+          const prompt = await api.starGet();
+          this.star.ghAvailable = prompt.gh_available;
+          this.star.state = prompt.state;
+          this.star.eligible = prompt.eligible;
+          this.star.repo = prompt.repo;
+          this.star.repoUrl = prompt.repo_url;
+          this.star.loaded = true;
+        } catch {
+          // 没有 Rust 宿主时（浏览器 vite dev）不引导，也不报错——卡片只是不出现。
+        } finally {
+          starLoadInFlight = null;
+        }
+      })();
+      return starLoadInFlight;
     },
-    /** The scan just finished: raise the card, unless the user already answered it. */
-    starMaybePrompt() {
-      if (this.star.state !== "pending") return;
+    /** The scan just finished: raise the card only after persisted state confirms eligibility. */
+    async starMaybePrompt() {
+      if (!this.star.loaded) {
+        await this.starLoad();
+      }
+      if (!this.star.loaded || this.star.state !== "pending" || !this.star.eligible) return;
       // 一次会话最多弹一次：后端把 snooze/dismiss 记在库里，这里的标记只管「本轮别再弹」。
       if (sessionStorage.getItem(STAR_SHOWN_KEY)) return;
       sessionStorage.setItem(STAR_SHOWN_KEY, "1");

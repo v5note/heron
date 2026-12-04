@@ -764,6 +764,7 @@
     "E_MARKET_UNAVAILABLE": "市场暂时不可达",
     "E_SAFETY_REFUSED": "为安全起见拒绝了该操作",
     "E_PERMISSION": "没有权限访问该路径",
+    "E_AUTH": "未检测到有效的 GitHub 凭证，已改用浏览器打开仓库页面",
     "E_INTERNAL": "内部错误",
     "E_INTERNAL_DETAIL": "内部错误：{detail}",
     "E_NO_HOST": "浏览器预览：未连接本地后端，数据为空。请在应用窗口中查看。"
