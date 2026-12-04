@@ -94,7 +94,7 @@ flowchart LR
     D["远程上游 / 市场<br/>(GitHub, skills.sh, ClawHub, ModelScope 等)"] -->|"heron upgrade<br/>(git merge-tree 三方合并)"| B
 ```
 
-1. **收拢（Adopt）**：扫描磁盘上所有 Skill，先备份至安全网，物理移入单一真实源 `~/.heron/skills/`，相同内容自动哈希去重，原位置替换为反向链接（也支持保留原位置或就地绑定 `live-bind`）；
+1. **收拢（Adopt）**：扫描磁盘上所有 Skill，先备份至安全网，物理移入单一真实源 `~/.heron/skills/`，相同内容自动哈希去重，原位置替换为反向链接（也支持保留原位置或就地引用 `live-bind`，详见[放置方式说明](docs/GUIDE.md#放置方式复制进库就地引用与保留原位置)）；
 2. **分发（Project）**：从存储区单向投影到显式指定的客户端目录或项目目录，支持批量投影与逐落点精准开关；
 3. **升级（Upgrade）**：对比上游版本，在隔离树上完成三方合并，有冲突在 UI/CLI 呈现可视化逐文件对比合并，绝不污染工作区。
 
@@ -476,7 +476,7 @@ scripts/dev.sh bundle                # 生成平台原生安装包（.dmg / NSIS
 
 ## 文档与参考
 
-- **[上手指南 (docs/GUIDE.md)](docs/GUIDE.md)** —— 从零整理混乱机器的实战教学
+- **[上手指南 / 用户手册 (docs/GUIDE.md)](docs/GUIDE.md)** / **[English Guide (docs/GUIDE.en.md)](docs/GUIDE.en.md)** —— 从零整理混乱机器的实战教学，含[待收拢放置方式说明（复制进库 / 就地引用 / 保留原位置）](docs/GUIDE.md#放置方式复制进库就地引用与保留原位置)
 - **[命令与错误码参考 (docs/REFERENCE.md)](docs/REFERENCE.md)** —— 完整 CLI 命令规范与结构化错误码
 - **[发布与签名 (docs/SIGNING.md)](docs/SIGNING.md)** —— minisign 更新签名、首次运行放行说明与发布流程
 - **[设计文档 v2 (docs/DESIGN-heron-v2.md)](docs/DESIGN-heron-v2.md)** —— 深度架构设计思想、权衡与背景
