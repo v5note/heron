@@ -25,7 +25,7 @@
     "library": "Public Library",
     "discover": "Inbox",
     "favorites": "Favorites",
-    "sources": "Install & Market",
+    "sources": "Market",
     "projects": "Projects",
     "upgrades": "Updates",
     "doctor": "Health",
@@ -34,10 +34,10 @@
       "workbench": "Workbench",
       "agents": "Local Agents",
       "pipeline": "Collect · Distribute",
-      "maintain": "Maintain"
+      "maintain": "Extensions & Maintenance"
     },
     "dock": {
-      "discover": "Inbox",
+      "sources": "Market",
       "upgrades": "Updates",
       "doctor": "Health",
       "projects": "Projects",
@@ -87,7 +87,7 @@
     "hintClose": "close",
     "groupNav": "Pages",
     "groupSkill": "My skills",
-    "groupDetected": "Detected",
+    "groupDetected": "Inbox",
     "groupFavorite": "Favorites",
     "groupUpgrade": "Upgrades",
     "groupClient": "Clients",
@@ -191,7 +191,7 @@
     "removed": "Removed {slug} ({n} links retracted)"
   },
   "discover": {
-    "title": "Discover",
+    "title": "Inbox",
     "subtitle": "These skills exist on disk but Heron does not manage them yet.",
     "path": "Path",
     "client": "Client",
@@ -273,6 +273,10 @@
     "projectModalMode": "Projection mode",
     "projectModalTargets": "Target agents",
     "projectConfirm": "Project now ({n})",
+    "deleteTitle": "Delete unadopted skill",
+    "deleteLead": "Remove {name}?",
+    "deleteNote": "Local directories are moved safely to Trash; symlinks and broken links are only unlinked without deleting their targets.",
+    "deleting": "Deleting…",
     "projecting": "Projecting…",
     "projectDoneToast": "Live-bound {skills} skill(s) and projected to {n} target(s)",
     "projectFailedToast": "{n} projection(s) failed: {detail}"
@@ -943,7 +947,8 @@
     "sourceClient": "From {client}",
     "dupBadge": "Identical copy in library — will deduplicate",
     "running": "Consolidating…",
-    "selectAll": "Select all"
+    "selectAll": "Select all",
+    "openDiscover": "Open Inbox"
   },
   "distribute": {
     "title": "Install & distribute to agents",
@@ -961,7 +966,9 @@
     "searchPlaceholder": "Search skills by name or description…",
     "connectedAgents": "{n} agents",
     "manageInGraph": "Open in Graph",
-    "deleteBtn": "Move to trash"
+    "deleteBtn": "Move to trash",
+    "marketInstall": "Market",
+    "marketInstallHint": "Install skills from marketplaces or Git repositories"
   },
   "sourcesExtra": {
     "featuredBadge": "Direct install",

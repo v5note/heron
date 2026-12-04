@@ -474,7 +474,9 @@ watch(
   padding: 15px 16px; border-radius: var(--radius);
   background: var(--group-bg); box-shadow: var(--lift); border: 0.5px solid var(--line);
   display: flex; flex-direction: column; gap: 10px;
+  transition: transform 150ms var(--ease), box-shadow 150ms var(--ease);
 }
+.app-card:hover { transform: translateY(-2px); box-shadow: var(--popover-shadow); }
 .app-card-top { display: flex; align-items: flex-start; gap: 10px; }
 .app-icon-lg {
   width: 36px; height: 36px; border-radius: 9px;

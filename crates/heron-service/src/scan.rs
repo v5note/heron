@@ -400,10 +400,13 @@ fn file_size(path: &std::path::Path) -> Option<i64> {
 /// fields are read back from the file. Read-only and best-effort: an unreadable or sloppy file
 /// yields empty fields instead of failing the whole list.
 #[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct DetectedMeta {
     pub path: String,
     pub name: Option<String>,
     pub description: Option<String>,
+    pub entry_kind: String,
+    pub link_target: Option<String>,
 }
 
 pub fn describe(paths: &[String]) -> Vec<DetectedMeta> {
@@ -415,12 +418,18 @@ pub fn describe(paths: &[String]) -> Vec<DetectedMeta> {
                 (frontmatter.name, frontmatter.description)
             });
             let (name, description) = fields.unwrap_or((None, None));
+            let (entry_kind, link_target) =
+                crate::detected_ops::probe_entry_kind(std::path::Path::new(path))
+                    .map(|(_, kind, target)| (kind, target))
+                    .unwrap_or_else(|_| ("dir".to_owned(), None));
             DetectedMeta {
                 path: path.clone(),
                 name: name.map(|v| v.trim().to_owned()).filter(|v| !v.is_empty()),
                 description: description
                     .map(|v| v.trim().to_owned())
                     .filter(|v| !v.is_empty()),
+                entry_kind,
+                link_target,
             }
         })
         .collect()

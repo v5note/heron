@@ -25,7 +25,7 @@
     "library": "公共库",
     "discover": "待收拢",
     "favorites": "我的收藏",
-    "sources": "发现与安装",
+    "sources": "市场安装",
     "projects": "项目",
     "upgrades": "更新",
     "doctor": "体检",
@@ -34,10 +34,10 @@
       "workbench": "工作台",
       "agents": "本机 Agent",
       "pipeline": "收集 · 分发",
-      "maintain": "维护"
+      "maintain": "扩展与维护"
     },
     "dock": {
-      "discover": "收拢",
+      "sources": "市场",
       "upgrades": "更新",
       "doctor": "体检",
       "projects": "项目",
@@ -87,7 +87,7 @@
     "hintClose": "关闭",
     "groupNav": "页面",
     "groupSkill": "我的 Skill",
-    "groupDetected": "发现",
+    "groupDetected": "待收拢",
     "groupFavorite": "收藏",
     "groupUpgrade": "更新",
     "groupClient": "客户端",
@@ -191,7 +191,7 @@
     "removed": "已删除 {slug}（撤回 {n} 个链接）"
   },
   "discover": {
-    "title": "发现",
+    "title": "待收拢",
     "subtitle": "这些是磁盘上存在、但 Heron 尚未接管的 Skill。",
     "path": "路径",
     "client": "客户端",
@@ -273,6 +273,10 @@
     "projectModalMode": "投影方式",
     "projectModalTargets": "目标 Agent",
     "projectConfirm": "确认投影 ({n})",
+    "deleteTitle": "删除待收拢 Skill",
+    "deleteLead": "确认移除 {name}？",
+    "deleteNote": "本地真实目录将安全移至系统回收站；外部软链接或坏链仅解除链接，不会删除原始目标目录。",
+    "deleting": "正在删除…",
     "projecting": "正在投影…",
     "projectDoneToast": "已就地引用 {skills} 个 Skill 并投影到 {n} 个目标",
     "projectFailedToast": "部分投影失败（{n}）：{detail}"
@@ -943,7 +947,8 @@
     "sourceClient": "来自 {client}",
     "dupBadge": "库内已有同内容，自动复用",
     "running": "正在收拢…",
-    "selectAll": "全选"
+    "selectAll": "全选",
+    "openDiscover": "打开待收拢列表"
   },
   "distribute": {
     "title": "获取并分发到 Agent",
@@ -961,7 +966,9 @@
     "searchPlaceholder": "搜索公共库 Skill 名称或描述…",
     "connectedAgents": "已分发 {n} 个 Agent",
     "manageInGraph": "在星图查看",
-    "deleteBtn": "移至回收站"
+    "deleteBtn": "移至回收站",
+    "marketInstall": "市场安装",
+    "marketInstallHint": "从开放市场或 Git 仓库安装新 Skill"
   },
   "sourcesExtra": {
     "featuredBadge": "推荐直装",

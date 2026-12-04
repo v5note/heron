@@ -6,6 +6,7 @@ import { useI18n } from "vue-i18n";
 import { useRoute } from "vue-router";
 import AppIcon from "../components/AppIcon.vue";
 import AppOverlay from "../components/AppOverlay.vue";
+import DetectedPreviewModal from "../components/DetectedPreviewModal.vue";
 import FloatBar from "../components/FloatBar.vue";
 import PageHeader from "../components/PageHeader.vue";
 import { clientColor, clientIcon } from "../utils/clients";
@@ -33,8 +34,46 @@ const dialog = ref(false);
 const preview = ref<AdoptPlan[] | null>(null);
 const busy = ref(false);
 const query = ref("");
+const view = ref<"grid" | "list">(localStorage.getItem("heron.discoverView") === "list" ? "list" : "grid");
+function setView(v: "grid" | "list") {
+  view.value = v;
+  localStorage.setItem("heron.discoverView", v);
+}
+
+const skillPreviewOpen = ref(false);
+const skillPreviewPath = ref<string | null>(null);
+const skillPreviewTitle = ref("");
+function openSkillPreview(row: DetectedRow) {
+  skillPreviewPath.value = row.path;
+  skillPreviewTitle.value = nameOf(row);
+  skillPreviewOpen.value = true;
+}
+
+const deleteTarget = ref<DetectedRow | null>(null);
+const deleting = ref(false);
+function askDelete(row: DetectedRow) {
+  deleteTarget.value = row;
+}
+function closeDeleteDialog() {
+  if (!deleting.value) deleteTarget.value = null;
+}
+async function confirmDelete() {
+  const target = deleteTarget.value;
+  if (!target || deleting.value) return;
+  deleting.value = true;
+  try {
+    const out = await store.removeDetectedSafe(target.path);
+    if (out) {
+      selected.value = selected.value.filter((p) => p !== target.path);
+      deleteTarget.value = null;
+    }
+  } finally {
+    deleting.value = false;
+  }
+}
 /** `"all"`, one of the common client ids below, or `"other"` for ids the app does not know. */
 const clientFilter = ref("all");
+const entryFilter = ref<"all" | DetectedMeta["entryKind"]>("all");
 const filterOpen = ref(false);
 const filterBox = ref<HTMLElement | null>(null);
 /** Frontmatter name/description per path. Display only: the card falls back when it is missing. */
@@ -49,15 +88,90 @@ onMounted(() => {
   const seeded = routeSearchSeed(route);
   if (seeded) query.value = seeded;
   if (!store.ready) void store.init();
-  else void store.loadDetected();
+  else {
+    void store.loadDetected();
+    void store.loadAgentUnmanaged();
+  }
 });
 
 function closeFilterOnOutside(event: MouseEvent) {
   if (filterBox.value && !filterBox.value.contains(event.target as Node)) filterOpen.value = false;
 }
 
-const rows = computed(() => store.unmanaged);
+const brokenByPath = computed(() =>
+  Object.fromEntries(
+    store.agentUnmanaged
+      .filter((u) => u.entryKind === "broken_link")
+      .map((u) => [u.path, u]),
+  ),
+);
+
+const brokenRows = computed<DetectedRow[]>(() => {
+  const existing = new Set(store.unmanaged.map((r) => fullAddressOf(r)));
+  return store.agentUnmanaged
+    .filter((u) => u.entryKind === "broken_link" && !existing.has(u.path))
+    .map((u) => ({
+      path: u.path,
+      kind: "skill",
+      client_id: u.clientId,
+      scope: "global",
+      observed_slug: u.name,
+      frontmatter_ok: null,
+      adopt_state: "candidate",
+      first_seen_at: 0,
+      last_seen_at: 0,
+    }));
+});
+
+const rows = computed<DetectedRow[]>(() => [...store.unmanaged, ...brokenRows.value]);
 const nested = computed(() => store.nested);
+
+function entryKindOf(row: DetectedRow): DetectedMeta["entryKind"] {
+  if (brokenByPath.value[row.path]) return "broken_link";
+  const m = meta.value[row.path];
+  if (m?.entryKind) return m.entryKind;
+  return row.kind === "legacy-command" ? "file" : "dir";
+}
+
+function linkTargetOf(row: DetectedRow): string | null {
+  return brokenByPath.value[row.path]?.linkTarget ?? meta.value[row.path]?.linkTarget ?? null;
+}
+
+function isBroken(row: DetectedRow): boolean {
+  return entryKindOf(row) === "broken_link";
+}
+
+function entryKindLabel(kind: DetectedMeta["entryKind"]): string {
+  switch (kind) {
+    case "foreign_link":
+      return t("graph.tagForeignLink");
+    case "broken_link":
+      return t("graph.tagBrokenLink");
+    case "file":
+      return t("preview.kindFile");
+    default:
+      return t("graph.tagRealDir");
+  }
+}
+
+function entryKindTone(kind: DetectedMeta["entryKind"]): string {
+  if (kind === "broken_link") return "bad";
+  if (kind === "foreign_link" || kind === "dir") return "warn";
+  return "neutral";
+}
+
+function entryKindTitle(row: DetectedRow): string {
+  const kind = entryKindOf(row);
+  const label = entryKindLabel(kind);
+  const target = linkTargetOf(row);
+  return target ? `${label} → ${displayPath(target, store.home)}` : label;
+}
+
+const entryCounts = computed(() => {
+  const counts = { dir: 0, foreign_link: 0, broken_link: 0, file: 0 };
+  for (const r of rows.value) counts[entryKindOf(r)]++;
+  return counts;
+});
 
 /** What the running walk surfaced and nobody has persisted yet: the rows that flow in. */
 const news = computed(() => new Set(store.scan.newPaths));
@@ -70,17 +184,28 @@ function flowIn(path: string): Record<string, string> {
 const visible = computed(() => {
   const needle = query.value.trim().toLowerCase();
   const client = clientFilter.value;
+  const kind = entryFilter.value;
   return rows.value.filter((row) => {
     if (client === "other") {
       if (!row.client_id || COMMON_CLIENTS.value.includes(row.client_id)) return false;
     } else if (client !== "all" && row.client_id !== client) return false;
+    if (kind !== "all" && entryKindOf(row) !== kind) return false;
     if (!needle) return true;
-    return [nameOf(row), descriptionOf(row), row.path, row.observed_slug ?? "", row.client_id ?? ""]
+    return [
+      nameOf(row),
+      descriptionOf(row),
+      row.path,
+      linkTargetOf(row) ?? "",
+      row.observed_slug ?? "",
+      row.client_id ?? "",
+    ]
       .join(" ")
       .toLowerCase()
       .includes(needle);
   });
 });
+
+const selectableVisible = computed(() => visible.value.filter((row) => !isBroken(row)));
 
 // Agent tools that create their own directory to install skills. The dropdown lists the common ones
 // whether or not the scanner produced rows yet; unknown ids are grouped under "other". The backend
@@ -123,7 +248,9 @@ function clientTitle(row: DetectedRow) {
 }
 
 const allSelected = computed(
-  () => visible.value.length > 0 && visible.value.every((row) => selected.value.includes(row.path)),
+  () =>
+    selectableVisible.value.length > 0 &&
+    selectableVisible.value.every((row) => selected.value.includes(row.path)),
 );
 /** Rows the preview expects to take over, and the ones it expects to skip (no slug / already known). */
 const planned = computed(() => (preview.value ?? []).filter((p) => p.slug && p.steps.length > 0));
@@ -132,7 +259,7 @@ const plannedSkips = computed(() => (preview.value ?? []).filter((p) => !p.slug 
 // `detected` only stores the slug, so the cards read name + description straight from the file.
 // Refetch whenever the row set changes (scan, adopt), and drop answers that arrive out of order.
 watch(
-  () => rows.value.map((row) => row.path).join("\n"),
+  () => store.unmanaged.map((row) => row.path).join("\n"),
   async (joined) => {
     const paths = joined ? joined.split("\n") : [];
     const token = ++metaRequest;
@@ -164,7 +291,11 @@ function nameOf(row: DetectedRow) {
 }
 
 function descriptionOf(row: DetectedRow) {
-  return meta.value[row.path]?.description?.trim() || "";
+  const desc = meta.value[row.path]?.description?.trim();
+  if (desc) return desc;
+  const target = linkTargetOf(row);
+  if (target) return `→ ${displayPath(target, store.home)}`;
+  return "";
 }
 
 /** First letter or character of the name: the generated mark for the card. */
@@ -225,14 +356,19 @@ async function writeClipboard(text: string) {
   }
 }
 
-function toggle(path: string) {
+function toggle(row: DetectedRow) {
+  if (isBroken(row)) {
+    openSkillPreview(row);
+    return;
+  }
+  const path = row.path;
   selected.value = selected.value.includes(path)
     ? selected.value.filter((p) => p !== path)
     : [...selected.value, path];
 }
 
 function toggleAll() {
-  const shown = visible.value.map((row) => row.path);
+  const shown = selectableVisible.value.map((row) => row.path);
   selected.value = allSelected.value
     ? selected.value.filter((p) => !shown.includes(p))
     : [...new Set([...selected.value, ...shown])];
@@ -418,7 +554,7 @@ async function adopt() {
         </button>
         <span class="list-count">
           {{
-            query.trim() || clientFilter !== "all"
+            query.trim() || clientFilter !== "all" || entryFilter !== "all"
               ? t("discover.rowsFiltered", { n: visible.length, total: rows.length })
               : t("discover.rows", { n: rows.length })
           }}
@@ -490,26 +626,70 @@ async function adopt() {
         </span>
         {{ t("discover.selectAll") }}
       </button>
+      <div
+        v-if="entryCounts.foreign_link > 0 || entryCounts.broken_link > 0"
+        class="seg-control entry-filter-seg"
+      >
+        <button type="button" :class="{ active: entryFilter === 'all' }" @click="entryFilter = 'all'">
+          {{ t("discover.allClients") }} ({{ rows.length }})
+        </button>
+        <button
+          v-if="entryCounts.dir > 0"
+          type="button"
+          :class="{ active: entryFilter === 'dir' }"
+          @click="entryFilter = 'dir'"
+        >
+          {{ t("graph.tagRealDir") }} ({{ entryCounts.dir }})
+        </button>
+        <button
+          v-if="entryCounts.foreign_link > 0"
+          type="button"
+          :class="{ active: entryFilter === 'foreign_link' }"
+          @click="entryFilter = 'foreign_link'"
+        >
+          {{ t("graph.tagForeignLink") }} ({{ entryCounts.foreign_link }})
+        </button>
+        <button
+          v-if="entryCounts.broken_link > 0"
+          type="button"
+          :class="{ active: entryFilter === 'broken_link' }"
+          @click="entryFilter = 'broken_link'"
+        >
+          {{ t("graph.tagBrokenLink") }} ({{ entryCounts.broken_link }})
+        </button>
+      </div>
       <span class="spacer" />
       <button v-if="selected.length" type="button" class="btn ghost sm" @click="selected = []">
         {{ t("discover.clearSelection") }}
       </button>
+      <div class="seg-control">
+        <button type="button" :class="{ active: view === 'grid' }" @click="setView('grid')">
+          {{ t("library.viewGrid") }}
+        </button>
+        <button type="button" :class="{ active: view === 'list' }" @click="setView('list')">
+          {{ t("library.viewList") }}
+        </button>
+      </div>
     </div>
 
-    <div v-if="visible.length" class="grid">
+    <div v-if="visible.length && view === 'grid'" class="grid">
       <article
         v-for="row in visible"
         :key="row.path"
         class="skill-card"
-        :class="{ selected: selected.includes(row.path), 'flow-in': news.has(row.path) }"
+        :class="{
+          selected: selected.includes(row.path),
+          'is-broken': isBroken(row),
+          'flow-in': news.has(row.path),
+        }"
         :style="flowIn(row.path)"
-        role="checkbox"
-        :aria-checked="selected.includes(row.path)"
+        :role="isBroken(row) ? 'article' : 'checkbox'"
+        :aria-checked="isBroken(row) ? undefined : selected.includes(row.path)"
         :aria-label="nameOf(row)"
         tabindex="0"
-        @click="toggle(row.path)"
-        @keydown.space.prevent="toggle(row.path)"
-        @keydown.enter.prevent="toggle(row.path)"
+        @click="toggle(row)"
+        @keydown.space.prevent="toggle(row)"
+        @keydown.enter.prevent="toggle(row)"
       >
         <header class="card-top">
           <span class="glyph" :style="{ '--h': hueOf(nameOf(row)) }" aria-hidden="true">{{ initialOf(nameOf(row)) }}</span>
@@ -521,21 +701,123 @@ async function adopt() {
               </span>
             </div>
             <span class="card-sub">
-              <span class="chip neutral plain">{{ t(`discover.kinds.${row.kind}`) }}</span>
+              <span
+                class="chip plain"
+                :class="entryKindTone(entryKindOf(row))"
+                :title="entryKindTitle(row)"
+              >{{ entryKindLabel(entryKindOf(row)) }}</span>
+              <span v-if="row.kind !== 'skill'" class="chip neutral plain">{{ t(`discover.kinds.${row.kind}`) }}</span>
+              <span v-if="row.frontmatter_ok === false" class="chip warn">{{ t("discover.needsAttention") }}</span>
             </span>
           </div>
-          <span class="tick" :class="{ on: selected.includes(row.path) }" aria-hidden="true" />
+          <span v-if="!isBroken(row)" class="tick" :class="{ on: selected.includes(row.path) }" aria-hidden="true" />
         </header>
         <p class="card-desc" :class="{ none: !descriptionOf(row) }" :title="descriptionOf(row) || undefined">
           {{ descriptionOf(row) || t("discover.noDescription") }}
         </p>
         <footer class="card-foot">
-          <span class="path card-addr" :title="row.path">{{ addressOf(row) }}</span>
-          <span v-if="row.frontmatter_ok === false" class="chip warn">{{ t("discover.needsAttention") }}</span>
+          <div class="card-addr-row">
+            <span class="path card-addr" :title="row.path">{{ addressOf(row) }}</span>
+            <button
+              type="button"
+              class="copy-btn"
+              :class="{ copied: copiedPath === row.path }"
+              :title="copiedPath === row.path ? t('discover.copied') : t('discover.copyPath')"
+              :aria-label="copiedPath === row.path ? t('discover.copied') : t('discover.copyPath')"
+              @click.stop.prevent="copyAddress(row)"
+              @keydown.stop
+            >
+              <AppIcon :name="copiedPath === row.path ? 'check' : 'copy'" :size="15" />
+            </button>
+          </div>
+          <div class="card-actions">
+            <button
+              v-if="!isBroken(row) && isStandaloneExternal(row)"
+              type="button"
+              class="btn sm tint card-project-btn"
+              @click.stop.prevent="openProjectModal([row])"
+              @keydown.stop
+            >
+              {{ t("discover.projectToAgents") }}
+            </button>
+            <span class="spacer" />
+            <button
+              type="button"
+              class="btn sm"
+              @click.stop.prevent="openSkillPreview(row)"
+              @keydown.stop
+            >
+              {{ t("common.dryRun") }}
+            </button>
+            <button
+              type="button"
+              class="btn sm danger-ghost"
+              @click.stop.prevent="askDelete(row)"
+              @keydown.stop
+            >
+              {{ t("library.remove") }}
+            </button>
+          </div>
+        </footer>
+      </article>
+    </div>
+
+    <div v-else-if="visible.length && view === 'list'" class="inset-group disc-list">
+      <div
+        v-for="row in visible"
+        :key="row.path"
+        class="inset-row disc-list-row"
+        :class="{
+          selected: selected.includes(row.path),
+          'is-broken': isBroken(row),
+          'flow-in': news.has(row.path),
+        }"
+        :style="flowIn(row.path)"
+        :role="isBroken(row) ? 'listitem' : 'checkbox'"
+        :aria-checked="isBroken(row) ? undefined : selected.includes(row.path)"
+        :aria-label="nameOf(row)"
+        tabindex="0"
+        @click="toggle(row)"
+        @keydown.space.prevent="toggle(row)"
+        @keydown.enter.prevent="toggle(row)"
+      >
+        <span
+          v-if="!isBroken(row)"
+          class="tick list-tick"
+          :class="{ on: selected.includes(row.path) }"
+          aria-hidden="true"
+        />
+        <span v-else class="list-tick-placeholder" aria-hidden="true" />
+        <span class="glyph glyph-sm" :style="{ '--h': hueOf(nameOf(row)) }" aria-hidden="true">{{ initialOf(nameOf(row)) }}</span>
+        <div class="list-main">
+          <div class="list-title-row">
+            <span class="card-name" :title="nameOf(row)">{{ nameOf(row) }}</span>
+            <span v-if="row.client_id" class="src" :style="{ color: clientColor(row.client_id) }" :title="clientTitle(row)" :aria-label="clientTitle(row)">
+              <AppIcon :name="clientIcon(row.client_id)" :size="13" />
+            </span>
+            <span
+              class="chip plain list-chip"
+              :class="entryKindTone(entryKindOf(row))"
+              :title="entryKindTitle(row)"
+            >{{ entryKindLabel(entryKindOf(row)) }}</span>
+            <span v-if="row.kind !== 'skill'" class="chip neutral plain list-chip">{{ t(`discover.kinds.${row.kind}`) }}</span>
+            <span v-if="row.frontmatter_ok === false" class="chip warn list-chip">{{ t("discover.needsAttention") }}</span>
+          </div>
+          <div class="list-meta">
+            <span v-if="row.client_id" class="list-client">{{ clientLabel(row.client_id) }}</span>
+            <span v-if="row.client_id" class="list-sep">·</span>
+            <span class="mono list-path" :title="row.path">{{ addressOf(row) }}</span>
+            <template v-if="descriptionOf(row)">
+              <span class="list-sep">·</span>
+              <span class="list-desc" :title="descriptionOf(row)">{{ descriptionOf(row) }}</span>
+            </template>
+          </div>
+        </div>
+        <div class="list-actions">
           <button
-            v-if="isStandaloneExternal(row)"
+            v-if="!isBroken(row) && isStandaloneExternal(row)"
             type="button"
-            class="btn sm tint card-project-btn"
+            class="btn sm tint"
             @click.stop.prevent="openProjectModal([row])"
             @keydown.stop
           >
@@ -543,22 +825,30 @@ async function adopt() {
           </button>
           <button
             type="button"
-            class="copy-btn"
-            :class="{ copied: copiedPath === row.path }"
-            :title="copiedPath === row.path ? t('discover.copied') : t('discover.copyPath')"
-            :aria-label="copiedPath === row.path ? t('discover.copied') : t('discover.copyPath')"
-            @click.stop.prevent="copyAddress(row)"
+            class="btn sm"
+            @click.stop.prevent="openSkillPreview(row)"
             @keydown.stop
           >
-            <AppIcon :name="copiedPath === row.path ? 'check' : 'copy'" :size="16" />
+            {{ t("common.dryRun") }}
           </button>
-        </footer>
-      </article>
+          <button
+            type="button"
+            class="btn sm danger-ghost"
+            @click.stop.prevent="askDelete(row)"
+            @keydown.stop
+          >
+            {{ t("library.remove") }}
+          </button>
+        </div>
+      </div>
     </div>
     <p v-else-if="!rows.length" class="empty">{{ t("common.empty") }}</p>
     <div v-else class="empty no-match">
       <p>{{ query.trim() ? t("discover.noMatch", { q: query.trim() }) : t("common.empty") }}</p>
       <button v-if="query.trim()" class="btn sm" @click="query = ''">{{ t("discover.clearSearch") }}</button>
+      <button v-else-if="entryFilter !== 'all'" class="btn sm" @click="entryFilter = 'all'">
+        {{ t("discover.allClients") }}
+      </button>
       <button v-else-if="clientFilter !== 'all'" class="btn sm" @click="clientFilter = 'all'">
         {{ t("discover.allClients") }}
       </button>
@@ -569,7 +859,7 @@ async function adopt() {
     </p>
 
     <!-- What the page head carries, kept reachable once it has scrolled away. -->
-    <FloatBar :hidden="dialog || projectModalOpen">
+    <FloatBar :hidden="dialog || projectModalOpen || skillPreviewOpen || Boolean(deleteTarget)">
       <button
         v-if="selectedExternalRows.length"
         type="button"
@@ -762,6 +1052,44 @@ async function adopt() {
         </div>
       </footer>
     </AppOverlay>
+
+    <DetectedPreviewModal
+      :open="skillPreviewOpen"
+      :path="skillPreviewPath"
+      :title="skillPreviewTitle"
+      @close="skillPreviewOpen = false"
+    />
+
+    <AppOverlay :open="Boolean(deleteTarget)" kind="dialog" @close="closeDeleteDialog">
+      <div class="overlay-head">
+        <div>
+          <h3>{{ t("discover.deleteTitle") }}</h3>
+          <p v-if="deleteTarget">{{ t("discover.deleteLead", { name: nameOf(deleteTarget) }) }}</p>
+        </div>
+        <button type="button" class="icon-btn" :disabled="deleting" :aria-label="t('common.close')" @click="closeDeleteDialog">
+          <AppIcon name="close" :size="15" />
+        </button>
+      </div>
+      <div v-if="deleteTarget" class="overlay-body">
+        <div class="inset-group">
+          <div class="inset-row">
+            <span class="muted">{{ t("preview.dirPath") }}</span>
+            <span class="mono">{{ addressOf(deleteTarget) }}</span>
+          </div>
+        </div>
+        <p class="muted" style="font-size: 12px">{{ t("discover.deleteNote") }}</p>
+      </div>
+      <div class="overlay-foot">
+        <div class="right">
+          <button type="button" class="btn ghost" :disabled="deleting" @click="closeDeleteDialog">
+            {{ t("common.cancel") }}
+          </button>
+          <button type="button" class="btn danger" :disabled="deleting" @click="confirmDelete">
+            {{ deleting ? t("discover.deleting") : t("library.remove") }}
+          </button>
+        </div>
+      </div>
+    </AppOverlay>
   </section>
 </template>
 
@@ -842,15 +1170,27 @@ async function adopt() {
 .box svg { fill: none; stroke: currentColor; stroke-width: 2.4; }
 
 /* ---------- cards ---------- */
-.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(268px, 1fr)); gap: 10px; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(268px, 1fr)); gap: 12px; }
 .skill-card {
   display: flex; flex-direction: column; gap: 9px; min-width: 0;
-  padding: 12px 13px 11px; border: 1px solid var(--line); border-radius: var(--radius);
-  background: var(--panel); cursor: pointer;
-  transition: border-color 0.15s, background 0.15s;
+  padding: 13px 14px 11px; border: 0.5px solid var(--line); border-radius: var(--radius);
+  background: var(--group-bg); box-shadow: var(--lift); cursor: pointer;
+  transition: transform 150ms var(--ease), box-shadow 150ms var(--ease), border-color 150ms var(--ease), background 150ms var(--ease);
 }
-.skill-card:hover { border-color: var(--line-strong); background: var(--raised); }
-.skill-card.selected { border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); background: var(--accent-weak); }
+.skill-card:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--popover-shadow);
+  border-color: var(--line-strong);
+}
+.skill-card.selected {
+  box-shadow: 0 0 0 2px var(--accent), var(--lift);
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent-weak) 55%, var(--group-bg));
+}
+.skill-card.selected:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 0 0 2px var(--accent), var(--popover-shadow);
+}
 .skill-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .card-top { display: flex; align-items: flex-start; gap: 10px; min-width: 0; }
 /* Monogram: one letter per skill, hue derived from its name. Muted on purpose — identity, not status. */
@@ -889,10 +1229,49 @@ async function adopt() {
 }
 .card-desc.none { color: var(--faint); }
 .card-foot {
-  display: flex; align-items: center; gap: 8px; min-width: 0; margin-top: auto;
-  padding-top: 8px; border-top: 1px solid var(--line);
+  display: flex; flex-direction: column; gap: 7px; min-width: 0; margin-top: auto;
+  padding-top: 8px; border-top: 0.5px solid var(--line);
 }
+.card-addr-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .card-addr { flex: 1; min-width: 0; font-size: 11px; color: var(--faint); }
+.card-actions { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.danger-ghost { color: var(--bad); }
+.danger-ghost:hover { background: var(--bad-weak, color-mix(in srgb, var(--bad) 12%, transparent)); border-color: color-mix(in srgb, var(--bad) 32%, var(--line)); color: var(--bad); }
+
+/* ---------- list view ---------- */
+.disc-list-row {
+  justify-content: flex-start;
+  gap: 10px;
+  padding: 10px 14px;
+  cursor: pointer;
+  transition: background 140ms var(--ease);
+}
+.disc-list-row:hover { background: var(--fill-quaternary, var(--raised)); }
+.disc-list-row.selected { background: var(--accent-weak); }
+.disc-list-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.list-tick { margin-top: 0; }
+.list-tick-placeholder { width: 16px; height: 16px; flex: none; }
+.skill-card.is-broken { border-color: color-mix(in srgb, var(--bad) 28%, var(--line)); }
+.disc-list-row.is-broken { background: color-mix(in srgb, var(--bad-weak, rgb(255 59 48 / 8%)) 35%, transparent); }
+.glyph-sm { width: 28px; height: 28px; border-radius: 7px; font-size: 12.5px; }
+.list-main { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 2px; }
+.list-title-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.list-chip { height: 18px; padding: 0 6px; font-size: 10.5px; flex: none; }
+.list-meta {
+  display: flex; align-items: center; gap: 5px; min-width: 0;
+  font-size: 11.5px; color: var(--faint);
+}
+.list-client { flex: none; color: var(--dim); }
+.list-sep { flex: none; opacity: 0.55; }
+.list-path {
+  font-size: 11px; color: var(--faint);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 320px; flex: 0 1 auto;
+}
+.list-desc {
+  min-width: 0; flex: 1;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.list-actions { display: flex; align-items: center; gap: 6px; flex: none; }
 /* Sits at the end of the address row, always in the layout so the address never shifts on hover;
    only hover, keyboard focus or the copied state make it visible. */
 .copy-btn {

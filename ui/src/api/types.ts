@@ -136,6 +136,8 @@ export interface DetectedMeta {
   path: string;
   name: string | null;
   description: string | null;
+  entryKind: "dir" | "foreign_link" | "broken_link" | "file";
+  linkTarget: string | null;
 }
 
 /** What the app will do with the content, per entry. */

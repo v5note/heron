@@ -359,7 +359,11 @@ export const useAppStore = defineStore("app", {
       return { ...defaultShortcuts(isMacPlatform(s.platform)), ...s.shortcutOverrides };
     },
     hasCustomShortcuts: (s): boolean => Object.keys(s.shortcutOverrides).length > 0,
-    unmanaged: (s) => s.detected.filter((d) => d.adopt_state === "candidate" && d.kind !== "nested-suspect"),
+    // Project-scoped skills belong to the Projects page and must not be mixed into global adoption.
+    unmanaged: (s) =>
+      s.detected.filter(
+        (d) => d.adopt_state === "candidate" && d.kind !== "nested-suspect" && d.scope !== "project",
+      ),
     nested: (s) => s.detected.filter((d) => d.kind === "nested-suspect"),
     /** Client registry keyed by id; `target.kind` is that id. */
     clientById(s): Record<string, ClientRow> {
@@ -995,11 +999,12 @@ export const useAppStore = defineStore("app", {
       const scan = this.scan;
       // Newest batch on top, in arrival order, each waiting its slot in the fade-in.
       this.detected = [...fresh, ...this.detected];
-      fresh.forEach((row, i) => {
+      const discoverable = fresh.filter((row) => row.scope !== "project" && row.kind !== "nested-suspect");
+      discoverable.forEach((row, i) => {
         scan.newDelays[row.path] = Math.min(i, 4) * 55;
         scan.newPaths.push(row.path);
       });
-      scan.newCount += fresh.length;
+      scan.newCount += discoverable.length;
       scan.found = Math.max(scan.found, scan.newCount);
     },
     finishScan(kind: "done" | "canceled", found: number, truncated: boolean, limit = DIR_CEILING) {

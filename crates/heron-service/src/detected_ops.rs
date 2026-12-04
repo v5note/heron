@@ -177,9 +177,9 @@ fn target_entry_path(detected_path: &Path) -> PathBuf {
     }
 }
 
-/// Inspect an unmanaged skill entry without following or mutating it.
-pub fn preview_detected(path: &str) -> Result<DetectedPreview> {
-    let detected_path = Path::new(path);
+/// Classify an unmanaged detected path (`.../SKILL.md` or standalone file/dir) into
+/// `"dir" | "foreign_link" | "broken_link" | "file"` plus its symlink target if any.
+pub(crate) fn probe_entry_kind(detected_path: &Path) -> Result<(PathBuf, String, Option<String>)> {
     let skill_dir = target_entry_path(detected_path);
     let info = link::probe(&skill_dir)?;
 
@@ -201,6 +201,14 @@ pub fn preview_detected(path: &str) -> Result<DetectedPreview> {
         LinkKind::Missing => ("broken_link", None),
     };
 
+    Ok((skill_dir, entry_kind.to_owned(), link_target))
+}
+
+/// Inspect an unmanaged skill entry without following or mutating it.
+pub fn preview_detected(path: &str) -> Result<DetectedPreview> {
+    let detected_path = Path::new(path);
+    let (skill_dir, entry_kind, link_target) = probe_entry_kind(detected_path)?;
+
     let (content, truncated) = if entry_kind != "broken_link" && detected_path.is_file() {
         read_head_utf8(detected_path)?
     } else {
@@ -210,7 +218,7 @@ pub fn preview_detected(path: &str) -> Result<DetectedPreview> {
     Ok(DetectedPreview {
         path: path.to_owned(),
         skill_dir: skill_dir.to_string_lossy().to_string(),
-        entry_kind: entry_kind.to_owned(),
+        entry_kind,
         link_target,
         content,
         truncated,

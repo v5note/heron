@@ -6,7 +6,7 @@ export type IconName =
   | "overview" | "library" | "discover" | "sources" | "projects" | "upgrades" | "doctor" | "settings"
   | "sun" | "moon" | "auto" | "search" | "refresh" | "check" | "close" | "plus" | "external" | "alert" | "chevron" | "copy"
   | "grid" | "list" | "globe" | "spark" | "terminal" | "pointer" | "braces" | "home" | "help"
-  | "robot" | "rocket" | "star" | "cube" | "bolt" | "code" | "sparkles" | "trash" | "download" | "sidebar";
+  | "robot" | "rocket" | "star" | "cube" | "bolt" | "code" | "sparkles" | "trash" | "download" | "sidebar" | "market";
 
 const PATHS: Record<IconName, string> = {
   overview: '<path d="M3 12h4l2.5-6 4 12 2.5-6H21"/>',
@@ -52,6 +52,7 @@ const PATHS: Record<IconName, string> = {
   trash: '<path d="M4.5 7h15"/><path d="M9.5 7V4.5h5V7"/><path d="M6.5 7l1 12.5h9l1-12.5"/><path d="M10 10.5v6M14 10.5v6"/>',
   download: '<path d="M12 4v10"/><path d="M7.5 10.5 12 15l4.5-4.5"/><path d="M4.5 19.5h15"/>',
   sidebar: '<rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M9.5 4.5v15"/>',
+  market: '<path d="M3 9h18l-1.5 10a2 2 0 0 1-2 1.7H6.5a2 2 0 0 1-2-1.7L3 9Z"/><path d="M8 9V6.5a4 4 0 0 1 8 0V9"/>',
 };
 </script>
 

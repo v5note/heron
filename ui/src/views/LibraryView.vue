@@ -223,6 +223,15 @@ onMounted(async () => {
               {{ t("library.viewList") }}
             </button>
           </div>
+          <button
+            type="button"
+            class="btn sm"
+            :title="t('libraryExtra.marketInstallHint')"
+            @click="router.push('/sources')"
+          >
+            <AppIcon name="plus" :size="12" />
+            <span>{{ t("libraryExtra.marketInstall") }}</span>
+          </button>
         </div>
       </div>
 

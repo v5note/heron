@@ -180,6 +180,25 @@ button { background: none; border: 0; padding: 0; cursor: pointer; }
   width: 6px; height: 6px; border-radius: 50%;
   background: var(--orange);
 }
+.sb-badge-warn {
+  margin-left: auto;
+  min-width: 18px;
+  height: 17px;
+  padding: 0 5px;
+  border-radius: 99px;
+  background: var(--orange);
+  color: #ffffff;
+  font-size: 10.5px;
+  line-height: 17px;
+  font-weight: 600;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.sb-ok-dot {
+  margin-left: auto;
+  width: 6px; height: 6px; border-radius: 50%;
+  background: var(--green);
+}
 
 .sb-agents {
   flex: 1;
@@ -1156,7 +1175,7 @@ button { background: none; border: 0; padding: 0; cursor: pointer; }
     <button class="sb-add" id="btnSidebarAddAgent">+ 添加自定义 Agent</button>
 
     <div class="sb-bottom">
-      <div class="sb-maint-dock" id="sbMaint" role="navigation" aria-label="维护"></div>
+      <div class="sb-maint-dock" id="sbMaint" role="navigation" aria-label="扩展与维护"></div>
       <div class="sb-status-bar" id="sbStatusBar"></div>
     </div>
   </aside>
@@ -1209,7 +1228,7 @@ button { background: none; border: 0; padding: 0; cursor: pointer; }
 const state = {
   appearance: "light", // light (default) | dark
   os: "mac",           // mac | windows
-  view: "graph",       // graph | library | install | favorites
+  view: "graph",       // graph | library | discover | favorites | install | upgrades | doctor | projects | settings
   focusType: "agent",  // agent | skill
   focusId: "claude",   // agent.id or skill.slug
   openMenuId: null,    // unmanaged item overflow menu id
@@ -1217,6 +1236,9 @@ const state = {
   libFilter: "all",    // all | distributed | undistributed
   libLayout: "grid",   // grid | list
   libSelectedSlug: "huashu-design",
+  discoverAgentFilter: "all",
+  discoverKindFilter: "all", // all | adoptable | broken
+  discoverQuery: "",
   mktCategory: "全部",
   mktSource: "all",
   favFilter: "all",    // all | pending | installed
@@ -1448,12 +1470,12 @@ function showToast(msg) {
 const NAVS = [
   { id: "graph", label: "关系星图", svg: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="6" cy="7" r="2.5"/><circle cx="6" cy="17" r="2.5"/><circle cx="18" cy="12" r="2.5"/><path d="M8.5 7.8 15.6 11.2M8.5 16.2 15.6 12.8"/></svg>' },
   { id: "library", label: "公共库", svg: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/></svg>' },
-  { id: "install", label: "发现与安装", svg: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 4v11m0 0-4-4m4 4 4-4M5 20h14"/></svg>' },
+  { id: "discover", label: "待收拢", fullTitle: "待收拢", svg: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 13V6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v7"/><path d="M4 13h4l2 3h4l2-3h4v5a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-5z"/></svg>' },
   { id: "favorites", label: "我的收藏", svg: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m12 3 2.7 5.5 6 .9-4.3 4.2 1 6-5.4-2.8-5.4 2.8 1-6L3.3 9.4l6-.9L12 3z"/></svg>' }
 ];
 
 const MAINT_NAVS = [
-  { id: "discover", label: "收拢", fullTitle: "待收拢", svg: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 13V6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v7"/><path d="M4 13h4l2 3h4l2-3h4v5a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-5z"/></svg>' },
+  { id: "install", label: "市场", fullTitle: "市场安装", svg: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 9h18l-1.5 10a2 2 0 0 1-2 1.7H6.5a2 2 0 0 1-2-1.7L3 9Z"/><path d="M8 9V6.5a4 4 0 0 1 8 0V9"/></svg>' },
   { id: "upgrades", label: "更新", fullTitle: "更新", svg: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="m8.5 12 3.5-3.5 3.5 3.5M12 8.5v7"/></svg>' },
   { id: "doctor", label: "体检", fullTitle: "体检", svg: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 12h4l2.5-6 4 12 2.5-6H21"/></svg>' },
   { id: "projects", label: "项目", fullTitle: "项目", svg: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/></svg>' },
@@ -1476,15 +1498,25 @@ function renderChrome() {
   document.querySelectorAll("#osSeg button").forEach(b => b.classList.toggle("active", b.dataset.os === state.os));
   document.querySelectorAll("#scaleSeg button").forEach(b => b.classList.toggle("active", b.dataset.scale === state.scaleMode));
 
+  const pending = adoptable().length;
   const navEl = document.getElementById("sbNav");
-  navEl.innerHTML = NAVS.map(n => `
-    <button class="sb-item ${state.view === n.id ? "active" : ""}" data-nav="${n.id}">
-      <span class="ic">${n.svg}</span>
-      <span>${n.label}</span>
-      ${n.id === "library" ? `<span class="cnt">${state.skills.length}</span>` : ""}
-      ${n.id === "favorites" ? `<span class="cnt">${state.favorites.length}</span>` : ""}
-    </button>
-  `).join("");
+  navEl.innerHTML = NAVS.map(n => {
+    let tail = "";
+    if (n.id === "library") tail = `<span class="cnt">${state.skills.length}</span>`;
+    else if (n.id === "favorites") tail = `<span class="cnt">${state.favorites.length}</span>`;
+    else if (n.id === "discover") {
+      tail = pending > 0
+        ? `<span class="sb-badge-warn" title="${pending} 项未收拢 Skill">${fmtBadge(pending)}</span>`
+        : `<span class="sb-ok-dot" title="全部本机目录已整洁"></span>`;
+    }
+    return `
+      <button class="sb-item ${state.view === n.id ? "active" : ""}" data-nav="${n.id}">
+        <span class="ic" ${n.id === "discover" && pending > 0 ? 'style="color:var(--orange);"' : ""}>${n.svg}</span>
+        <span>${n.label}</span>
+        ${tail}
+      </button>
+    `;
+  }).join("");
   navEl.querySelectorAll("[data-nav]").forEach(b => b.addEventListener("click", () => {
     state.view = b.dataset.nav;
     renderAll();
@@ -1498,7 +1530,7 @@ function renderChrome() {
       <button class="sb-item ${active ? "active" : ""}" data-sb-ag="${esc(a.id)}">
         <span style="width:8px;height:8px;border-radius:3px;background:${a.tint};flex:none;"></span>
         <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(a.name)}</span>
-        ${hasUnm ? `<span class="sb-dot" title="含待处理项"></span>` : ""}
+        ${hasUnm ? `<span class="sb-dot" title="含待收拢项"></span>` : ""}
       </button>
     `;
   }).join("");
@@ -1509,16 +1541,14 @@ function renderChrome() {
     renderAll();
   }));
 
-  const pending = adoptable().length;
   const upCnt = state.upgrades.length;
   const docIssues = doctorIssueCount();
   const maintEl = document.getElementById("sbMaint");
   maintEl.innerHTML = MAINT_NAVS.map(m => {
     let badgeHtml = "";
     let tip = m.fullTitle;
-    if (m.id === "discover" && pending > 0) {
-      badgeHtml = `<span class="sb-maint-badge warn">${fmtBadge(pending)}</span>`;
-      tip = `${m.fullTitle} (${pending} 项可收拢)`;
+    if (m.id === "install") {
+      tip = "市场安装（从开放市场或 Git 仓库搜索安装）";
     } else if (m.id === "upgrades" && upCnt > 0) {
       badgeHtml = `<span class="sb-maint-badge warn">${fmtBadge(upCnt)}</span>`;
       tip = `${m.fullTitle} (${upCnt} 项可更新)`;
@@ -2305,6 +2335,10 @@ function renderLibraryView(area) {
               <button class="${state.libLayout === "grid" ? "active" : ""}" data-ll="grid">卡片</button>
               <button class="${state.libLayout === "list" ? "active" : ""}" data-ll="list">列表</button>
             </div>
+            <button class="mac-btn" id="btnLibGoMarket" title="从开放市场或 Git 仓库安装新 Skill">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>
+              <span>市场安装</span>
+            </button>
           </div>
 
           ${state.libLayout === "grid" ? `
@@ -2409,6 +2443,7 @@ function renderLibraryView(area) {
   });
   area.querySelectorAll("[data-lf]").forEach(b => b.addEventListener("click", () => { state.libFilter = b.dataset.lf; renderLibraryView(area); }));
   area.querySelectorAll("[data-ll]").forEach(b => b.addEventListener("click", () => { state.libLayout = b.dataset.ll; renderLibraryView(area); }));
+  document.getElementById("btnLibGoMarket")?.addEventListener("click", () => { state.view = "install"; renderAll(); });
   area.querySelectorAll("[data-lib-pick]").forEach(b => b.addEventListener("click", () => { state.libSelectedSlug = b.dataset.libPick; renderLibraryView(area); }));
   document.getElementById("btnLibToGraph")?.addEventListener("click", () => {
     state.view = "graph"; state.focusType = "skill"; state.focusId = selSkill.slug; renderAll();
@@ -2619,54 +2654,114 @@ function renderFavoritesView(area) {
   }));
 }
 
-// ---------- Maintenance Views (Bottom Utility Dock Destinations) ----------
+// ---------- Core Workspace View: Local Unmanaged Discovery & Adoption (待收拢) ----------
 function renderDiscoverView(area) {
-  const cands = adoptable();
-  const broken = state.unmanaged.filter(u => u.kind === "broken");
   const allList = state.unmanaged.filter(u => !u.ignored);
+  const cands = adoptable();
+  const broken = allList.filter(u => u.kind === "broken");
+
+  // Agents that have at least one unmanaged item
+  const agentCounts = new Map();
+  allList.forEach(u => agentCounts.set(u.agentId, (agentCounts.get(u.agentId) || 0) + 1));
+  if (state.discoverAgentFilter !== "all" && !agentCounts.has(state.discoverAgentFilter)) {
+    state.discoverAgentFilter = "all";
+  }
+
+  const q = state.discoverQuery.trim().toLowerCase();
+  const filtered = allList.filter(u => {
+    if (state.discoverAgentFilter !== "all" && u.agentId !== state.discoverAgentFilter) return false;
+    if (state.discoverKindFilter === "adoptable" && u.kind === "broken") return false;
+    if (state.discoverKindFilter === "broken" && u.kind !== "broken") return false;
+    if (!q) return true;
+    const ag = state.agents.find(a => a.id === u.agentId);
+    const raw = state.os === "windows" ? u.rawWin : u.rawMac;
+    return (u.slug + " " + u.note + " " + raw + " " + (ag ? ag.name : u.agentId)).toLowerCase().includes(q);
+  });
+  const filteredAdoptable = filtered.filter(u => u.kind !== "broken");
 
   area.innerHTML = `
     <div class="center-scroll">
       <div class="wide-wrap">
         <div class="gallery-toolbar">
           <div>
-            <div style="font-size:15px;font-weight:600;">散落 Skill 待收拢</div>
-            <div style="font-size:12px;color:var(--label-3);margin-top:2px;">将各本机 Agent 目录中尚未托管的 Skill 去重收拢至 <span class="mono">${esc(storePath())}</span> 并自动建立${linkWord()}。</div>
+            <div style="font-size:15px;font-weight:600;">本机待收拢 Skill</div>
+            <div style="font-size:12px;color:var(--label-3);margin-top:2px;">已自动扫描本机 ${agentCounts.size} 个 Agent 目录；将散落 Skill 去重收拢至 <span class="mono">${esc(storePath())}</span> 并自动建立${linkWord()}。</div>
           </div>
           <div class="spacer"></div>
           ${cands.length ? `<button class="mac-btn blue" id="btnDiscAdoptAll">一键收拢全部 (${cands.length})</button>` : ""}
         </div>
 
         ${allList.length ? `
-          <div>
-            <div class="insp-group-label"><span>扫描发现 (${allList.length})</span><span>可收拢 ${cands.length}${broken.length ? ` · 坏链 ${broken.length}` : ""}</span></div>
-            <div class="inset-group">
-              ${allList.map(u => {
-                const ag = state.agents.find(a => a.id === u.agentId);
-                const raw = state.os === "windows" ? u.rawWin : u.rawMac;
-                const isBroken = u.kind === "broken";
+          <div class="gallery-toolbar" style="gap:8px;">
+            <label class="search-field" style="flex:1;min-width:200px;">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="var(--label-3)" stroke-width="1.8"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+              <input id="discQ" type="search" value="${esc(state.discoverQuery)}" placeholder="搜索待收拢 Skill 名称、路径或来源 Agent..." />
+            </label>
+            <div class="mac-seg">
+              <button class="${state.discoverKindFilter === "all" ? "active" : ""}" data-dk="all">全部 (${allList.length})</button>
+              <button class="${state.discoverKindFilter === "adoptable" ? "active" : ""}" data-dk="adoptable">可收拢 (${cands.length})</button>
+              ${broken.length ? `<button class="${state.discoverKindFilter === "broken" ? "active" : ""}" data-dk="broken">坏链 (${broken.length})</button>` : ""}
+            </div>
+          </div>
+
+          ${agentCounts.size > 1 ? `
+            <div class="cat-pills">
+              <button class="cat-pill ${state.discoverAgentFilter === "all" ? "active" : ""}" data-da="all">全部 Agent (${allList.length})</button>
+              ${Array.from(agentCounts.entries()).map(([aid, cnt]) => {
+                const ag = state.agents.find(a => a.id === aid);
                 return `
-                  <div class="inset-row">
-                    <div class="row-left">
-                      <span style="width:9px;height:9px;border-radius:3px;background:${ag ? ag.tint : "#8e8e93"};flex:none;"></span>
-                      <div style="min-width:0;flex:1;">
-                        <div style="display:flex;align-items:center;gap:6px;">
-                          <span class="row-name">${esc(u.slug)}</span>
-                          <span class="node-pill" style="${isBroken ? "background:var(--red-soft);color:var(--red);" : "background:var(--orange-soft);color:var(--orange-text);"}">${isBroken ? "失效坏链" : (u.kind === "symlink" ? "外部软链" : "本地目录")}</span>
-                        </div>
-                        <div class="row-meta mono" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(ag ? ag.name : u.agentId)} · ${esc(raw)} · ${esc(u.note)}</div>
-                      </div>
-                    </div>
-                    <div style="display:flex;align-items:center;gap:6px;flex:none;">
-                      <button class="mac-btn sm" data-disc-prev="${esc(u.id)}">预览</button>
-                      ${isBroken
-                        ? `<button class="mac-btn sm" style="color:var(--red);" data-disc-rm="${esc(u.id)}">移除</button>`
-                        : `<button class="mac-btn blue sm" data-disc-adopt="${esc(u.id)}">收拢</button><button class="mac-btn sm" style="color:var(--red);" data-disc-rm="${esc(u.id)}">移除</button>`}
-                    </div>
-                  </div>
+                  <button class="cat-pill ${state.discoverAgentFilter === aid ? "active" : ""}" data-da="${esc(aid)}" style="display:inline-flex;align-items:center;gap:5px;">
+                    <span style="width:7px;height:7px;border-radius:2px;background:${ag ? ag.tint : "#8e8e93"};"></span>
+                    <span>${esc(ag ? ag.name : aid)} (${cnt})</span>
+                  </button>
                 `;
               }).join("")}
             </div>
+          ` : ""}
+
+          <div>
+            <div class="insp-group-label">
+              <span>扫描发现 (${filtered.length}${filtered.length !== allList.length ? ` / ${allList.length}` : ""})</span>
+              <span>可收拢 ${filteredAdoptable.length}${broken.length ? ` · 坏链 ${broken.length}` : ""}</span>
+            </div>
+            ${filtered.length ? `
+              <div class="inset-group">
+                ${filtered.map(u => {
+                  const ag = state.agents.find(a => a.id === u.agentId);
+                  const raw = state.os === "windows" ? u.rawWin : u.rawMac;
+                  const isBroken = u.kind === "broken";
+                  return `
+                    <div class="inset-row">
+                      <div class="row-left">
+                        <span style="width:9px;height:9px;border-radius:3px;background:${ag ? ag.tint : "#8e8e93"};flex:none;"></span>
+                        <div style="min-width:0;flex:1;">
+                          <div style="display:flex;align-items:center;gap:6px;">
+                            <span class="row-name">${esc(u.slug)}</span>
+                            <span class="node-pill" style="${isBroken ? "background:var(--red-soft);color:var(--red);" : "background:var(--orange-soft);color:var(--orange-text);"}">${isBroken ? "失效坏链" : (u.kind === "symlink" ? "外部软链" : "本地目录")}</span>
+                          </div>
+                          <div class="row-meta mono" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(ag ? ag.name : u.agentId)} · ${esc(raw)} · ${esc(u.note)}</div>
+                        </div>
+                      </div>
+                      <div style="display:flex;align-items:center;gap:6px;flex:none;">
+                        <button class="mac-btn sm" data-disc-prev="${esc(u.id)}">预览</button>
+                        ${isBroken
+                          ? `<button class="mac-btn sm" style="color:var(--red);" data-disc-rm="${esc(u.id)}">移除</button>`
+                          : `<button class="mac-btn blue sm" data-disc-adopt="${esc(u.id)}">收拢</button><button class="mac-btn sm" style="color:var(--red);" data-disc-rm="${esc(u.id)}">移除</button>`}
+                      </div>
+                    </div>
+                  `;
+                }).join("")}
+              </div>
+            ` : `
+              <div class="inset-group">
+                <div class="inset-row">
+                  <div class="row-left">
+                    <div class="row-meta">当前筛选条件下没有匹配的待收拢 Skill。</div>
+                  </div>
+                  <button class="mac-btn sm" id="btnDiscResetFilter">重置筛选</button>
+                </div>
+              </div>
+            `}
           </div>
         ` : `
           <div class="inset-group">
@@ -2686,6 +2781,21 @@ function renderDiscoverView(area) {
     </div>
   `;
 
+  document.getElementById("discQ")?.addEventListener("input", e => {
+    state.discoverQuery = e.target.value;
+    renderDiscoverView(area);
+    const inp = document.getElementById("discQ");
+    inp.focus();
+    inp.setSelectionRange(inp.value.length, inp.value.length);
+  });
+  area.querySelectorAll("[data-dk]").forEach(b => b.addEventListener("click", () => { state.discoverKindFilter = b.dataset.dk; renderDiscoverView(area); }));
+  area.querySelectorAll("[data-da]").forEach(b => b.addEventListener("click", () => { state.discoverAgentFilter = b.dataset.da; renderDiscoverView(area); }));
+  document.getElementById("btnDiscResetFilter")?.addEventListener("click", () => {
+    state.discoverQuery = "";
+    state.discoverAgentFilter = "all";
+    state.discoverKindFilter = "all";
+    renderDiscoverView(area);
+  });
   document.getElementById("btnDiscAdoptAll")?.addEventListener("click", openAdoptSheet);
   document.getElementById("btnDiscToGraph")?.addEventListener("click", () => { state.view = "graph"; renderAll(); });
   area.querySelectorAll("[data-disc-prev]").forEach(b => b.addEventListener("click", () => openPreviewSheet(b.dataset.discPrev)));
@@ -3748,6 +3858,7 @@ function openAdoptSheet() {
       </div>
     </div>
     <div class="sheet-foot">
+      <button class="mac-btn tint" id="shWzGoDiscover" style="margin-right:auto;">打开待收拢列表</button>
       <button class="mac-btn" onclick="closeSheet()">取消</button>
       <button class="mac-btn blue" id="shWzGo">立即收拢并建立连线</button>
     </div>
@@ -3755,6 +3866,11 @@ function openAdoptSheet() {
   box.querySelectorAll("[data-sh-wz]").forEach(i => i.addEventListener("change", () => {
     if (i.checked) picked.add(i.dataset.shWz); else picked.delete(i.dataset.shWz);
   }));
+  document.getElementById("shWzGoDiscover")?.addEventListener("click", () => {
+    closeSheet();
+    state.view = "discover";
+    renderAll();
+  });
   document.getElementById("shWzGo")?.addEventListener("click", () => {
     Array.from(picked).forEach(id => adoptOne(id, "auto"));
     closeSheet();
