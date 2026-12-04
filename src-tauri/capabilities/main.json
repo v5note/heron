@@ -9,6 +9,7 @@
     "core:default",
     "opener:default",
     "updater:default",
+    "process:allow-restart",
     "autostart:default",
     "core:menu:allow-new",
     "core:menu:allow-set-as-app-menu",

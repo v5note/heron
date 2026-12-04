@@ -1,3 +1,4 @@
+import { fileURLToPath, URL } from "node:url";
 import { defineConfig } from "vite";
 import vue from "@vitejs/plugin-vue";
 
@@ -5,7 +6,18 @@ import vue from "@vitejs/plugin-vue";
 export default defineConfig({
   plugins: [vue()],
   clearScreen: false,
-  server: { port: 5183, strictPort: true },
+  resolve: {
+    alias: {
+      "@releases": fileURLToPath(new URL("../releases", import.meta.url)),
+    },
+  },
+  server: {
+    port: 5183,
+    strictPort: true,
+    fs: {
+      allow: [fileURLToPath(new URL("..", import.meta.url))],
+    },
+  },
   build: {
     outDir: "dist",
     emptyOutDir: true,

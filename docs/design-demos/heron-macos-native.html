@@ -989,12 +989,61 @@ button { background: none; border: 0; padding: 0; cursor: pointer; }
   border-radius: 7px; background: var(--group-bg);
   border: 0.5px solid var(--hairline-strong); font-size: 13px;
 }
+.sheet.wide { width: 680px; max-width: 94%; }
 .preview-pre {
   margin: 0; padding: 12px; border-radius: 8px;
   background: var(--group-bg); border: 0.5px solid var(--hairline);
   font-family: var(--font-mono); font-size: 11.5px; line-height: 17px;
   white-space: pre-wrap; color: var(--label-2);
 }
+.rn-head-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.rn-ver-pill {
+  display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: 99px;
+  background: var(--blue-soft); color: var(--blue); font-family: var(--font-mono); font-size: 11px; font-weight: 600;
+}
+.rn-ver-pill.current { background: var(--fill-tertiary); color: var(--label-2); }
+.md-view {
+  padding: 14px 16px; border-radius: 9px;
+  background: var(--group-bg); border: 0.5px solid var(--hairline);
+  font-size: 13px; line-height: 1.65; color: var(--label);
+  user-select: text;
+}
+.md-view > :first-child { margin-top: 0; }
+.md-view > :last-child { margin-bottom: 0; }
+.md-view h1 { font-size: 17px; font-weight: 700; margin: 14px 0 8px; padding-bottom: 6px; border-bottom: 0.5px solid var(--hairline); }
+.md-view h2 { font-size: 15px; font-weight: 700; margin: 16px 0 8px; }
+.md-view h3 { font-size: 13.5px; font-weight: 600; margin: 14px 0 6px; }
+.md-view h4 { font-size: 13px; font-weight: 600; margin: 12px 0 4px; color: var(--label-2); }
+.md-view p { margin: 8px 0; color: var(--label-2); }
+.md-view strong { color: var(--label); font-weight: 600; }
+.md-view ul, .md-view ol { margin: 6px 0; padding-left: 20px; color: var(--label-2); }
+.md-view li { margin: 4px 0; }
+.md-view li > ul, .md-view li > ol { margin: 4px 0 2px; }
+.md-view code {
+  font-family: var(--font-mono); font-size: 11.5px; padding: 1px 5px; border-radius: 4px;
+  background: var(--fill-quaternary); border: 0.5px solid var(--hairline); color: var(--label);
+}
+.md-view pre {
+  margin: 10px 0; padding: 10px 12px; border-radius: 7px; overflow-x: auto;
+  background: var(--fill-quaternary); border: 0.5px solid var(--hairline);
+}
+.md-view pre code { padding: 0; border: 0; background: transparent; font-size: 11.5px; line-height: 1.55; }
+.md-view blockquote {
+  margin: 10px 0; padding: 8px 12px; border-left: 3px solid var(--blue);
+  background: var(--fill-quaternary); border-radius: 0 6px 6px 0; color: var(--label-2);
+}
+.md-view blockquote p { margin: 0; }
+.md-view hr { border: 0; border-top: 0.5px solid var(--hairline); margin: 14px 0; }
+.md-view a { color: var(--blue); text-decoration: none; }
+.md-view a:hover { text-decoration: underline; }
+.md-view table {
+  width: 100%; border-collapse: collapse; margin: 10px 0; font-size: 12px;
+}
+.md-view th, .md-view td {
+  padding: 6px 10px; border: 0.5px solid var(--hairline); text-align: left;
+}
+.md-view th { background: var(--fill-quaternary); font-weight: 600; color: var(--label); }
+.md-view td { color: var(--label-2); }
 
 .toast {
   position: absolute;
@@ -1249,7 +1298,76 @@ const state = {
   focusOnlyEdges: true,
   showAbsentAgents: false,
   gitVersion: "2.50.1",
-  appVersion: "v0.1.0",
+  appVersion: "v0.2.0",
+  appUpdate: {
+    version: "0.2.1",
+    date: "2026-12-04",
+    notes: `# Heron v0.2.1
+
+[中文说明](#中文说明) · [English Release Notes](#english-release-notes)
+
+---
+
+## 中文说明
+
+**Heron（苍鹭）v0.2.1** 聚焦**外部 Skill 收拢、软链管理与体检修复体验**：新增外部 Skill **就地引用（\`live-bind\`）**并直接投影到多个目标 Agent；将**「待收拢」提升为工作台一级页面**；**体检页新增坏链重投影与重复合并等单项/批量修复**。
+
+### 更新亮点
+
+- **外部 Skill 就地引用与直接投影**
+  - 待收拢页支持将独立的外部 Skill **就地引用（\`live-bind\`）**入库——不移动原目录，直接投影到多个目标 Agent
+  - 投影判定改为按真实路径（canonical path）比较，已存在的等价链接会自动补录到索引中
+- **「待收拢」升级为工作台一级页面**
+  - 支持按类型筛选（真实目录、外部软链、坏链、单文件）、网格/列表视图切换、就地预览与安全删除
+- **体检页（Doctor）新增一键修复能力**
+  - 支持坏链重投影、取消投影以及重复 Skill 合并等单项与批量修复操作
+
+### 升级与安装
+
+| 平台 | 安装包 | 系统要求 |
+|---|---|---|
+| macOS (Apple Silicon) | \`Heron_0.2.1_aarch64.dmg\` | macOS 12+ |
+| Windows (x64) | \`Heron_0.2.1_x64-setup.exe\` | Windows 10 1803+ |
+| Linux (x64) | \`Heron_0.2.1_amd64.AppImage\` | WebKitGTK 4.1 |
+
+> **环境依赖**：需要本机已安装 **Git 2.38+**（三方合并依赖 \`git merge-tree --write-tree\`）。
+
+---
+
+## English Release Notes
+
+**Heron v0.2.1** focuses on **external skill adoption, symlink handling, and one-click health fixes**.
+
+### What's New
+
+- **In-Place Binding (\`live-bind\`) & Direct Multi-Agent Projection**
+- **Pending Adoption Promoted to a Top-Level Workbench View**
+- **One-Click & Batch Doctor Fixes**`
+  },
+  currentReleaseNotes: `# Heron v0.2.0
+
+[中文说明](#中文说明) · [English Release Notes](#english-release-notes)
+
+---
+
+## 中文说明
+
+**Heron（苍鹭）v0.2.0** 是一次大型界面与体验升级版本：桌面端全面重构为**原生 macOS 风格布局**，新增**自定义 Agent、本机待收拢管理、批量收拢**等核心能力；**检查更新改为后台任务**；**回收站支持预览与单项还原**；首次新增 **Linux（x64）** 平台支持。
+
+### 更新亮点
+
+- **全新原生桌面布局**：macOS 使用 Overlay 原生标题栏，Windows 使用自绘标题栏，侧边栏底部改为维护坞站
+- **自定义 Agent 与本机待收拢管理**：自动发现未知 Agent 目录，支持批量收拢与 \`.heron-projection.json\` 标记
+- **回收站增强**：支持搜索、\`SKILL.md\` 预览、单项与批量还原及同名冲突拦截
+- **首次支持 Linux（x64）**：新增 AppImage 与 deb 安装包，并支持 minisign 验签自动更新
+
+> 所有应用内更新包均经过内置 minisign 公钥签名校验。
+
+---
+
+## English Release Notes
+
+**Heron v0.2.0** introduces a **native macOS-style layout**, custom agents, background update checks, enhanced recycle bin preview & restore, and **first-class Linux (x64) support**.`,
   defaultLinkMode: "link",
   selectedProjectId: "p1",
   projectSearch: "",
@@ -3394,9 +3512,14 @@ function renderSettingsView(area) {
           <div class="inset-row set-row">
             <div class="set-row-info">
               <div class="row-name">应用更新</div>
-              <div class="set-row-meta">已是最新版本 (${esc(state.appVersion)})</div>
+              <div class="set-row-meta">${state.appUpdate ? `发现新版本 v${esc(state.appUpdate.version)}（当前 ${esc(state.appVersion)}）` : `当前版本 ${esc(state.appVersion)}`}</div>
             </div>
-            <button class="mac-btn sm" id="btnCheckUpd">检查更新</button>
+            <div class="trash-row-ctrl">
+              <button class="mac-btn sm" id="btnReleaseNotes">${state.appUpdate ? "更新说明" : "版本说明"}</button>
+              ${state.appUpdate
+                ? `<button class="mac-btn sm blue" id="btnInstallUpd">下载并重启</button>`
+                : `<button class="mac-btn sm" id="btnCheckUpd">检查更新</button>`}
+            </div>
           </div>
         </div>
       </div>
@@ -3497,7 +3620,15 @@ function renderSettingsView(area) {
   area.querySelectorAll("[data-set-kbd]").forEach(b => b.addEventListener("click", () => {
     showToast(`请按下「${b.dataset.setKbd}」的新快捷键（原型演示）`);
   }));
-  document.getElementById("btnCheckUpd")?.addEventListener("click", () => showToast("已是最新版本"));
+  document.getElementById("btnCheckUpd")?.addEventListener("click", () => {
+    showToast("已是最新版本");
+  });
+  document.getElementById("btnReleaseNotes")?.addEventListener("click", () => {
+    openReleaseNotesSheet(state.appUpdate ? "available" : "current");
+  });
+  document.getElementById("btnInstallUpd")?.addEventListener("click", () => {
+    showToast(`正在下载并安装 v${state.appUpdate.version}，完成后将自动重启（原型演示）`);
+  });
   document.getElementById("btnProxyToggle")?.addEventListener("click", () => {
     state.settingsProxyUrl = document.getElementById("proxyField")?.value || "";
     state.settingsProxyEnabled = !state.settingsProxyEnabled;
@@ -3536,12 +3667,204 @@ function renderSettingsView(area) {
 // ==========================================================================
 // 5. Native Sheets & Actions
 // ==========================================================================
-function closeSheet() { document.getElementById("sheetScrim").classList.remove("open"); }
+function closeSheet() {
+  document.getElementById("sheetScrim").classList.remove("open");
+  document.getElementById("sheetBox").classList.remove("wide");
+}
 function openSheet(html) {
   const box = document.getElementById("sheetBox");
   box.innerHTML = html;
   document.getElementById("sheetScrim").classList.add("open");
   return box;
+}
+
+function slugifyHeading(text) {
+  return text.toLowerCase().trim().replace(/[^\w\u4e00-\u9fa5\s-]/g, "").replace(/\s+/g, "-");
+}
+
+function appendInlineMd(parent, raw) {
+  const re = /(`[^`]+`|\*\*[^*]+\*\*|\*[^*]+\*|\[[^\]]+\]\([^)\s]+\))/g;
+  let last = 0;
+  let m;
+  while ((m = re.exec(raw)) !== null) {
+    if (m.index > last) parent.appendChild(document.createTextNode(raw.slice(last, m.index)));
+    const tok = m[0];
+    if (tok.startsWith("`")) {
+      const el = document.createElement("code");
+      el.textContent = tok.slice(1, -1);
+      parent.appendChild(el);
+    } else if (tok.startsWith("**")) {
+      const el = document.createElement("strong");
+      el.textContent = tok.slice(2, -2);
+      parent.appendChild(el);
+    } else if (tok.startsWith("*")) {
+      const el = document.createElement("em");
+      el.textContent = tok.slice(1, -1);
+      parent.appendChild(el);
+    } else if (tok.startsWith("[")) {
+      const splitIdx = tok.indexOf("](");
+      const label = tok.slice(1, splitIdx);
+      const href = tok.slice(splitIdx + 2, -1);
+      const a = document.createElement("a");
+      a.textContent = label;
+      a.href = "#";
+      if (href.startsWith("#")) a.dataset.mdAnchor = href.slice(1);
+      parent.appendChild(a);
+    }
+    last = re.lastIndex;
+  }
+  if (last < raw.length) parent.appendChild(document.createTextNode(raw.slice(last)));
+}
+
+function renderMarkdownInto(container, md) {
+  container.textContent = "";
+  const lines = String(md || "").replace(/\r\n?/g, "\n").split("\n");
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    if (!line.trim()) { i++; continue; }
+    if (/^```/.test(line.trim())) {
+      const codeLines = [];
+      i++;
+      while (i < lines.length && !/^```/.test(lines[i].trim())) { codeLines.push(lines[i]); i++; }
+      if (i < lines.length) i++;
+      const pre = document.createElement("pre");
+      const code = document.createElement("code");
+      code.textContent = codeLines.join("\n");
+      pre.appendChild(code);
+      container.appendChild(pre);
+      continue;
+    }
+    if (/^---+$/.test(line.trim())) {
+      container.appendChild(document.createElement("hr"));
+      i++; continue;
+    }
+    const hm = line.match(/^(#{1,4})\s+(.+)$/);
+    if (hm) {
+      const h = document.createElement("h" + hm[1].length);
+      h.id = slugifyHeading(hm[2]);
+      appendInlineMd(h, hm[2]);
+      container.appendChild(h);
+      i++; continue;
+    }
+    if (line.trim().startsWith(">")) {
+      const bqLines = [];
+      while (i < lines.length && lines[i].trim().startsWith(">")) {
+        bqLines.push(lines[i].replace(/^\s*>\s?/, ""));
+        i++;
+      }
+      const bq = document.createElement("blockquote");
+      const p = document.createElement("p");
+      appendInlineMd(p, bqLines.join(" "));
+      bq.appendChild(p);
+      container.appendChild(bq);
+      continue;
+    }
+    if (line.includes("|") && i + 1 < lines.length && /^\s*\|?[\s:-]+\|[\s|:-]+$/.test(lines[i + 1])) {
+      const parseRow = r => r.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map(c => c.trim());
+      const headers = parseRow(line);
+      i += 2;
+      const tbl = document.createElement("table");
+      const thead = document.createElement("thead");
+      const trH = document.createElement("tr");
+      headers.forEach(cell => { const th = document.createElement("th"); appendInlineMd(th, cell); trH.appendChild(th); });
+      thead.appendChild(trH);
+      tbl.appendChild(thead);
+      const tbody = document.createElement("tbody");
+      while (i < lines.length && lines[i].includes("|") && lines[i].trim()) {
+        const tr = document.createElement("tr");
+        parseRow(lines[i]).forEach(cell => { const td = document.createElement("td"); appendInlineMd(td, cell); tr.appendChild(td); });
+        tbody.appendChild(tr);
+        i++;
+      }
+      tbl.appendChild(tbody);
+      container.appendChild(tbl);
+      continue;
+    }
+    if (/^\s*[-*]\s+/.test(line)) {
+      const ul = document.createElement("ul");
+      let lastLi = null;
+      let subUl = null;
+      while (i < lines.length && /^\s*[-*]\s+/.test(lines[i])) {
+        const indent = lines[i].match(/^(\s*)/)[1].length;
+        const txt = lines[i].replace(/^\s*[-*]\s+/, "");
+        const li = document.createElement("li");
+        appendInlineMd(li, txt);
+        if (indent >= 2 && lastLi) {
+          if (!subUl) { subUl = document.createElement("ul"); lastLi.appendChild(subUl); }
+          subUl.appendChild(li);
+        } else {
+          ul.appendChild(li);
+          lastLi = li;
+          subUl = null;
+        }
+        i++;
+      }
+      container.appendChild(ul);
+      continue;
+    }
+    const para = [];
+    while (i < lines.length && lines[i].trim() && !/^(#{1,4}\s|```|>|---|\s*[-*]\s)/.test(lines[i])) {
+      para.push(lines[i].trim());
+      i++;
+    }
+    const p = document.createElement("p");
+    appendInlineMd(p, para.join(" "));
+    container.appendChild(p);
+  }
+}
+
+function openReleaseNotesSheet(initialTab) {
+  const hasNew = Boolean(state.appUpdate);
+  let tab = (initialTab === "available" && hasNew) ? "available" : "current";
+  const render = () => {
+    const isNew = tab === "available" && hasNew;
+    const ver = isNew ? `v${state.appUpdate.version}` : state.appVersion;
+    const md = isNew ? state.appUpdate.notes : state.currentReleaseNotes;
+    const box = openSheet(`
+      <div class="sheet-head">
+        <div class="rn-head-meta">
+          <h3>版本发布说明</h3>
+          <span class="rn-ver-pill ${isNew ? "" : "current"}">${esc(ver)}</span>
+        </div>
+        <div style="display:flex;align-items:center;gap:8px;">
+          ${hasNew ? `
+            <div class="mac-seg">
+              <button class="${isNew ? "active" : ""}" data-rn-tab="available">新版本 v${esc(state.appUpdate.version)}</button>
+              <button class="${!isNew ? "active" : ""}" data-rn-tab="current">当前版本 ${esc(state.appVersion)}</button>
+            </div>
+          ` : ""}
+          <button class="mac-btn sm" id="shRnCloseTop">关闭</button>
+        </div>
+      </div>
+      <div class="sheet-body">
+        <div class="md-view" id="rnMdView"></div>
+      </div>
+      <div class="sheet-foot">
+        <button class="mac-btn" id="shRnCloseBot">关闭</button>
+        ${isNew ? `<button class="mac-btn blue" id="shRnInstall">下载并重启</button>` : ""}
+      </div>
+    `);
+    box.classList.add("wide");
+    const mdEl = box.querySelector("#rnMdView");
+    renderMarkdownInto(mdEl, md);
+    box.querySelector("#shRnCloseTop")?.addEventListener("click", closeSheet);
+    box.querySelector("#shRnCloseBot")?.addEventListener("click", closeSheet);
+    box.querySelectorAll("[data-rn-tab]").forEach(b => b.addEventListener("click", () => {
+      tab = b.dataset.rnTab;
+      render();
+    }));
+    mdEl.querySelectorAll("[data-md-anchor]").forEach(a => a.addEventListener("click", e => {
+      e.preventDefault();
+      const target = mdEl.querySelector(`#${CSS.escape(a.dataset.mdAnchor)}`);
+      target?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }));
+    box.querySelector("#shRnInstall")?.addEventListener("click", () => {
+      closeSheet();
+      showToast(`正在下载并安装 ${ver}，完成后将自动重启（原型演示）`);
+    });
+  };
+  render();
 }
 
 function adoptOne(id, mode) {
