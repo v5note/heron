@@ -371,8 +371,7 @@ fn fingerprint_dirs_parallel(targets: &[(usize, PathBuf)]) -> Vec<(usize, String
     let workers = std::thread::available_parallelism()
         .map(|n| n.get())
         .unwrap_or(4)
-        .min(8)
-        .max(1);
+        .clamp(1, 8);
     if targets.len() <= 2 || workers <= 1 {
         return targets
             .iter()

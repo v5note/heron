@@ -142,7 +142,7 @@ pub(crate) async fn clients_list(
 pub(crate) async fn visibility_cached(
     app: tauri::AppHandle,
 ) -> Result<Vec<heron_service::verify::VerifyReport>, Msg> {
-    with_ctx(app, |ctx| heron_service::verify::cached(ctx)).await
+    with_ctx(app, heron_service::verify::cached).await
 }
 
 /// Run a blocking mutable `Ctx` operation on Tauri's blocking pool so the UI thread never stalls.
@@ -325,7 +325,7 @@ pub(crate) fn market_set_enabled(
 pub(crate) async fn favorite_list(
     app: tauri::AppHandle,
 ) -> Result<Vec<heron_store::models::FavoriteRow>, Msg> {
-    with_ctx(app, |ctx| heron_service::favorites::list(ctx)).await
+    with_ctx(app, heron_service::favorites::list).await
 }
 
 #[tauri::command]
@@ -527,11 +527,20 @@ pub(crate) async fn star_get(
 ) -> Result<heron_service::star::StarPrompt, Msg> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
-        let star_state = {
-            let ctx = state.ctx.lock().unwrap();
-            heron_service::star::read_state(&ctx).map_err(err)?
+        let (star_state, eligible) = {
+            let mut ctx = state.ctx.lock().unwrap();
+            heron_service::star::record_boot_and_read_state(&mut ctx).map_err(err)?
         };
-        Ok(heron_service::star::build_prompt(star_state))
+        let prompt = heron_service::star::build_prompt(star_state.clone(), eligible);
+        // If the GitHub pre-check confirmed the user already starred the repo, persist it
+        // immediately so future launches never need to probe `gh` or hit GitHub again.
+        if prompt.state == heron_service::star::StarState::Starred
+            && star_state != heron_service::star::StarState::Starred
+        {
+            let mut ctx = state.ctx.lock().unwrap();
+            let _ = heron_service::star::mark_starred(&mut ctx);
+        }
+        Ok(prompt)
     })
     .await
     .map_err(|e| Msg::new("E_INTERNAL").with("detail", e.to_string()))?
@@ -543,15 +552,12 @@ pub(crate) async fn star_get(
 #[tauri::command]
 pub(crate) async fn star_now(app: tauri::AppHandle) -> Result<(), Msg> {
     tauri::async_runtime::spawn_blocking(move || {
-        let state = app.state::<AppState>();
-        let result = {
-            let ctx = state.ctx.lock().unwrap();
-            heron_service::star::star(&ctx)
-        };
+        let result = heron_service::star::star();
         // Only a confirmed star is recorded: an auth failure must leave the prompt askable again.
         if result.is_ok() {
+            let state = app.state::<AppState>();
             let mut ctx = state.ctx.lock().unwrap();
-            let _ = heron_service::star::mark_starred(&mut ctx);
+            heron_service::star::mark_starred(&mut ctx).map_err(err)?;
         }
         result.map_err(err)
     })

@@ -991,9 +991,9 @@ onBeforeUnmount(() => {
               type="button"
               class="insp-search-clear"
               :aria-label="t('graph.inspectorClearSearch')"
-              @click="clearInspectorSearch(true)"
+              @click.prevent="clearInspectorSearch(true)"
             >
-              ×
+              <AppIcon name="close" :size="10" />
             </button>
           </label>
         </div>
@@ -1569,27 +1569,42 @@ onBeforeUnmount(() => {
   border-color: var(--accent);
   box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--accent) 20%, transparent);
 }
+.insp-search-box > svg {
+  flex: none;
+}
 .insp-search-box input {
   border: 0;
   outline: 0;
   background: transparent;
-  width: 100%;
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+  padding: 0;
   font-size: 12px;
   color: var(--text);
 }
 .insp-search-clear {
   width: 16px;
   height: 16px;
-  border-radius: 99px;
+  min-width: 16px;
+  min-height: 16px;
+  padding: 0;
+  border-radius: 50%;
   background: var(--fill-tertiary);
   color: var(--dim);
-  font-size: 11px;
-  line-height: 1;
-  display: grid;
-  place-items: center;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   flex: none;
+  transition: background 120ms var(--ease), color 120ms var(--ease);
 }
-.insp-search-clear:hover { color: var(--text); }
+.insp-search-clear:hover {
+  background: var(--line-strong);
+  color: var(--text);
+}
+.insp-search-clear svg {
+  stroke-width: 2.2;
+}
 .insp-search-empty {
   padding: 20px 14px;
   display: flex;

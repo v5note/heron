@@ -764,6 +764,7 @@
     "E_MARKET_UNAVAILABLE": "The market is unreachable right now",
     "E_SAFETY_REFUSED": "Refused for safety",
     "E_PERMISSION": "No permission for that path",
+    "E_AUTH": "No valid GitHub credentials found; opening the repository page in your browser instead",
     "E_INTERNAL": "Internal error",
     "E_INTERNAL_DETAIL": "Internal error: {detail}",
     "E_NO_HOST": "Browser preview: no local backend, so the data is empty. Open the app window."
@@ -857,6 +858,7 @@
     "title": "Enjoying Heron?",
     "intro": "If you like Heron, starring {repo} helps other developers discover it",
     "action": "Star on GitHub",
+    "openAction": "Open GitHub",
     "working": "Starring…",
     "later": "Later",
     "never": "Never ask again",

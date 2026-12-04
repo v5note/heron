@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Release-v0.2.1-111814.svg" alt="Release v0.2.1" />
+  <img src="https://img.shields.io/badge/Release-v0.2.2-111814.svg" alt="Release v0.2.2" />
   <img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License MIT" />
   <img src="https://img.shields.io/badge/Rust-1.80%2B%20(2021)-orange.svg" alt="Rust Version" />
   <img src="https://img.shields.io/badge/Tauri-v2-24c8db.svg" alt="Tauri 2" />
@@ -18,7 +18,7 @@
 </p>
 
 <p align="center">
-  English · <a href="README.zh-CN.md">中文文档</a> · <a href="releases/0.2.1.md">v0.2.1 Release Notes</a> · <a href="promo/">Promo Videos &amp; Covers</a>
+  English · <a href="README.zh-CN.md">中文文档</a> · <a href="releases/0.2.2.md">v0.2.2 Release Notes</a> · <a href="promo/">Promo Videos &amp; Covers</a>
 </p>
 
 <p align="center">
@@ -242,10 +242,10 @@ heron lock apply --file heron.lock      # Install missing skills to reproduce th
 ### Install
 
 * **Desktop Application (Recommended)**: Download the installer for your platform from [Releases](https://github.com/v5note/heron/releases):
-  * **macOS (Apple Silicon)**: `Heron_0.2.1_aarch64.dmg`
-  * **macOS (Intel)**: `Heron_0.2.1_x64.dmg`
-  * **Windows (x64)**: `Heron_0.2.1_x64-setup.exe`
-  * **Linux (x64)**: `Heron_0.2.1_amd64.AppImage` / `heron_0.2.1_amd64.deb`
+  * **macOS (Apple Silicon)**: `Heron_0.2.2_aarch64.dmg`
+  * **macOS (Intel)**: `Heron_0.2.2_x64.dmg`
+  * **Windows (x64)**: `Heron_0.2.2_x64-setup.exe`
+  * **Linux (x64)**: `Heron_0.2.2_amd64.AppImage` / `heron_0.2.2_amd64.deb`
   * *First-launch note*: Releases use Tauri's **minisign update signing** without paid OS code-signing certificates. On first launch, right-click → Open on macOS, click *"More info" → "Run anyway"* on Windows, or `chmod +x` the AppImage on Linux. Subsequent in-app updates are cryptographically verified via minisign. See [`docs/SIGNING.md`](docs/SIGNING.md) for details.
 * **Command Line**: Build from source or use the standalone `heron` binary:
   ```bash

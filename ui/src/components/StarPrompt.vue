@@ -36,35 +36,46 @@ function errorOf(e: unknown): string {
 }
 
 async function star() {
+  if (working.value) return;
   working.value = true;
   errorText.value = "";
   try {
+    if (!store.star.ghAvailable) {
+      await openExternal(store.star.repoUrl);
+      await store.starDismiss();
+      store.starClose();
+      return;
+    }
     await store.starNow();
     starred.value = true;
     // A happy card does not linger: it reads the thanks and takes itself away.
     setTimeout(() => store.starClose(), 2200);
   } catch (e) {
     // No usable `gh` credential (or GitHub refused it): fall back to the repository page in the
-    // browser, the same handoff Orca does. The prompt is an offer, not a dead end.
-    errorText.value = errorOf(e);
+    // browser, the same handoff Orca does. Record dismissal so restarting does not prompt again.
     const err = (e ?? {}) as { code?: string };
     if (err.code === "E_AUTH" || err.code === "E_NO_HOST") {
       await openExternal(store.star.repoUrl);
+      if (err.code === "E_AUTH") {
+        await store.starDismiss();
+      }
       store.starClose();
+      return;
     }
+    errorText.value = errorOf(e);
   } finally {
     working.value = false;
   }
 }
 
-function later() {
-  void store.starSnooze();
+async function later() {
   store.starClose();
+  await store.starSnooze();
 }
 
-function never() {
-  void store.starDismiss();
+async function never() {
   store.starClose();
+  await store.starDismiss();
 }
 </script>
 
@@ -94,9 +105,21 @@ function never() {
           <div v-if="errorText" class="star-error">{{ errorText }}</div>
 
           <div class="star-actions">
-            <button type="button" class="btn sm primary star-cta" :disabled="working" @click="star">
+            <button
+              type="button"
+              class="btn sm accent star-cta"
+              :class="{ 'is-busy': working }"
+              :disabled="working"
+              @click="star"
+            >
               <AppIcon name="star" :size="12" />
-              {{ working ? t("star.working") : t("star.action") }}
+              <span>{{
+                working
+                  ? t("star.working")
+                  : store.star.ghAvailable
+                    ? t("star.action")
+                    : t("star.openAction")
+              }}</span>
             </button>
             <button type="button" class="btn sm ghost" :disabled="working" @click="later">
               {{ t("star.later") }}
@@ -117,11 +140,12 @@ function never() {
    than a toast does, and the lane's newest entries stay clickable underneath its edges. */
 .star-card {
   position: fixed; right: 22px; bottom: 22px; z-index: 60;
-  width: 340px;
+  width: min(388px, calc(100vw - 44px));
   display: flex; align-items: flex-start; gap: 10px;
   padding: 12px 14px;
   background: var(--panel); border: 1px solid var(--line-strong); border-radius: 12px;
   box-shadow: var(--shadow);
+  overflow: hidden;
 }
 /* The badge is the one coloured element: a quiet accent tile, so the card reads as an invitation
    rather than as an alert — every other colour on it is the neutral panel vocabulary. */
@@ -132,17 +156,26 @@ function never() {
 }
 .star-badge.done { background: color-mix(in srgb, var(--good) 14%, transparent); color: var(--good); }
 .star-badge svg { stroke: currentColor; fill: none; stroke-width: 1.6; }
-.star-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; padding-right: 16px; }
-.star-body b { font-size: 12.5px; font-weight: 600; letter-spacing: -0.005em; }
+.star-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.star-body b { font-size: 12.5px; font-weight: 600; letter-spacing: -0.005em; padding-right: 22px; }
 .star-body p { margin: 0; font-size: 11.5px; line-height: 1.5; color: var(--dim); overflow-wrap: anywhere; }
 .star-error {
   font-size: 11px; line-height: 1.45; color: var(--bad);
   background: color-mix(in srgb, var(--bad) 10%, transparent);
   border-radius: 6px; padding: 4px 7px; overflow-wrap: anywhere;
 }
-.star-actions { display: flex; align-items: center; gap: 6px; margin-top: 4px; }
-.star-cta { background: var(--accent); border-color: var(--accent); color: #fff; }
-.star-cta:hover { opacity: 0.9; background: var(--accent); }
+.star-actions {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 6px;
+}
+.star-cta {
+  min-width: 132px; justify-content: center;
+}
+.star-actions .btn.ghost:disabled:hover {
+  background: transparent; color: var(--dim);
+}
+.star-actions .star-cta:disabled:hover {
+  opacity: 0.78; background: var(--accent);
+}
 .star-close {
   position: absolute; top: 8px; right: 8px;
   width: 20px; height: 20px; border-radius: 5px;

@@ -263,9 +263,9 @@ pub fn fix_issue(
 ) -> Result<DoctorFixOutcome> {
     let detail = match (issue_id, action) {
         ("broken-link", "reproject") => {
-            let found = projection::list_all(ctx.db.conn())?
-                .into_iter()
-                .find(|p| heron_platform::paths::same_path_ci(Path::new(&p.path), Path::new(subject)));
+            let found = projection::list_all(ctx.db.conn())?.into_iter().find(|p| {
+                heron_platform::paths::same_path_ci(Path::new(&p.path), Path::new(subject))
+            });
             let Some(proj) = found else {
                 return Ok(DoctorFixOutcome {
                     issue_id: issue_id.to_owned(),
@@ -290,9 +290,9 @@ pub fn fix_issue(
             "reprojected".to_owned()
         }
         ("broken-link", "unproject") => {
-            let found = projection::list_all(ctx.db.conn())?
-                .into_iter()
-                .find(|p| heron_platform::paths::same_path_ci(Path::new(&p.path), Path::new(subject)));
+            let found = projection::list_all(ctx.db.conn())?.into_iter().find(|p| {
+                heron_platform::paths::same_path_ci(Path::new(&p.path), Path::new(subject))
+            });
             let Some(proj) = found else {
                 return Ok(DoctorFixOutcome {
                     issue_id: issue_id.to_owned(),
@@ -303,10 +303,7 @@ pub fn fix_issue(
             };
             let path = PathBuf::from(&proj.path);
             let mode = parse_mode(&proj.mode);
-            let hash = proj
-                .content_hash
-                .as_deref()
-                .map(heron_core::Hash::from_hex);
+            let hash = proj.content_hash.as_deref().map(heron_core::Hash::from_hex);
             heron_projection::apply::remove_projection(&path, mode, hash.as_ref())?;
             ctx.db.write(|tx| projection::delete(tx, proj.id))?;
             "unprojected".to_owned()
@@ -349,7 +346,10 @@ pub fn fix_issue(
         _ => {
             return Err(ErrorCode::Internal
                 .msg()
-                .with("detail", format!("unsupported doctor action: {issue_id}/{action}"))
+                .with(
+                    "detail",
+                    format!("unsupported doctor action: {issue_id}/{action}"),
+                )
                 .into());
         }
     };
@@ -649,8 +649,13 @@ mod tests {
         assert!(target_dir.join("SKILL.md").is_file());
 
         // 3) Ignore nested-suspect
-        let out_ignore =
-            fix_issue(&mut store.ctx, "nested-suspect", "/abs/nested/inner", "ignore").unwrap();
+        let out_ignore = fix_issue(
+            &mut store.ctx,
+            "nested-suspect",
+            "/abs/nested/inner",
+            "ignore",
+        )
+        .unwrap();
         assert_eq!(out_ignore.detail, "ignored");
 
         // 4) Merge duplicate content

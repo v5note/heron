@@ -108,10 +108,7 @@ pub fn apply(
         .into_iter()
         .find(|p| {
             p.target_id == req.target_id
-                && heron_platform::paths::same_path_ci(
-                    std::path::Path::new(&p.path),
-                    &request.dest,
-                )
+                && heron_platform::paths::same_path_ci(std::path::Path::new(&p.path), &request.dest)
         });
 
     let Some(last) = applied.last() else {

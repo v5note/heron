@@ -157,8 +157,7 @@ impl DedupIndex {
         let workers = std::thread::available_parallelism()
             .map(|n| n.get())
             .unwrap_or(4)
-            .min(8)
-            .max(1);
+            .clamp(1, 8);
 
         let hashed: Vec<Option<(String, PathBuf, Hash)>> = if targets.len() <= 1 || workers <= 1 {
             targets
@@ -758,8 +757,7 @@ pub fn plan_paths(ctx: &Ctx, paths: &[String]) -> Result<Vec<AdoptPlan>> {
     let workers = std::thread::available_parallelism()
         .map(|n| n.get())
         .unwrap_or(4)
-        .min(8)
-        .max(1);
+        .clamp(1, 8);
 
     let mut precomputed: Vec<Option<Result<Hash>>> = (0..matched.len()).map(|_| None).collect();
     let results: Vec<(usize, Result<Hash>)> = if hash_tasks.len() <= 1 || workers <= 1 {

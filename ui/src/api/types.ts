@@ -453,6 +453,7 @@ export type StarState = "pending" | "starred" | "snoozed" | "dismissed";
 export interface StarPrompt {
   gh_available: boolean;
   state: StarState;
+  eligible: boolean;
   repo: string;
   repo_url: string;
 }
