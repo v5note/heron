@@ -78,7 +78,45 @@ const filterOpen = ref(false);
 const filterBox = ref<HTMLElement | null>(null);
 /** Frontmatter name/description per path. Display only: the card falls back when it is missing. */
 const meta = ref<Record<string, DetectedMeta>>({});
+const metaLoading = ref(false);
 let metaRequest = 0;
+
+const isDiscoverLoading = computed(
+  () =>
+    store.booting ||
+    store.detectedLoading ||
+    store.agentUnmanagedLoading ||
+    metaLoading.value,
+);
+
+const isInitialLoading = computed(
+  () =>
+    rows.value.length === 0 &&
+    (store.booting ||
+      store.detectedLoading ||
+      store.agentUnmanagedLoading ||
+      !store.detectedLoaded ||
+      !store.agentUnmanagedLoaded),
+);
+
+const loadPercent = computed(() => {
+  let pct = 14;
+  if (store.detectedLoaded && !store.detectedLoading) pct += 40;
+  else if (!store.booting) pct += 16;
+  if (store.agentUnmanagedLoaded && !store.agentUnmanagedLoading) pct += 32;
+  if (!metaLoading.value) pct += 14;
+  return Math.min(96, Math.max(14, pct));
+});
+
+const loadStepLabel = computed(() => {
+  if (store.booting || store.detectedLoading || !store.detectedLoaded) {
+    return t("discover.loadingStepDetected");
+  }
+  if (store.agentUnmanagedLoading || !store.agentUnmanagedLoaded) {
+    return t("discover.loadingStepLinks");
+  }
+  return t("discover.loadingStepMeta");
+});
 
 // A page visit must not re-walk the whole disk: load the index (which every page shares) once, and
 // leave the rescan to the explicit "扫描本机" action in the toolbar.
@@ -87,8 +125,11 @@ onMounted(() => {
   // A global-search jump lands here with ?q=<name>; narrow the table to it immediately.
   const seeded = routeSearchSeed(route);
   if (seeded) query.value = seeded;
-  if (!store.ready) void store.init();
-  else {
+  if (!store.ready) {
+    void store.init();
+    // Start probing unmanaged Agent symlinks/broken links immediately in parallel with init.
+    void store.loadAgentUnmanaged();
+  } else {
     void store.loadDetected();
     void store.loadAgentUnmanaged();
   }
@@ -97,6 +138,35 @@ onMounted(() => {
 function closeFilterOnOutside(event: MouseEvent) {
   if (filterBox.value && !filterBox.value.contains(event.target as Node)) filterOpen.value = false;
 }
+
+function joinSkillMd(dir: string): string {
+  return `${dir.replace(/[\\/]+$/, "")}/SKILL.md`;
+}
+
+const foreignByPath = computed(() =>
+  Object.fromEntries(
+    store.agentUnmanaged
+      .filter((u) => u.entryKind === "foreign_link")
+      .map((u) => [joinSkillMd(u.path), u]),
+  ),
+);
+
+const foreignLinkRows = computed<DetectedRow[]>(() => {
+  const existing = new Set(store.unmanaged.map((r) => fullAddressOf(r)));
+  return store.agentUnmanaged
+    .filter((u) => u.entryKind === "foreign_link" && !existing.has(u.path))
+    .map((u) => ({
+      path: joinSkillMd(u.path),
+      kind: "skill",
+      client_id: u.clientId,
+      scope: "global",
+      observed_slug: u.name,
+      frontmatter_ok: null,
+      adopt_state: "candidate",
+      first_seen_at: 0,
+      last_seen_at: 0,
+    }));
+});
 
 const brokenByPath = computed(() =>
   Object.fromEntries(
@@ -123,22 +193,47 @@ const brokenRows = computed<DetectedRow[]>(() => {
     }));
 });
 
-const rows = computed<DetectedRow[]>(() => [...store.unmanaged, ...brokenRows.value]);
+const rows = computed<DetectedRow[]>(() => [
+  ...store.unmanaged,
+  ...foreignLinkRows.value,
+  ...brokenRows.value,
+]);
 const nested = computed(() => store.nested);
 
 function entryKindOf(row: DetectedRow): DetectedMeta["entryKind"] {
   if (brokenByPath.value[row.path]) return "broken_link";
+  if (foreignByPath.value[row.path]) return "foreign_link";
   const m = meta.value[row.path];
   if (m?.entryKind) return m.entryKind;
   return row.kind === "legacy-command" ? "file" : "dir";
 }
 
 function linkTargetOf(row: DetectedRow): string | null {
-  return brokenByPath.value[row.path]?.linkTarget ?? meta.value[row.path]?.linkTarget ?? null;
+  return (
+    brokenByPath.value[row.path]?.linkTarget ??
+    foreignByPath.value[row.path]?.linkTarget ??
+    meta.value[row.path]?.linkTarget ??
+    null
+  );
 }
 
 function isBroken(row: DetectedRow): boolean {
   return entryKindOf(row) === "broken_link";
+}
+
+function isForeignLink(row: DetectedRow): boolean {
+  return entryKindOf(row) === "foreign_link";
+}
+
+async function openRealDir(row: DetectedRow) {
+  const target = linkTargetOf(row);
+  if (!target) return;
+  try {
+    const { api } = await import("../api");
+    await api.openDir(target);
+  } catch (e) {
+    store.fail(e);
+  }
 }
 
 function entryKindLabel(kind: DetectedMeta["entryKind"]): string {
@@ -259,20 +354,24 @@ const plannedSkips = computed(() => (preview.value ?? []).filter((p) => !p.slug 
 // `detected` only stores the slug, so the cards read name + description straight from the file.
 // Refetch whenever the row set changes (scan, adopt), and drop answers that arrive out of order.
 watch(
-  () => store.unmanaged.map((row) => row.path).join("\n"),
+  () => [...store.unmanaged, ...foreignLinkRows.value].map((row) => row.path).join("\n"),
   async (joined) => {
     const paths = joined ? joined.split("\n") : [];
     const token = ++metaRequest;
     if (!paths.length) {
       meta.value = {};
+      metaLoading.value = false;
       return;
     }
+    metaLoading.value = true;
     try {
       const { api } = await import("../api");
       const list = await api.detectedMeta(paths);
       if (token === metaRequest) meta.value = Object.fromEntries(list.map((m) => [m.path, m]));
     } catch {
       // Presentation data only: the cards still render from the slug and path.
+    } finally {
+      if (token === metaRequest) metaLoading.value = false;
     }
   },
   { immediate: true },
@@ -374,9 +473,17 @@ function toggleAll() {
     : [...new Set([...selected.value, ...shown])];
 }
 
-/** The placement this entry will actually get: the user's choice, or the plan's suggestion. */
+const previewTargetPaths = ref<string[] | null>(null);
+const previewPlacementOverride = ref<"replace" | null>(null);
+
+/** The placement this entry will actually get: explicit override, user's choice, or plan default. */
 function howOf(item: AdoptPlan): "replace" | "liveBind" | "keepOriginal" {
-  return placement.value === "auto" ? item.suggested : placement.value;
+  if (previewPlacementOverride.value) return previewPlacementOverride.value;
+  if (placement.value === "auto") {
+    // Foreign symlinks default to adopting the real directory and repointing the symlink to the store.
+    return foreignTarget(item) ? "replace" : item.suggested;
+  }
+  return placement.value;
 }
 
 function howLabel(item: AdoptPlan): string {
@@ -399,6 +506,8 @@ function destOf(item: AdoptPlan): string {
 
 async function openPreview() {
   if (!selected.value.length) return;
+  previewTargetPaths.value = null;
+  previewPlacementOverride.value = null;
   busy.value = true;
   try {
     const { api } = await import("../api");
@@ -411,12 +520,34 @@ async function openPreview() {
   }
 }
 
+async function openForeignAdoptPreview(row: DetectedRow) {
+  if (busy.value) return;
+  previewTargetPaths.value = [row.path];
+  previewPlacementOverride.value = "replace";
+  busy.value = true;
+  try {
+    const { api } = await import("../api");
+    preview.value = await api.adopt<AdoptPlan[]>([row.path], true, false, "replace");
+    dialog.value = true;
+  } catch (e) {
+    previewTargetPaths.value = null;
+    previewPlacementOverride.value = null;
+    store.fail(e);
+  } finally {
+    busy.value = false;
+  }
+}
+
 /** The preview dialog stays up while this runs: closing it early hides what actually happened. */
 const adopting = ref(false);
 
 /** Esc, the scrim, the X and 取消 all go through here; a running adopt must not be dismissed. */
 function closeDialog() {
-  if (!adopting.value) dialog.value = false;
+  if (!adopting.value) {
+    dialog.value = false;
+    previewTargetPaths.value = null;
+    previewPlacementOverride.value = null;
+  }
 }
 
 /**
@@ -511,10 +642,14 @@ async function confirmProjectToAgents() {
 
 async function adopt() {
   if (adopting.value) return;
-  const paths = [...selected.value];
+  const paths = previewTargetPaths.value ? [...previewTargetPaths.value] : [...selected.value];
+  const hasForeignInBatch = (preview.value ?? []).some((p) => Boolean(foreignTarget(p)));
+  const effectivePlacement =
+    previewPlacementOverride.value ??
+    (placement.value === "auto" && hasForeignInBatch ? "replace" : placement.value);
   adopting.value = true;
   try {
-    const result = await store.adopt(paths, placement.value);
+    const result = await store.adopt(paths, effectivePlacement);
     // "It did nothing" is usually one of these: every path failed (e.g. no permission on the
     // original) or the rows were gone before the command ran. Say which, don't fail silently.
     if (result.errors.length) {
@@ -524,8 +659,16 @@ async function adopt() {
     }
     // Adopted rows disappear from the list on refresh. Keep only the ones that failed, so they
     // stay ticked and can be retried without hunting for them again.
-    selected.value = paths.filter((path) => result.errors.some((e) => e.startsWith(path)));
+    if (previewTargetPaths.value) {
+      selected.value = selected.value.filter(
+        (p) => !paths.includes(p) || result.errors.some((e) => e.startsWith(p)),
+      );
+    } else {
+      selected.value = paths.filter((path) => result.errors.some((e) => e.startsWith(path)));
+    }
     preview.value = null;
+    previewTargetPaths.value = null;
+    previewPlacementOverride.value = null;
     dialog.value = false;
   } finally {
     adopting.value = false;
@@ -534,7 +677,10 @@ async function adopt() {
 </script>
 
 <template>
-  <section>
+  <section class="discover-page">
+    <div v-if="isDiscoverLoading" class="discover-load-bar" aria-hidden="true">
+      <div class="discover-load-fill" :style="{ width: loadPercent + '%' }" />
+    </div>
     <PageHeader :title="t('discover.title')" :lead="t('discover.subtitle')">
       <template #actions>
         <label class="placement-select">
@@ -730,9 +876,30 @@ async function adopt() {
               <AppIcon :name="copiedPath === row.path ? 'check' : 'copy'" :size="15" />
             </button>
           </div>
+          <div v-if="isForeignLink(row) && linkTargetOf(row)" class="card-target-row">
+            <span class="path card-target" :title="linkTargetOf(row) ?? undefined">→ {{ displayPath(linkTargetOf(row)!, store.home) }}</span>
+            <button
+              type="button"
+              class="btn sm ghost card-locate-btn"
+              @click.stop.prevent="openRealDir(row)"
+              @keydown.stop
+            >
+              {{ t("discover.openRealDir") }}
+            </button>
+          </div>
           <div class="card-actions">
             <button
-              v-if="!isBroken(row) && isStandaloneExternal(row)"
+              v-if="isForeignLink(row)"
+              type="button"
+              class="btn sm tint card-project-btn"
+              :disabled="busy"
+              @click.stop.prevent="openForeignAdoptPreview(row)"
+              @keydown.stop
+            >
+              {{ t("discover.adoptAndRepoint") }}
+            </button>
+            <button
+              v-else-if="!isBroken(row) && isStandaloneExternal(row)"
               type="button"
               class="btn sm tint card-project-btn"
               @click.stop.prevent="openProjectModal([row])"
@@ -807,7 +974,11 @@ async function adopt() {
             <span v-if="row.client_id" class="list-client">{{ clientLabel(row.client_id) }}</span>
             <span v-if="row.client_id" class="list-sep">·</span>
             <span class="mono list-path" :title="row.path">{{ addressOf(row) }}</span>
-            <template v-if="descriptionOf(row)">
+            <template v-if="isForeignLink(row) && linkTargetOf(row)">
+              <span class="list-sep">→</span>
+              <span class="mono list-path" :title="linkTargetOf(row) ?? undefined">{{ displayPath(linkTargetOf(row)!, store.home) }}</span>
+            </template>
+            <template v-else-if="descriptionOf(row)">
               <span class="list-sep">·</span>
               <span class="list-desc" :title="descriptionOf(row)">{{ descriptionOf(row) }}</span>
             </template>
@@ -815,7 +986,26 @@ async function adopt() {
         </div>
         <div class="list-actions">
           <button
-            v-if="!isBroken(row) && isStandaloneExternal(row)"
+            v-if="isForeignLink(row) && linkTargetOf(row)"
+            type="button"
+            class="btn sm"
+            @click.stop.prevent="openRealDir(row)"
+            @keydown.stop
+          >
+            {{ t("discover.openRealDir") }}
+          </button>
+          <button
+            v-if="isForeignLink(row)"
+            type="button"
+            class="btn sm tint"
+            :disabled="busy"
+            @click.stop.prevent="openForeignAdoptPreview(row)"
+            @keydown.stop
+          >
+            {{ t("discover.adoptAndRepoint") }}
+          </button>
+          <button
+            v-else-if="!isBroken(row) && isStandaloneExternal(row)"
             type="button"
             class="btn sm tint"
             @click.stop.prevent="openProjectModal([row])"
@@ -839,6 +1029,19 @@ async function adopt() {
           >
             {{ t("library.remove") }}
           </button>
+        </div>
+      </div>
+    </div>
+    <div v-else-if="isInitialLoading" class="discover-loading-wrap">
+      <div class="discover-loading-card">
+        <AppIcon name="refresh" :size="18" class="spin discover-loading-icon" />
+        <div class="discover-loading-title">{{ t("discover.loadingTitle") }}</div>
+        <div class="discover-loading-track">
+          <div class="discover-loading-fill" :style="{ width: loadPercent + '%' }" />
+        </div>
+        <div class="discover-loading-sub">
+          <span>{{ loadStepLabel }}</span>
+          <span class="mono">{{ loadPercent }}%</span>
         </div>
       </div>
     </div>
@@ -925,6 +1128,9 @@ async function adopt() {
               <!-- An external link was the user's own decision; say what each choice does to it. -->
               <p v-if="foreignTarget(item) && howOf(item) === 'liveBind'" class="pv-note">
                 {{ t("discover.liveBindNote", { target: foreignTarget(item) as string }) }}
+              </p>
+              <p v-else-if="foreignTarget(item) && howOf(item) === 'replace'" class="pv-note">
+                {{ t("discover.repointNote", { target: displayPath(foreignTarget(item) as string, store.home) }) }}
               </p>
               <p v-else-if="foreignTarget(item)" class="pv-note warn">
                 {{ t("discover.leaveBehindNote", { target: foreignTarget(item) as string }) }}
@@ -1094,6 +1300,66 @@ async function adopt() {
 </template>
 
 <style scoped>
+.discover-page { position: relative; }
+.discover-load-bar {
+  position: sticky;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2.5px;
+  margin: -4px 0 10px;
+  border-radius: 99px;
+  background: var(--fill-quaternary);
+  overflow: hidden;
+  z-index: 6;
+}
+.discover-load-fill {
+  height: 100%;
+  border-radius: 99px;
+  background: var(--accent);
+  transition: width 220ms var(--ease);
+}
+.discover-loading-wrap {
+  display: grid;
+  place-items: center;
+  padding: 64px 16px;
+}
+.discover-loading-card {
+  width: 280px;
+  padding: 20px 22px;
+  border-radius: var(--radius);
+  background: var(--group-bg);
+  border: 0.5px solid var(--line);
+  box-shadow: var(--popover-shadow);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+.discover-loading-icon { color: var(--accent); }
+.discover-loading-title { font-size: 13px; font-weight: 600; color: var(--text); }
+.discover-loading-track {
+  width: 100%;
+  height: 5px;
+  border-radius: 99px;
+  background: var(--fill-tertiary);
+  overflow: hidden;
+}
+.discover-loading-fill {
+  height: 100%;
+  border-radius: 99px;
+  background: var(--accent);
+  transition: width 220ms var(--ease);
+}
+.discover-loading-sub {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--faint);
+}
 .switch-label { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; color: var(--dim); cursor: pointer; user-select: none; }
 .switch { position: relative; display: inline-block; width: 30px; height: 17px; border-radius: 999px; background: var(--line-strong); cursor: pointer; transition: background 0.15s; }
 /* Where adopted content will live; `auto` defers to each entry's own plan. */
@@ -1234,6 +1500,9 @@ async function adopt() {
 }
 .card-addr-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .card-addr { flex: 1; min-width: 0; font-size: 11px; color: var(--faint); }
+.card-target-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.card-target { flex: 1; min-width: 0; font-size: 11px; color: var(--dim); }
+.card-locate-btn { flex: none; height: 20px; padding: 0 6px; font-size: 10.5px; }
 .card-actions { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .danger-ghost { color: var(--bad); }
 .danger-ghost:hover { background: var(--bad-weak, color-mix(in srgb, var(--bad) 12%, transparent)); border-color: color-mix(in srgb, var(--bad) 32%, var(--line)); color: var(--bad); }

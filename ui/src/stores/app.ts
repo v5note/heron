@@ -145,6 +145,8 @@ const runWatchdogs: Record<RunKey, number | undefined> = { verify: undefined, do
 // machine-wide walk should start exactly once at boot — not again on each re-init.
 let bootScanDone = false;
 let initInFlight: Promise<void> | null = null;
+let loadDetectedInFlight: Promise<void> | null = null;
+let loadAgentUnmanagedInFlight: Promise<void> | null = null;
 let verifyDirty = false;
 let verifyDebounceTimer: number | undefined;
 
@@ -316,7 +318,11 @@ export const useAppStore = defineStore("app", {
     /** 见 `FavoriteDraft`：来源页 → 收藏页抽屉的一次性交接。 */
     favDraft: null as FavoriteDraft | null,
     detected: [] as DetectedRow[],
+    detectedLoading: false,
+    detectedLoaded: false,
     agentUnmanaged: [] as AgentUnmanagedSkill[],
+    agentUnmanagedLoading: false,
+    agentUnmanagedLoaded: false,
     targets: [] as TargetRow[],
     clients: [] as ClientRow[],
     unknownAgents: [] as UnknownAgentCandidate[],
@@ -682,24 +688,42 @@ export const useAppStore = defineStore("app", {
       }
     },
     async loadDetected() {
-      try {
-        const rows = await api.detected("candidate");
-        // A refresh during a walk may land before the backend has written the newest batches; the
-        // cards already streamed in must not disappear because of it.
-        const seen = new Set(rows.map((row) => row.path));
-        this.detected = [...this.detected.filter((row) => this.scan.newPaths.includes(row.path) && !seen.has(row.path)), ...rows];
-        this.scan.newPaths = [];
-        this.scan.newDelays = {};
-      } catch (e) {
-        this.fail(e);
-      }
+      if (loadDetectedInFlight) return loadDetectedInFlight;
+      this.detectedLoading = true;
+      loadDetectedInFlight = (async () => {
+        try {
+          const rows = await api.detected("candidate");
+          // A refresh during a walk may land before the backend has written the newest batches; the
+          // cards already streamed in must not disappear because of it.
+          const seen = new Set(rows.map((row) => row.path));
+          this.detected = [...this.detected.filter((row) => this.scan.newPaths.includes(row.path) && !seen.has(row.path)), ...rows];
+          this.scan.newPaths = [];
+          this.scan.newDelays = {};
+        } catch (e) {
+          this.fail(e);
+        } finally {
+          this.detectedLoading = false;
+          this.detectedLoaded = true;
+          loadDetectedInFlight = null;
+        }
+      })();
+      return loadDetectedInFlight;
     },
     async loadAgentUnmanaged() {
-      try {
-        this.agentUnmanaged = await api.agentUnmanagedList();
-      } catch {
-        // Non-fatal in browser-only preview without Rust host.
-      }
+      if (loadAgentUnmanagedInFlight) return loadAgentUnmanagedInFlight;
+      this.agentUnmanagedLoading = true;
+      loadAgentUnmanagedInFlight = (async () => {
+        try {
+          this.agentUnmanaged = await api.agentUnmanagedList();
+        } catch {
+          // Non-fatal in browser-only preview without Rust host.
+        } finally {
+          this.agentUnmanagedLoading = false;
+          this.agentUnmanagedLoaded = true;
+          loadAgentUnmanagedInFlight = null;
+        }
+      })();
+      return loadAgentUnmanagedInFlight;
     },
     async loadTargets() {
       try {

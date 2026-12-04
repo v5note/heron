@@ -303,3 +303,66 @@ fn live_bind_and_project_standalone_external_skill_to_agents() {
     assert!(links.iter().any(|l| l.target_id == "claude:global"));
     assert!(claude_skills.join("publicity-studio/SKILL.md").is_file());
 }
+
+/// Adopting an unmanaged foreign symlink in `.claude/skills` with `Replace` copies the real
+/// directory into `~/.heron/skills/<slug>` and re-points the symlink there, even when the scanner
+/// canonicalized the `detected` row to the real directory.
+#[cfg(unix)]
+#[test]
+fn adopting_foreign_symlink_with_replace_copies_real_dir_and_repoints_link() {
+    let env = Env::new();
+    let real = env.skills_dir().join("orca-cli");
+    write_skill(&real, "orca-cli");
+
+    let claude_skills = env.home.join(".claude/skills");
+    fs::create_dir_all(&claude_skills).unwrap();
+    let claude_link = claude_skills.join("orca-cli");
+    std::os::unix::fs::symlink("../../.agents/skills/orca-cli", &claude_link).unwrap();
+
+    let mut ctx = env.ctx();
+    scan::run(&mut ctx, &env.home, &ScanRequest::default()).unwrap();
+
+    // `agent_unmanaged` surfaces the foreign symlink in `.claude/skills` with its real target.
+    let unmanaged = heron_service::detected_ops::list_agent_unmanaged(&ctx).unwrap();
+    let foreign = unmanaged
+        .iter()
+        .find(|u| u.client_id == "claude" && u.name == "orca-cli")
+        .expect("foreign symlink in claude should be listed");
+    assert_eq!(foreign.entry_kind, "foreign_link");
+    assert_eq!(
+        foreign.link_target.as_deref(),
+        Some(real.canonicalize().unwrap().to_string_lossy().as_ref())
+    );
+
+    // `plan_paths` accepts the foreign symlink's SKILL.md even though `detected` holds the real dir.
+    let link_skill_md = claude_link.join("SKILL.md").to_string_lossy().to_string();
+    let plans = adopt::plan_paths(&ctx, std::slice::from_ref(&link_skill_md)).unwrap();
+    assert_eq!(plans.len(), 1);
+    assert!(matches!(plans[0].entry, EntryState::ForeignLink { .. }));
+
+    let report = adopt::execute_paths(&mut ctx, &plans, false, Some(AdoptPlacement::Replace));
+    assert!(report.errors.is_empty(), "{:?}", report.errors);
+    assert_eq!(report.adopted, vec!["orca-cli".to_owned()]);
+
+    // Real directory content is copied into store, original real dir is untouched, and the
+    // symlink in `.claude/skills/orca-cli` now points into `~/.heron/skills/orca-cli`.
+    let store_dir = ctx.skill_path("orca-cli");
+    assert!(store_dir.join("SKILL.md").is_file());
+    assert!(real.join("SKILL.md").is_file());
+    assert_eq!(
+        fs::canonicalize(&claude_link).unwrap(),
+        fs::canonicalize(&store_dir).unwrap()
+    );
+
+    // Projection is booked under `claude:global` and the symlink is no longer unmanaged.
+    let links = projection::list_for_skill(ctx.db.conn(), "orca-cli").unwrap();
+    assert_eq!(links.len(), 1, "{links:?}");
+    assert_eq!(links[0].target_id, "claude:global");
+    let after = heron_service::detected_ops::list_agent_unmanaged(&ctx).unwrap();
+    assert!(
+        after
+            .iter()
+            .all(|u| !(u.client_id == "claude" && u.name == "orca-cli")),
+        "re-pointed symlink should now be managed: {after:?}"
+    );
+}

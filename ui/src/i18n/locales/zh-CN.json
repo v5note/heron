@@ -279,7 +279,14 @@
     "deleting": "正在删除…",
     "projecting": "正在投影…",
     "projectDoneToast": "已就地引用 {skills} 个 Skill 并投影到 {n} 个目标",
-    "projectFailedToast": "部分投影失败（{n}）：{detail}"
+    "projectFailedToast": "部分投影失败（{n}）：{detail}",
+    "openRealDir": "定位目录",
+    "adoptAndRepoint": "收拢并重指向",
+    "repointNote": "将收拢真实目录 {target} 入库，并把当前软链重新指向库内路径",
+    "loadingTitle": "正在加载待收拢列表…",
+    "loadingStepDetected": "正在读取待收拢候选…",
+    "loadingStepLinks": "正在检查 Agent 外部软链与断链…",
+    "loadingStepMeta": "正在解析 Skill 元数据…"
   },
   "favorites": {
     "title": "我的收藏",

@@ -279,7 +279,14 @@
     "deleting": "Deleting…",
     "projecting": "Projecting…",
     "projectDoneToast": "Live-bound {skills} skill(s) and projected to {n} target(s)",
-    "projectFailedToast": "{n} projection(s) failed: {detail}"
+    "projectFailedToast": "{n} projection(s) failed: {detail}",
+    "openRealDir": "Reveal target",
+    "adoptAndRepoint": "Adopt & repoint",
+    "repointNote": "Copies {target} into the library and repoints this symlink to the library copy",
+    "loadingTitle": "Loading unadopted skills…",
+    "loadingStepDetected": "Reading candidate skills…",
+    "loadingStepLinks": "Inspecting Agent symlinks and broken links…",
+    "loadingStepMeta": "Reading skill metadata…"
   },
   "favorites": {
     "title": "My favourites",

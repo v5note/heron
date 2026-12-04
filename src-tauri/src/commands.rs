@@ -72,8 +72,12 @@ pub(crate) async fn detected_list(
 }
 
 #[tauri::command]
-pub(crate) fn detected_meta(paths: Vec<String>) -> Vec<heron_service::scan::DetectedMeta> {
-    heron_service::scan::describe(&paths)
+pub(crate) async fn detected_meta(
+    paths: Vec<String>,
+) -> Result<Vec<heron_service::scan::DetectedMeta>, Msg> {
+    tauri::async_runtime::spawn_blocking(move || heron_service::scan::describe(&paths))
+        .await
+        .map_err(|e| Msg::new("E_INTERNAL").with("detail", e.to_string()))
 }
 
 /// Preview or execute batch adoption off the UI thread.
