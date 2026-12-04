@@ -101,9 +101,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Build both Apple Silicon and Intel macOS bundles on a single macos-latest runner so
+          # Build both Apple Silicon and Intel macOS bundles on a single macOS runner so
           # scarce macOS runner capacity never drops one architecture while publishing the other.
-          - os: macos-latest
+          # Pin macos-15 instead of macos-latest: the hot `latest` pool repeatedly cancelled
+          # this job after ~15 minutes of queueing with zero steps (v0.2.0, 3 attempts).
+          - os: macos-15
             platform: darwin
             targets: "aarch64-apple-darwin,x86_64-apple-darwin"
             experimental: true
@@ -198,7 +200,7 @@ jobs:
                 -o -name '*.appimage.tar.gz' -o -name '*.appimage.tar.gz.sig' \
                 -o -name '*.AppImage' -o -name '*.AppImage.sig' \
                 -o -name '*.deb' \
-                -o -name '*.dmg' -o -name '*.exe' \) -exec cp {} dist/ \;
+                -o -name '*.dmg' -o -name '*.exe' \) ! -name 'linuxdeploy-*' -exec cp {} dist/ \;
           done
           ls -la dist
 
@@ -206,7 +208,13 @@ jobs:
         shell: bash
         run: |
           shopt -s nullglob
-          payloads=(dist/*.app.tar.gz dist/*.nsis.zip dist/*.appimage.tar.gz dist/*.AppImage)
+          # Exclude linuxdeploy-*: the AppImage packing tool leaves its own unsigned
+          # AppImage in the bundle directory; only product payloads must be signed.
+          payloads=(dist/*.app.tar.gz dist/*.nsis.zip dist/*.appimage.tar.gz)
+          for p in dist/*.AppImage; do
+            case "$(basename "$p")" in linuxdeploy-*) continue ;; esac
+            payloads+=("$p")
+          done
           if [ ${#payloads[@]} -eq 0 ]; then
             echo "::error::no updater payload was produced"
             exit 1

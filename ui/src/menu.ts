@@ -25,7 +25,7 @@ import {
 } from "@tauri-apps/api/menu";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import pkg from "../package.json";
-import { checkForUpdate } from "./api/updater";
+import { checkForUpdate, formatUpdaterError } from "./api/updater";
 import { i18n } from "./i18n";
 import { router } from "./router";
 import { useAppStore } from "./stores/app";
@@ -69,7 +69,11 @@ export const actions: Record<string, () => void> = {
       });
     } catch (e) {
       console.error(e);
-      store.toast("warn", label("settings.updateFailed"));
+      const detail = formatUpdaterError(e);
+      store.toast(
+        "warn",
+        detail ? label("settings.updateCheckFailed", { detail }) : label("settings.updateFailed"),
+      );
     }
   },
 };

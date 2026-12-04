@@ -3,12 +3,14 @@ import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import AppIcon, { type IconName } from "../components/AppIcon.vue";
 import AppOverlay from "../components/AppOverlay.vue";
+import MarkdownView from "../components/MarkdownView.vue";
 import { api } from "../api";
 import type { AppPaths, ProxyConfig, TrashEntry, TrashPreview } from "../api/types";
-import { checkForUpdate, installUpdate, type UpdateInfo } from "../api/updater";
+import { checkForUpdate, formatUpdaterError, installUpdate, type UpdateInfo } from "../api/updater";
 import { setLocale } from "../i18n";
 import { useAppStore, type ThemeId } from "../stores/app";
 import { displayPath } from "../utils/paths";
+import { getBundledReleaseNotes } from "../utils/releaseNotes";
 import {
   formatShortcut, keyFromEvent, SHORTCUT_IDS, shortcutFromEvent, type ShortcutId,
 } from "../utils/shortcuts";
@@ -382,15 +384,51 @@ function previewStyle(p: (typeof palettes)[number]): Record<string, string> {
   };
 }
 
+type ReleaseNotesTab = "available" | "current";
+const releaseNotesOpen = ref(false);
+const releaseNotesTab = ref<ReleaseNotesTab>("current");
+
+const activeReleaseNotesVersion = computed(() => {
+  if (releaseNotesTab.value === "available" && update.value) {
+    return update.value.version;
+  }
+  return currentVersion;
+});
+
+const activeReleaseNotesMarkdown = computed(() => {
+  if (releaseNotesTab.value === "available" && update.value) {
+    const remote = update.value.notes?.trim();
+    if (remote) return remote;
+    return getBundledReleaseNotes(update.value.version);
+  }
+  return getBundledReleaseNotes(currentVersion);
+});
+
+function openReleaseNotes(tab?: ReleaseNotesTab) {
+  if (tab) {
+    releaseNotesTab.value = tab === "available" && update.value ? "available" : "current";
+  } else {
+    releaseNotesTab.value = update.value ? "available" : "current";
+  }
+  releaseNotesOpen.value = true;
+}
+
 async function checkUpdate() {
   checking.value = true;
   try {
     update.value = await checkForUpdate();
     checkedUpToDate.value = !update.value;
-    store.toast("ok", update.value ? `${t("settings.updateAvailable")} ${update.value.version}` : t("settings.upToDate"));
+    store.toast(
+      "ok",
+      update.value ? `${t("settings.updateAvailable")} v${update.value.version}` : t("settings.upToDate"),
+    );
   } catch (e) {
-    // A failed check must never look like a failed app: report and move on.
-    store.toast("warn", t("settings.updateFailed"));
+    // A failed check must never look like a failed app: report the actual reason and move on.
+    const detail = formatUpdaterError(e);
+    store.toast(
+      "warn",
+      detail ? t("settings.updateCheckFailed", { detail }) : t("settings.updateFailed"),
+    );
     console.error(e);
   } finally {
     checking.value = false;
@@ -405,7 +443,11 @@ async function applyUpdate() {
     });
   } catch (e) {
     progress.value = null;
-    store.toast("error", t("settings.updateFailed"));
+    const detail = formatUpdaterError(e);
+    store.toast(
+      "error",
+      detail ? t("settings.updateInstallFailed", { detail }) : t("settings.updateFailed"),
+    );
     console.error(e);
   }
 }
@@ -989,12 +1031,15 @@ onBeforeUnmount(stopRecording);
                 <div class="row-info">
                   <div class="row-name">{{ t("settings.updates") }}</div>
                   <div class="row-meta">
-                    <span v-if="update">{{ t("settings.updateAvailable") }} {{ update.version }}</span>
+                    <span v-if="update">{{ t("settings.updateAvailable") }} v{{ update.version }}</span>
                     <span v-else-if="checkedUpToDate">{{ t("settings.upToVersion", { version: currentVersion }) }}</span>
                     <span v-else>{{ t("settings.currentVersion", { version: currentVersion }) }}</span>
                   </div>
                 </div>
                 <div class="row-ctrl">
+                  <button type="button" class="btn sm" @click="openReleaseNotes()">
+                    {{ update ? t("settings.updateNotes") : t("settings.releaseNotes") }}
+                  </button>
                   <button v-if="!update" type="button" class="btn sm" :disabled="checking" @click="checkUpdate">
                     {{ t("settings.checkUpdate") }}
                   </button>
@@ -1156,6 +1201,62 @@ onBeforeUnmount(stopRecording);
             @click="confirmEmptyTrash"
           >
             {{ t("settings.trashEmptyConfirmBtn", { n: trashCount }) }}
+          </button>
+        </div>
+      </div>
+    </AppOverlay>
+    <!-- Release Notes (Markdown) -->
+    <AppOverlay :open="releaseNotesOpen" variant="dialog" wide @close="releaseNotesOpen = false">
+      <div class="overlay-head">
+        <div class="rn-head-title">
+          <h3>{{ t("settings.releaseNotesTitle") }}</h3>
+          <span class="rn-ver-pill mono" :class="{ available: releaseNotesTab === 'available' && !!update }">
+            v{{ activeReleaseNotesVersion }}
+          </span>
+        </div>
+        <div class="rn-head-ctrl">
+          <div v-if="update" class="seg-control" role="tablist">
+            <button
+              type="button"
+              role="tab"
+              :aria-selected="releaseNotesTab === 'available'"
+              :class="{ active: releaseNotesTab === 'available' }"
+              @click="releaseNotesTab = 'available'"
+            >
+              {{ t("settings.releaseNotesTabAvailable", { version: update.version }) }}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              :aria-selected="releaseNotesTab === 'current'"
+              :class="{ active: releaseNotesTab === 'current' }"
+              @click="releaseNotesTab = 'current'"
+            >
+              {{ t("settings.releaseNotesTabCurrent", { version: currentVersion }) }}
+            </button>
+          </div>
+          <button type="button" class="icon-btn" :aria-label="t('common.close')" @click="releaseNotesOpen = false">
+            <AppIcon name="close" :size="15" />
+          </button>
+        </div>
+      </div>
+
+      <div class="overlay-body rn-overlay-body">
+        <MarkdownView v-if="activeReleaseNotesMarkdown" :content="activeReleaseNotesMarkdown" />
+        <div v-else class="empty">{{ t("settings.releaseNotesEmpty") }}</div>
+      </div>
+
+      <div class="overlay-foot">
+        <div class="right">
+          <button type="button" class="btn" @click="releaseNotesOpen = false">{{ t("common.close") }}</button>
+          <button
+            v-if="update && releaseNotesTab === 'available'"
+            type="button"
+            class="btn accent"
+            :disabled="!!progress"
+            @click="applyUpdate"
+          >
+            {{ progress ?? t("settings.installUpdate") }}
           </button>
         </div>
       </div>
@@ -1628,6 +1729,39 @@ onBeforeUnmount(stopRecording);
   font-size: 13px;
   line-height: 1.55;
   color: var(--text);
+}
+
+/* Release Notes Modal */
+.rn-head-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.rn-head-ctrl {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+.rn-ver-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: var(--fill-tertiary);
+  color: var(--dim);
+  font-size: 11px;
+  font-weight: 600;
+}
+.rn-ver-pill.available {
+  background: var(--accent-weak);
+  color: var(--accent);
+}
+.rn-overlay-body {
+  max-height: 62vh;
+  overflow-y: auto;
 }
 
 @media (max-width: 820px) {
