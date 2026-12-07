@@ -811,10 +811,7 @@ pub(crate) async fn backups_preview(
 }
 
 #[tauri::command]
-pub(crate) async fn backups_delete(
-    app: tauri::AppHandle,
-    backup_id: String,
-) -> Result<u64, Msg> {
+pub(crate) async fn backups_delete(app: tauri::AppHandle, backup_id: String) -> Result<u64, Msg> {
     with_ctx_mut(app, move |ctx| {
         heron_service::backups::delete_backup_entry(ctx, &backup_id)
     })
@@ -847,7 +844,7 @@ pub(crate) async fn backups_prune(
 pub(crate) async fn backups_clear(
     app: tauri::AppHandle,
 ) -> Result<heron_service::backups::PruneReport, Msg> {
-    with_ctx_mut(app, |ctx| heron_service::backups::clear_backups(ctx)).await
+    with_ctx_mut(app, heron_service::backups::clear_backups).await
 }
 
 #[tauri::command]
@@ -865,7 +862,7 @@ pub(crate) async fn backups_restore(
 pub(crate) async fn backups_policy_get(
     app: tauri::AppHandle,
 ) -> Result<heron_service::backups::BackupRetentionPolicy, Msg> {
-    with_ctx(app, |ctx| heron_service::backups::get_policy(ctx)).await
+    with_ctx(app, heron_service::backups::get_policy).await
 }
 
 #[tauri::command]

@@ -204,7 +204,8 @@ pub fn execute_plan(
     // 4) Backup directory growth check (read-only).
     if !canceled {
         let empty = std::collections::HashSet::new();
-        if let Ok(summary) = crate::backups::scan_backups(&plan.backups_dir, &empty, &plan.store_root)
+        if let Ok(summary) =
+            crate::backups::scan_backups(&plan.backups_dir, &empty, &plan.store_root)
         {
             if summary.count >= crate::backups::DOCTOR_COUNT_THRESHOLD
                 || summary.total_bytes >= crate::backups::DOCTOR_BYTES_THRESHOLD

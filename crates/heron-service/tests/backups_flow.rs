@@ -51,7 +51,13 @@ fn list_preview_delete_and_clean_empty_parent_batch() {
     let env = Env::new();
     let mut ctx = env.ctx();
 
-    seed_backup(&ctx, "2025-01-01T00-00-00-000Z", "adopt-alpha", "alpha", 128);
+    seed_backup(
+        &ctx,
+        "2025-01-01T00-00-00-000Z",
+        "adopt-alpha",
+        "alpha",
+        128,
+    );
     seed_backup(&ctx, "2026-12-01T10-00-00-000Z", "adopt-beta", "beta", 256);
 
     let summary = backups::list_backups(&ctx).unwrap();
@@ -83,10 +89,28 @@ fn prune_by_age_keep_latest_and_keep_per_slug_with_dry_run() {
     let mut ctx = env.ctx();
 
     // Very old backup (2020)
-    seed_backup(&ctx, "2020-01-01T00-00-00-000Z", "adopt-alpha", "alpha", 100);
+    seed_backup(
+        &ctx,
+        "2020-01-01T00-00-00-000Z",
+        "adopt-alpha",
+        "alpha",
+        100,
+    );
     // Recent backups (far in the future / near now so older_than_days=30 keeps them)
-    seed_backup(&ctx, "2099-01-01T00-00-00-000Z", "adopt-alpha", "alpha", 200);
-    seed_backup(&ctx, "2099-01-02T00-00-00-000Z", "adopt-alpha", "alpha", 300);
+    seed_backup(
+        &ctx,
+        "2099-01-01T00-00-00-000Z",
+        "adopt-alpha",
+        "alpha",
+        200,
+    );
+    seed_backup(
+        &ctx,
+        "2099-01-02T00-00-00-000Z",
+        "adopt-alpha",
+        "alpha",
+        300,
+    );
     seed_backup(&ctx, "2099-01-03T00-00-00-000Z", "adopt-beta", "beta", 400);
 
     // Dry-run older than 30 days should match only the 2020 entry without deleting it.
@@ -153,7 +177,9 @@ fn rejects_path_traversal_and_persists_retention_policy() {
 
     for bad in ["../escape", "/abs/path", "a/b/c", "", "a\\b"] {
         assert_eq!(
-            backups::delete_backup_entry(&mut ctx, bad).unwrap_err().code(),
+            backups::delete_backup_entry(&mut ctx, bad)
+                .unwrap_err()
+                .code(),
             "E_NOT_MANAGED",
             "expected E_NOT_MANAGED for {bad}"
         );
@@ -164,7 +190,10 @@ fn rejects_path_traversal_and_persists_retention_policy() {
         );
     }
 
-    assert_eq!(backups::get_policy(&ctx).unwrap(), BackupRetentionPolicy::default());
+    assert_eq!(
+        backups::get_policy(&ctx).unwrap(),
+        BackupRetentionPolicy::default()
+    );
     let saved = backups::set_policy(
         &mut ctx,
         &BackupRetentionPolicy {

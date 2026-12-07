@@ -130,9 +130,18 @@ mod tests {
     #[test]
     fn parses_rfc3339_and_dir_format() {
         let ms = 1_795_075_200_123;
-        assert_eq!(parse_rfc3339_epoch_millis("2026-11-19T08:00:00.123Z"), Some(ms));
-        assert_eq!(parse_rfc3339_epoch_millis("2026-11-19T08-00-00-123Z"), Some(ms));
-        assert_eq!(parse_rfc3339_epoch_millis("2026-11-19T08:00:00Z"), Some(1_795_075_200_000));
+        assert_eq!(
+            parse_rfc3339_epoch_millis("2026-11-19T08:00:00.123Z"),
+            Some(ms)
+        );
+        assert_eq!(
+            parse_rfc3339_epoch_millis("2026-11-19T08-00-00-123Z"),
+            Some(ms)
+        );
+        assert_eq!(
+            parse_rfc3339_epoch_millis("2026-11-19T08:00:00Z"),
+            Some(1_795_075_200_000)
+        );
         assert_eq!(parse_rfc3339_epoch_millis("not-a-date"), None);
     }
 }

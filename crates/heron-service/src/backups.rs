@@ -293,10 +293,8 @@ pub fn scan_backups(
                     let sub_path = sub.path();
                     if let Ok(m) = std::fs::symlink_metadata(&sub_path) {
                         if !m.file_type().is_symlink() && m.is_dir() {
-                            child_dirs.push((
-                                sub.file_name().to_string_lossy().to_string(),
-                                sub_path,
-                            ));
+                            child_dirs
+                                .push((sub.file_name().to_string_lossy().to_string(), sub_path));
                         }
                     }
                 }
@@ -476,12 +474,8 @@ pub fn delete_backup_entry(ctx: &mut Ctx, id: &str) -> Result<u64> {
             .with("slug", id.to_owned())
             .into());
     }
-    let (_, slug) = parse_kind_and_slug(
-        dir.file_name()
-            .and_then(|s| s.to_str())
-            .unwrap_or(id),
-        &dir,
-    );
+    let (_, slug) =
+        parse_kind_and_slug(dir.file_name().and_then(|s| s.to_str()).unwrap_or(id), &dir);
     let freed = remove_backup_path(&backups_root, &dir)?;
     ctx.db.write(|tx| {
         let ev = event::record(
@@ -520,14 +514,7 @@ pub fn delete_backup_entries(ctx: &mut Ctx, ids: &[String]) -> Result<PruneRepor
     if !removed_ids.is_empty() {
         let detail = format!("count={},bytes={}", removed_ids.len(), freed_bytes);
         ctx.db.write(|tx| {
-            let ev = event::record(
-                tx,
-                ctx.actor,
-                "backup_prune",
-                None,
-                Some(&detail),
-                false,
-            )?;
+            let ev = event::record(tx, ctx.actor, "backup_prune", None, Some(&detail), false)?;
             event::finish(tx, ev, false)?;
             Ok(())
         })?;
@@ -615,14 +602,7 @@ pub fn prune_backups(ctx: &mut Ctx, req: &PruneRequest) -> Result<PruneReport> {
     if !actual_ids.is_empty() {
         let detail = format!("count={},bytes={}", actual_ids.len(), actual_freed);
         ctx.db.write(|tx| {
-            let ev = event::record(
-                tx,
-                ctx.actor,
-                "backup_prune",
-                None,
-                Some(&detail),
-                false,
-            )?;
+            let ev = event::record(tx, ctx.actor, "backup_prune", None, Some(&detail), false)?;
             event::finish(tx, ev, false)?;
             Ok(())
         })?;
@@ -663,14 +643,7 @@ pub fn clear_backups(ctx: &mut Ctx) -> Result<PruneReport> {
     if !removed_ids.is_empty() {
         let detail = format!("count={},bytes={}", removed_ids.len(), freed_bytes);
         ctx.db.write(|tx| {
-            let ev = event::record(
-                tx,
-                ctx.actor,
-                "backup_clear",
-                None,
-                Some(&detail),
-                false,
-            )?;
+            let ev = event::record(tx, ctx.actor, "backup_clear", None, Some(&detail), false)?;
             event::finish(tx, ev, false)?;
             Ok(())
         })?;

@@ -1543,11 +1543,10 @@ fn cmd_backups(ctx: &mut Ctx, action: BackupsCmd, json: bool) -> Result<ExitCode
                 None => None,
             };
             if older_than_days.is_none() && keep.is_none() && keep_per_slug.is_none() {
-                return Err(HeronError::from(
-                    ErrorCode::Internal
-                        .msg()
-                        .with("detail", "specify --older-than, --keep, or --keep-per-slug"),
-                ));
+                return Err(HeronError::from(ErrorCode::Internal.msg().with(
+                    "detail",
+                    "specify --older-than, --keep, or --keep-per-slug",
+                )));
             }
             let report = backups::prune_backups(
                 ctx,
