@@ -160,6 +160,57 @@ pub enum Command {
         #[arg(long, default_value_t = 3)]
         depth: usize,
     },
+    /// Inspect, prune, restore or configure retention for `<data-dir>/backups/`.
+    Backups {
+        #[command(subcommand)]
+        action: BackupsCmd,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+pub enum BackupsCmd {
+    /// List backup snapshots and total disk usage.
+    List,
+    /// Remove backups matching age or count criteria.
+    Prune {
+        /// Delete backups older than this many days (accepts `30` or `30d`).
+        #[arg(long)]
+        older_than: Option<String>,
+        /// Keep at most this many newest backups globally.
+        #[arg(long)]
+        keep: Option<usize>,
+        /// Keep at most this many newest backups per skill slug.
+        #[arg(long)]
+        keep_per_slug: Option<usize>,
+        /// Show what would be removed without deleting anything.
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Permanently delete a single backup by id (from `heron backups list`).
+    Delete { id: String },
+    /// Permanently remove all backups.
+    Clear {
+        /// Confirm deleting every backup snapshot.
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Restore a backup snapshot into the store (only when the slug does not exist).
+    Restore { id: String },
+    /// View or update the automatic backup retention policy.
+    Policy {
+        /// Auto-prune backups older than N days (0 disables).
+        #[arg(long)]
+        max_age_days: Option<u32>,
+        /// Keep at most N newest backups globally (0 disables).
+        #[arg(long)]
+        max_count: Option<usize>,
+        /// Keep at most N newest backups per slug (0 disables).
+        #[arg(long)]
+        keep_per_slug: Option<usize>,
+        /// Disable all automatic retention limits.
+        #[arg(long)]
+        clear: bool,
+    },
 }
 
 #[derive(Subcommand, Debug)]
@@ -291,6 +342,7 @@ pub fn run() -> Result<ExitCode> {
             register,
             depth,
         } => cmd_projects(&mut ctx, &home, roots, register, depth, cli.json),
+        Command::Backups { action } => cmd_backups(&mut ctx, action, cli.json),
     }
 }
 
@@ -1428,4 +1480,185 @@ fn cmd_resolve(ctx: &mut Ctx, slug: &str, take: &str, json: bool) -> Result<Exit
         }
     }
     Ok(ExitCode::SUCCESS)
+}
+
+fn parse_days_arg(raw: &str) -> Result<u32> {
+    let trimmed = raw.trim();
+    let num = trimmed
+        .strip_suffix('d')
+        .or_else(|| trimmed.strip_suffix('D'))
+        .unwrap_or(trimmed);
+    num.parse::<u32>().map_err(|_| {
+        HeronError::from(
+            ErrorCode::Internal
+                .msg()
+                .with("detail", format!("invalid --older-than value: {raw}")),
+        )
+    })
+}
+
+fn cmd_backups(ctx: &mut Ctx, action: BackupsCmd, json: bool) -> Result<ExitCode> {
+    use heron_service::backups::{self, BackupRetentionPolicy, PruneRequest};
+    match action {
+        BackupsCmd::List => {
+            let summary = backups::list_backups(ctx)?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&summary).unwrap());
+                return Ok(ExitCode::SUCCESS);
+            }
+            if summary.entries.is_empty() {
+                println!(
+                    "no backups found under {}",
+                    heron_platform::paths::display(&ctx.dirs.backups())
+                );
+                return Ok(ExitCode::SUCCESS);
+            }
+            for e in &summary.entries {
+                let ts = e.created_at.as_deref().unwrap_or("-");
+                println!(
+                    "{:<24} {:<11} {:>9}  {}",
+                    e.slug,
+                    e.kind,
+                    human_bytes(e.size_bytes),
+                    e.id
+                );
+                let _ = ts;
+            }
+            println!();
+            println!(
+                "{} backup(s), total {}",
+                summary.count,
+                human_bytes(summary.total_bytes)
+            );
+            Ok(ExitCode::SUCCESS)
+        }
+        BackupsCmd::Prune {
+            older_than,
+            keep,
+            keep_per_slug,
+            dry_run,
+        } => {
+            let older_than_days = match older_than {
+                Some(raw) => Some(parse_days_arg(&raw)?),
+                None => None,
+            };
+            if older_than_days.is_none() && keep.is_none() && keep_per_slug.is_none() {
+                return Err(HeronError::from(
+                    ErrorCode::Internal
+                        .msg()
+                        .with("detail", "specify --older-than, --keep, or --keep-per-slug"),
+                ));
+            }
+            let report = backups::prune_backups(
+                ctx,
+                &PruneRequest {
+                    older_than_days,
+                    keep_latest: keep,
+                    keep_per_slug,
+                    dry_run,
+                },
+            )?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&report).unwrap());
+            } else if dry_run {
+                println!(
+                    "dry-run: would remove {} backup(s), freeing {}",
+                    report.matched_count,
+                    human_bytes(report.freed_bytes)
+                );
+                for id in &report.ids {
+                    println!("  - {id}");
+                }
+            } else {
+                println!(
+                    "removed {} backup(s), freed {}",
+                    report.matched_count,
+                    human_bytes(report.freed_bytes)
+                );
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        BackupsCmd::Delete { id } => {
+            let freed = backups::delete_backup_entry(ctx, &id)?;
+            if json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "id": id,
+                        "freedBytes": freed,
+                    }))
+                    .unwrap()
+                );
+            } else {
+                println!("deleted {id}, freed {}", human_bytes(freed));
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        BackupsCmd::Clear { yes } => {
+            if !yes {
+                let summary = backups::list_backups(ctx)?;
+                println!(
+                    "refusing to clear {} backup(s) ({}) without --yes",
+                    summary.count,
+                    human_bytes(summary.total_bytes)
+                );
+                return Ok(ExitCode::from(2));
+            }
+            let report = backups::clear_backups(ctx)?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&report).unwrap());
+            } else {
+                println!(
+                    "cleared {} backup(s), freed {}",
+                    report.matched_count,
+                    human_bytes(report.freed_bytes)
+                );
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        BackupsCmd::Restore { id } => {
+            let row = backups::restore_backup(ctx, &id)?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&row).unwrap());
+            } else {
+                println!("restored {} to store", row.slug);
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        BackupsCmd::Policy {
+            max_age_days,
+            max_count,
+            keep_per_slug,
+            clear,
+        } => {
+            let updated = if clear {
+                backups::set_policy(ctx, &BackupRetentionPolicy::default())?
+            } else if max_age_days.is_some() || max_count.is_some() || keep_per_slug.is_some() {
+                let mut cur = backups::get_policy(ctx)?;
+                if let Some(v) = max_age_days {
+                    cur.max_age_days = (v > 0).then_some(v);
+                }
+                if let Some(v) = max_count {
+                    cur.max_count = (v > 0).then_some(v);
+                }
+                if let Some(v) = keep_per_slug {
+                    cur.keep_per_slug = (v > 0).then_some(v);
+                }
+                backups::set_policy(ctx, &cur)?
+            } else {
+                backups::get_policy(ctx)?
+            };
+            if json {
+                println!("{}", serde_json::to_string_pretty(&updated).unwrap());
+            } else if !updated.is_enabled() {
+                println!("backup retention policy: manual (no automatic pruning)");
+            } else {
+                println!(
+                    "backup retention policy: max_age_days={:?}, max_count={:?}, keep_per_slug={:?}",
+                    updated.max_age_days, updated.max_count, updated.keep_per_slug
+                );
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+    }
 }

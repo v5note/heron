@@ -23,6 +23,7 @@ struct AppPathsDto {
     store: String,
     data: String,
     sources_cache: String,
+    backups: String,
     trash: String,
 }
 
@@ -38,6 +39,7 @@ pub(crate) async fn preflight(app: tauri::AppHandle) -> Result<serde_json::Value
             store: ctx.dirs.store().to_string_lossy().into_owned(),
             data: ctx.dirs.data.to_string_lossy().into_owned(),
             sources_cache: ctx.dirs.sources_cache().to_string_lossy().into_owned(),
+            backups: ctx.dirs.backups().to_string_lossy().into_owned(),
             trash: ctx.dirs.trash().to_string_lossy().into_owned(),
         }
     };
@@ -711,6 +713,7 @@ pub(crate) fn open_app_dir(app: tauri::AppHandle, key: String) -> Result<(), Msg
             "store" => ctx.dirs.store(),
             "data" => ctx.dirs.data.clone(),
             "sourcesCache" => ctx.dirs.sources_cache(),
+            "backups" => ctx.dirs.backups(),
             "trash" => ctx.dirs.trash(),
             _ => {
                 return Err(Msg::new("E_INTERNAL").with("detail", format!("unknown app dir {key}")))
@@ -777,4 +780,101 @@ pub(crate) fn trash_preview(
 ) -> Result<heron_service::remove::TrashPreview, Msg> {
     let ctx = state.ctx.lock().unwrap();
     heron_service::remove::read_trash_preview(&ctx, &trash_id).map_err(err)
+}
+
+#[tauri::command]
+pub(crate) async fn backups_list(
+    app: tauri::AppHandle,
+) -> Result<heron_service::backups::BackupsSummary, Msg> {
+    let (backups_root, store_root, existing) = {
+        let state = app.state::<AppState>();
+        let ctx = state.ctx.lock().unwrap();
+        let existing = heron_service::backups::snapshot_existing_slugs(&ctx).map_err(err)?;
+        (ctx.dirs.backups(), ctx.store_root(), existing)
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        heron_service::backups::scan_backups(&backups_root, &existing, &store_root).map_err(err)
+    })
+    .await
+    .map_err(|e| Msg::new("E_INTERNAL").with("detail", e.to_string()))?
+}
+
+#[tauri::command]
+pub(crate) async fn backups_preview(
+    app: tauri::AppHandle,
+    backup_id: String,
+) -> Result<heron_service::backups::BackupPreview, Msg> {
+    with_ctx(app, move |ctx| {
+        heron_service::backups::read_backup_preview(ctx, &backup_id)
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn backups_delete(
+    app: tauri::AppHandle,
+    backup_id: String,
+) -> Result<u64, Msg> {
+    with_ctx_mut(app, move |ctx| {
+        heron_service::backups::delete_backup_entry(ctx, &backup_id)
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn backups_delete_batch(
+    app: tauri::AppHandle,
+    backup_ids: Vec<String>,
+) -> Result<heron_service::backups::PruneReport, Msg> {
+    with_ctx_mut(app, move |ctx| {
+        heron_service::backups::delete_backup_entries(ctx, &backup_ids)
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn backups_prune(
+    app: tauri::AppHandle,
+    req: heron_service::backups::PruneRequest,
+) -> Result<heron_service::backups::PruneReport, Msg> {
+    with_ctx_mut(app, move |ctx| {
+        heron_service::backups::prune_backups(ctx, &req)
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn backups_clear(
+    app: tauri::AppHandle,
+) -> Result<heron_service::backups::PruneReport, Msg> {
+    with_ctx_mut(app, |ctx| heron_service::backups::clear_backups(ctx)).await
+}
+
+#[tauri::command]
+pub(crate) async fn backups_restore(
+    app: tauri::AppHandle,
+    backup_id: String,
+) -> Result<heron_store::models::SkillRow, Msg> {
+    with_ctx_mut(app, move |ctx| {
+        heron_service::backups::restore_backup(ctx, &backup_id)
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn backups_policy_get(
+    app: tauri::AppHandle,
+) -> Result<heron_service::backups::BackupRetentionPolicy, Msg> {
+    with_ctx(app, |ctx| heron_service::backups::get_policy(ctx)).await
+}
+
+#[tauri::command]
+pub(crate) async fn backups_policy_set(
+    app: tauri::AppHandle,
+    policy: heron_service::backups::BackupRetentionPolicy,
+) -> Result<heron_service::backups::BackupRetentionPolicy, Msg> {
+    with_ctx_mut(app, move |ctx| {
+        heron_service::backups::set_policy(ctx, &policy)
+    })
+    .await
 }

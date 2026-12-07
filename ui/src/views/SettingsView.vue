@@ -1,11 +1,15 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { useRoute } from "vue-router";
 import { useI18n } from "vue-i18n";
 import AppIcon, { type IconName } from "../components/AppIcon.vue";
 import AppOverlay from "../components/AppOverlay.vue";
 import MarkdownView from "../components/MarkdownView.vue";
 import { api } from "../api";
-import type { AppPaths, ProxyConfig, TrashEntry, TrashPreview } from "../api/types";
+import type {
+  AppPaths, BackupEntry, BackupPreview, BackupRetentionPolicy, BackupsSummary,
+  ProxyConfig, PruneReport, PruneRequest, TrashEntry, TrashPreview,
+} from "../api/types";
 import { checkForUpdate, formatUpdaterError, installUpdate, type UpdateInfo } from "../api/updater";
 import { setLocale } from "../i18n";
 import { useAppStore, type ThemeId } from "../stores/app";
@@ -16,8 +20,10 @@ import {
 } from "../utils/shortcuts";
 import pkg from "../../package.json";
 
-type SettingsSection = "appearance" | "general" | "shortcuts" | "dataPaths" | "system";
+type SettingsSection = "appearance" | "general" | "shortcuts" | "dataPaths" | "backups" | "system";
 
+const VALID_SECTIONS: SettingsSection[] = ["appearance", "general", "shortcuts", "dataPaths", "backups", "system"];
+const route = useRoute();
 const store = useAppStore();
 const { t, locale } = useI18n();
 const activeSection = ref<SettingsSection>("appearance");
@@ -27,6 +33,7 @@ const navItems: { id: SettingsSection; icon: IconName; color: string; labelKey: 
   { id: "general", icon: "settings", color: "#8e8e93", labelKey: "settings.general" },
   { id: "shortcuts", icon: "bolt", color: "#af52de", labelKey: "settings.shortcuts" },
   { id: "dataPaths", icon: "projects", color: "#ff9500", labelKey: "settings.dataPaths" },
+  { id: "backups", icon: "archive", color: "#007aff", labelKey: "settings.backups" },
   { id: "system", icon: "globe", color: "#34c759", labelKey: "settings.system" },
 ];
 
@@ -35,8 +42,22 @@ function selectSection(id: SettingsSection) {
   activeSection.value = id;
   if (id === "dataPaths") {
     void loadTrash();
+    void loadBackups();
+  } else if (id === "backups") {
+    void loadBackups();
+    void loadBackupPolicy();
   }
 }
+
+watch(
+  () => route.query.section,
+  (sec) => {
+    if (typeof sec === "string" && (VALID_SECTIONS as string[]).includes(sec)) {
+      selectSection(sec as SettingsSection);
+    }
+  },
+  { immediate: true },
+);
 
 const update = ref<UpdateInfo | null>(null);
 const checkedUpToDate = ref(false);
@@ -113,6 +134,12 @@ const dataPaths = computed(() => {
       titleKey: "settings.pathSourcesCache",
       hintKey: "settings.pathSourcesCacheHint",
       abs: resolved?.sourcesCache ?? `${dataFallback}/sources-cache`,
+    },
+    {
+      key: "backups",
+      titleKey: "settings.pathBackups",
+      hintKey: "settings.pathBackupsHint",
+      abs: resolved?.backups ?? `${dataFallback}/backups`,
     },
     {
       key: "trash",
@@ -282,6 +309,303 @@ async function confirmEmptyTrash() {
     store.fail(e);
   } finally {
     emptyingTrash.value = false;
+  }
+}
+
+/* ---------- 备份数据管理 ---------- */
+const backupsSummary = ref<BackupsSummary>({
+  count: 0,
+  totalBytes: 0,
+  oldestAt: null,
+  newestAt: null,
+  entries: [],
+});
+const backupsLoading = ref(false);
+const backupsSearch = ref("");
+const backupsSort = ref<"time" | "size">("time");
+const selectedBackupIds = ref<Set<string>>(new Set());
+
+const backupPolicy = ref<BackupRetentionPolicy>({
+  maxAgeDays: null,
+  maxCount: null,
+  keepPerSlug: null,
+});
+const backupPolicySaving = ref(false);
+
+const backupPreviewEntry = ref<BackupEntry | null>(null);
+const backupPreviewData = ref<BackupPreview | null>(null);
+const backupPreviewLoading = ref(false);
+const backupDeleteEntry = ref<BackupEntry | null>(null);
+const backupDeletingId = ref<string | null>(null);
+const backupRestoringId = ref<string | null>(null);
+const backupBatchDeleteOpen = ref(false);
+const backupBatchDeleting = ref(false);
+const backupClearConfirmOpen = ref(false);
+const backupClearing = ref(false);
+const backupPruneConfirm = ref<{ label: string; req: PruneRequest; report: PruneReport } | null>(null);
+const backupPruning = ref(false);
+
+const backupsDirShown = computed(
+  () => dataPaths.value.find((d) => d.key === "backups")?.shown ?? "backups/",
+);
+const backupsDirAbs = computed(
+  () => dataPaths.value.find((d) => d.key === "backups")?.abs ?? "",
+);
+const backupsCount = computed(() => backupsSummary.value.count);
+const backupsTotalBytes = computed(() => backupsSummary.value.totalBytes);
+const backupPolicyEnabled = computed(
+  () =>
+    backupPolicy.value.maxAgeDays !== null ||
+    backupPolicy.value.maxCount !== null ||
+    backupPolicy.value.keepPerSlug !== null,
+);
+
+const filteredBackups = computed(() => {
+  const q = backupsSearch.value.trim().toLowerCase();
+  const base = !q
+    ? backupsSummary.value.entries
+    : backupsSummary.value.entries.filter(
+        (e) =>
+          e.slug.toLowerCase().includes(q) ||
+          e.id.toLowerCase().includes(q) ||
+          e.kind.toLowerCase().includes(q) ||
+          (e.description ?? "").toLowerCase().includes(q),
+      );
+  if (backupsSort.value === "size") {
+    return [...base].sort((a, b) => b.sizeBytes - a.sizeBytes || b.id.localeCompare(a.id));
+  }
+  return base;
+});
+
+const selectedBackupCount = computed(() => selectedBackupIds.value.size);
+const selectedBackupBytes = computed(() => {
+  let total = 0;
+  for (const e of backupsSummary.value.entries) {
+    if (selectedBackupIds.value.has(e.id)) total += e.sizeBytes;
+  }
+  return total;
+});
+const allFilteredSelected = computed(
+  () =>
+    filteredBackups.value.length > 0 &&
+    filteredBackups.value.every((e) => selectedBackupIds.value.has(e.id)),
+);
+
+function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
+  const units = ["B", "KB", "MB", "GB"];
+  let value = bytes;
+  let i = 0;
+  while (value >= 1024 && i < units.length - 1) {
+    value /= 1024;
+    i++;
+  }
+  return i === 0 ? `${Math.round(value)} B` : `${value.toFixed(value >= 10 ? 1 : 2)} ${units[i]}`;
+}
+
+function backupKindLabel(kind: string): string {
+  if (kind === "adopt") return t("settings.backupsKindAdopt");
+  if (kind === "native-scan") return t("settings.backupsKindNativeScan");
+  return t("settings.backupsKindOther");
+}
+
+function toggleBackupSelect(id: string) {
+  const next = new Set(selectedBackupIds.value);
+  if (next.has(id)) next.delete(id);
+  else next.add(id);
+  selectedBackupIds.value = next;
+}
+
+function toggleSelectAllBackups() {
+  const next = new Set(selectedBackupIds.value);
+  if (allFilteredSelected.value) {
+    for (const e of filteredBackups.value) next.delete(e.id);
+  } else {
+    for (const e of filteredBackups.value) next.add(e.id);
+  }
+  selectedBackupIds.value = next;
+}
+
+async function loadBackups() {
+  backupsLoading.value = true;
+  try {
+    const res = await api.backupsList();
+    backupsSummary.value = res;
+    const valid = new Set(res.entries.map((e) => e.id));
+    selectedBackupIds.value = new Set([...selectedBackupIds.value].filter((id) => valid.has(id)));
+  } catch {
+    backupsSummary.value = { count: 0, totalBytes: 0, oldestAt: null, newestAt: null, entries: [] };
+    selectedBackupIds.value = new Set();
+  } finally {
+    backupsLoading.value = false;
+  }
+}
+
+async function loadBackupPolicy() {
+  try {
+    backupPolicy.value = await api.backupsPolicyGet();
+  } catch {
+    backupPolicy.value = { maxAgeDays: null, maxCount: null, keepPerSlug: null };
+  }
+}
+
+async function updateBackupPolicy(patch: Partial<BackupRetentionPolicy>) {
+  if (backupPolicySaving.value) return;
+  backupPolicySaving.value = true;
+  try {
+    const next: BackupRetentionPolicy = {
+      ...backupPolicy.value,
+      ...patch,
+    };
+    backupPolicy.value = await api.backupsPolicySet(next);
+    store.toast("ok", t("settings.backupsPolicySaved"));
+  } catch (e) {
+    store.fail(e);
+  } finally {
+    backupPolicySaving.value = false;
+  }
+}
+
+async function previewPrune(label: string, req: PruneRequest) {
+  if (backupPruning.value || backupsCount.value === 0) return;
+  backupPruning.value = true;
+  try {
+    const report = await api.backupsPrune({ ...req, dryRun: true });
+    if (report.matchedCount === 0) {
+      store.toast("ok", t("settings.backupsPruneNone", { label }));
+      return;
+    }
+    backupPruneConfirm.value = { label, req, report };
+  } catch (e) {
+    store.fail(e);
+  } finally {
+    backupPruning.value = false;
+  }
+}
+
+async function confirmBackupPrune() {
+  const pending = backupPruneConfirm.value;
+  if (!pending || backupPruning.value) return;
+  backupPruning.value = true;
+  try {
+    const report = await api.backupsPrune({ ...pending.req, dryRun: false });
+    backupPruneConfirm.value = null;
+    await loadBackups();
+    store.toast(
+      "ok",
+      t("settings.backupsPrunedDone", { n: report.matchedCount, size: formatBytes(report.freedBytes) }),
+    );
+  } catch (e) {
+    store.fail(e);
+  } finally {
+    backupPruning.value = false;
+  }
+}
+
+async function openBackupPreview(entry: BackupEntry) {
+  backupPreviewEntry.value = entry;
+  backupPreviewData.value = null;
+  backupPreviewLoading.value = true;
+  try {
+    backupPreviewData.value = await api.backupsPreview(entry.id);
+  } catch (e) {
+    store.fail(e);
+    backupPreviewEntry.value = null;
+  } finally {
+    backupPreviewLoading.value = false;
+  }
+}
+
+function closeBackupPreview() {
+  backupPreviewEntry.value = null;
+  backupPreviewData.value = null;
+}
+
+async function confirmDeleteBackupEntry() {
+  const entry = backupDeleteEntry.value;
+  if (!entry || backupDeletingId.value) return;
+  backupDeletingId.value = entry.id;
+  try {
+    const freed = await api.backupsDelete(entry.id);
+    backupDeleteEntry.value = null;
+    await loadBackups();
+    if (backupsCount.value === 0) backupsSearch.value = "";
+    store.toast("ok", t("settings.backupsDeletedOne", { slug: entry.slug, size: formatBytes(freed) }));
+  } catch (e) {
+    store.fail(e);
+  } finally {
+    backupDeletingId.value = null;
+  }
+}
+
+async function confirmBatchDeleteBackups() {
+  if (backupBatchDeleting.value || selectedBackupCount.value === 0) return;
+  backupBatchDeleting.value = true;
+  try {
+    const ids = [...selectedBackupIds.value];
+    const report = await api.backupsDeleteBatch(ids);
+    backupBatchDeleteOpen.value = false;
+    selectedBackupIds.value = new Set();
+    await loadBackups();
+    store.toast(
+      "ok",
+      t("settings.backupsPrunedDone", { n: report.matchedCount, size: formatBytes(report.freedBytes) }),
+    );
+  } catch (e) {
+    store.fail(e);
+  } finally {
+    backupBatchDeleting.value = false;
+  }
+}
+
+async function confirmClearBackups() {
+  if (backupClearing.value || backupsCount.value === 0) return;
+  backupClearing.value = true;
+  try {
+    const report = await api.backupsClear();
+    backupClearConfirmOpen.value = false;
+    selectedBackupIds.value = new Set();
+    backupsSearch.value = "";
+    await loadBackups();
+    store.toast(
+      "ok",
+      t("settings.backupsClearedDone", { n: report.matchedCount, size: formatBytes(report.freedBytes) }),
+    );
+  } catch (e) {
+    store.fail(e);
+  } finally {
+    backupClearing.value = false;
+  }
+}
+
+async function restoreBackupEntry(entry: BackupEntry) {
+  if (backupRestoringId.value || entry.existsInStore) return;
+  backupRestoringId.value = entry.id;
+  try {
+    await api.backupsRestore(entry.id);
+    await Promise.all([loadBackups(), store.refreshAll()]);
+    store.toast("ok", t("settings.backupsRestoredOne", { slug: entry.slug }));
+    if (backupPreviewEntry.value?.id === entry.id) {
+      closeBackupPreview();
+    }
+  } catch (e) {
+    store.fail(e);
+  } finally {
+    backupRestoringId.value = null;
+  }
+}
+
+async function openPathInExplorer(path: string) {
+  try {
+    await api.openDir(path);
+  } catch (e) {
+    const err = e as { code?: string } | null;
+    if (err?.code === "E_NO_HOST") {
+      store.fail(e);
+    } else {
+      store.toast("warn", t("settings.openFailed"));
+      console.error(e);
+    }
   }
 }
 
@@ -457,6 +781,8 @@ onMounted(async () => {
   // whole store on each visit for nothing.
   if (!store.ready) await store.init();
   void loadTrash();
+  void loadBackups();
+  void loadBackupPolicy();
   try {
     const cfg = await api.netGetProxy();
     proxyConfig.value = cfg;
@@ -861,6 +1187,13 @@ onBeforeUnmount(stopRecording);
                 <div class="row-info">
                   <div class="row-name">
                     {{ t(p.titleKey) }}
+                    <span v-if="p.key === 'backups'" class="trash-badge">
+                      {{
+                        backupsCount > 0
+                          ? t("settings.pathBackupsSummary", { n: backupsCount, size: formatBytes(backupsTotalBytes) })
+                          : t("settings.pathTrashEmptyBadge")
+                      }}
+                    </span>
                     <span v-if="p.key === 'trash'" class="trash-badge">
                       {{ trashCount > 0 ? t("settings.pathTrashCount", { n: trashCount }) : t("settings.pathTrashEmptyBadge") }}
                     </span>
@@ -869,6 +1202,14 @@ onBeforeUnmount(stopRecording);
                   <div class="row-meta mono" :title="p.abs">{{ p.shown }}</div>
                 </div>
                 <div class="row-ctrl">
+                  <button
+                    v-if="p.key === 'backups'"
+                    type="button"
+                    class="btn sm ghost"
+                    @click="selectSection('backups')"
+                  >
+                    {{ t("settings.manageBackups") }}
+                  </button>
                   <button
                     v-if="p.key === 'trash'"
                     type="button"
@@ -1001,7 +1342,339 @@ onBeforeUnmount(stopRecording);
           </div>
         </template>
 
-        <!-- 5. System & Network -->
+        <!-- 5. Backups -->
+        <template v-else-if="activeSection === 'backups'">
+          <div class="set-group">
+            <div class="insp-group-label">
+              <span>{{ t("settings.backupsOverviewTitle") }}</span>
+              <span class="trash-head-actions">
+                <button type="button" class="btn sm ghost" :disabled="backupsLoading" @click="loadBackups">
+                  <AppIcon name="refresh" :size="12" />
+                  <span>{{ t("settings.backupsRefresh") }}</span>
+                </button>
+                <button type="button" class="btn sm" @click="openFolder('backups')">
+                  <AppIcon name="external" :size="12" />
+                  <span>{{ t("settings.open") }}</span>
+                </button>
+              </span>
+            </div>
+            <div class="inset-group">
+              <div class="inset-row">
+                <div class="row-info">
+                  <div class="row-name">
+                    {{ t("settings.backupsDirLabel") }}
+                    <span class="trash-badge">
+                      {{
+                        backupsCount > 0
+                          ? t("settings.pathBackupsSummary", { n: backupsCount, size: formatBytes(backupsTotalBytes) })
+                          : t("settings.pathTrashEmptyBadge")
+                      }}
+                    </span>
+                  </div>
+                  <div class="row-meta mono" :title="backupsDirAbs">{{ backupsDirShown }}</div>
+                  <div v-if="backupsSummary.oldestAt && backupsSummary.newestAt" class="row-meta">
+                    {{
+                      t("settings.backupsRange", {
+                        oldest: formatTrashTime(backupsSummary.oldestAt),
+                        newest: formatTrashTime(backupsSummary.newestAt),
+                      })
+                    }}
+                  </div>
+                </div>
+                <div class="row-ctrl">
+                  <button
+                    type="button"
+                    class="btn sm danger"
+                    :disabled="backupsCount === 0 || backupClearing"
+                    @click="backupClearConfirmOpen = true"
+                  >
+                    {{ t("settings.backupsClearAll") }}
+                  </button>
+                </div>
+              </div>
+            </div>
+            <div class="trash-callout">
+              {{ t("settings.backupsCallout") }}
+            </div>
+          </div>
+
+          <div class="set-group">
+            <div class="insp-group-label">
+              <span>{{ t("settings.backupsPolicyTitle") }}</span>
+              <span v-if="backupPolicyEnabled && backupsCount > 0" class="trash-head-actions">
+                <button
+                  type="button"
+                  class="btn sm tint"
+                  :disabled="backupPruning"
+                  @click="
+                    previewPrune(t('settings.backupsPolicyTitle'), {
+                      olderThanDays: backupPolicy.maxAgeDays,
+                      keepLatest: backupPolicy.maxCount,
+                      keepPerSlug: backupPolicy.keepPerSlug,
+                    })
+                  "
+                >
+                  {{ t("settings.backupsPolicyApplyNow") }}
+                </button>
+              </span>
+            </div>
+            <div class="inset-group">
+              <div class="inset-row">
+                <div class="row-info">
+                  <div class="row-name">{{ t("settings.backupsPolicyMaxAge") }}</div>
+                  <div class="row-meta">{{ t("settings.backupsPolicyHint") }}</div>
+                </div>
+                <div class="row-ctrl">
+                  <select
+                    class="backup-select"
+                    :disabled="backupPolicySaving"
+                    :value="backupPolicy.maxAgeDays ?? ''"
+                    @change="
+                      updateBackupPolicy({
+                        maxAgeDays: ($event.target as HTMLSelectElement).value
+                          ? Number(($event.target as HTMLSelectElement).value)
+                          : null,
+                      })
+                    "
+                  >
+                    <option value="">{{ t("settings.backupsPolicyUnlimited") }}</option>
+                    <option :value="7">{{ t("settings.backupsPolicyDays", { n: 7 }) }}</option>
+                    <option :value="14">{{ t("settings.backupsPolicyDays", { n: 14 }) }}</option>
+                    <option :value="30">{{ t("settings.backupsPolicyDays", { n: 30 }) }}</option>
+                    <option :value="60">{{ t("settings.backupsPolicyDays", { n: 60 }) }}</option>
+                    <option :value="90">{{ t("settings.backupsPolicyDays", { n: 90 }) }}</option>
+                  </select>
+                </div>
+              </div>
+              <div class="inset-row">
+                <div class="row-info">
+                  <div class="row-name">{{ t("settings.backupsPolicyMaxCount") }}</div>
+                </div>
+                <div class="row-ctrl">
+                  <select
+                    class="backup-select"
+                    :disabled="backupPolicySaving"
+                    :value="backupPolicy.maxCount ?? ''"
+                    @change="
+                      updateBackupPolicy({
+                        maxCount: ($event.target as HTMLSelectElement).value
+                          ? Number(($event.target as HTMLSelectElement).value)
+                          : null,
+                      })
+                    "
+                  >
+                    <option value="">{{ t("settings.backupsPolicyUnlimited") }}</option>
+                    <option :value="10">{{ t("settings.backupsPolicyCountOpt", { n: 10 }) }}</option>
+                    <option :value="20">{{ t("settings.backupsPolicyCountOpt", { n: 20 }) }}</option>
+                    <option :value="50">{{ t("settings.backupsPolicyCountOpt", { n: 50 }) }}</option>
+                    <option :value="100">{{ t("settings.backupsPolicyCountOpt", { n: 100 }) }}</option>
+                  </select>
+                </div>
+              </div>
+              <div class="inset-row">
+                <div class="row-info">
+                  <div class="row-name">{{ t("settings.backupsPolicyKeepPerSlug") }}</div>
+                </div>
+                <div class="row-ctrl">
+                  <select
+                    class="backup-select"
+                    :disabled="backupPolicySaving"
+                    :value="backupPolicy.keepPerSlug ?? ''"
+                    @change="
+                      updateBackupPolicy({
+                        keepPerSlug: ($event.target as HTMLSelectElement).value
+                          ? Number(($event.target as HTMLSelectElement).value)
+                          : null,
+                      })
+                    "
+                  >
+                    <option value="">{{ t("settings.backupsPolicyUnlimited") }}</option>
+                    <option :value="1">{{ t("settings.backupsPolicyCountOpt", { n: 1 }) }}</option>
+                    <option :value="2">{{ t("settings.backupsPolicyCountOpt", { n: 2 }) }}</option>
+                    <option :value="3">{{ t("settings.backupsPolicyCountOpt", { n: 3 }) }}</option>
+                    <option :value="5">{{ t("settings.backupsPolicyCountOpt", { n: 5 }) }}</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="set-group">
+            <div class="insp-group-label">
+              <span>
+                {{ t("settings.backupsListTitle") }} · {{ t("settings.backupsCount", { n: backupsCount }) }}
+                <template v-if="backupsCount > 0">（{{ t("settings.backupsTotalSize", { size: formatBytes(backupsTotalBytes) }) }}）</template>
+              </span>
+              <span v-if="backupsCount > 0" class="trash-head-actions">
+                <button
+                  type="button"
+                  class="btn sm ghost"
+                  :disabled="backupPruning"
+                  @click="previewPrune(t('settings.backupsPrune30d'), { olderThanDays: 30 })"
+                >
+                  {{ t("settings.backupsPrune30d") }}
+                </button>
+                <button
+                  type="button"
+                  class="btn sm ghost"
+                  :disabled="backupPruning"
+                  @click="previewPrune(t('settings.backupsPrune7d'), { olderThanDays: 7 })"
+                >
+                  {{ t("settings.backupsPrune7d") }}
+                </button>
+                <button
+                  type="button"
+                  class="btn sm ghost"
+                  :disabled="backupPruning"
+                  @click="previewPrune(t('settings.backupsPruneKeepOnePerSlug'), { keepPerSlug: 1 })"
+                >
+                  {{ t("settings.backupsPruneKeepOnePerSlug") }}
+                </button>
+              </span>
+            </div>
+
+            <div class="inset-group">
+              <div v-if="backupsLoading && backupsCount === 0" class="trash-empty">
+                <span class="row-meta">{{ t("common.loading") }}</span>
+              </div>
+
+              <div v-else-if="backupsCount === 0" class="trash-empty">
+                <AppIcon name="archive" :size="22" class="trash-empty-ic" />
+                <div class="trash-empty-title">{{ t("settings.backupsEmptyTitle") }}</div>
+                <div class="row-meta">{{ t("settings.backupsEmptyHint") }}</div>
+              </div>
+
+              <template v-else>
+                <div class="trash-search-bar backup-toolbar">
+                  <label class="backup-check-all">
+                    <input
+                      type="checkbox"
+                      :checked="allFilteredSelected"
+                      @change="toggleSelectAllBackups"
+                    />
+                    <span>{{ t("settings.backupsSelectAll") }}</span>
+                  </label>
+                  <input
+                    v-model="backupsSearch"
+                    type="search"
+                    class="trash-search-input"
+                    :placeholder="t('settings.backupsSearchPlaceholder')"
+                  />
+                  <button
+                    v-if="backupsSearch"
+                    type="button"
+                    class="btn sm ghost"
+                    @click="backupsSearch = ''"
+                  >
+                    {{ t("settings.trashSearchClear") }}
+                  </button>
+                  <div class="seg-control backup-sort">
+                    <button
+                      type="button"
+                      class="seg-btn"
+                      :class="{ active: backupsSort === 'time' }"
+                      @click="backupsSort = 'time'"
+                    >
+                      {{ t("settings.backupsSortTime") }}
+                    </button>
+                    <button
+                      type="button"
+                      class="seg-btn"
+                      :class="{ active: backupsSort === 'size' }"
+                      @click="backupsSort = 'size'"
+                    >
+                      {{ t("settings.backupsSortSize") }}
+                    </button>
+                  </div>
+                </div>
+
+                <div v-if="selectedBackupCount > 0" class="backup-batch-bar">
+                  <span class="row-meta">
+                    {{
+                      t("settings.backupsSelectedCount", {
+                        n: selectedBackupCount,
+                        size: formatBytes(selectedBackupBytes),
+                      })
+                    }}
+                  </span>
+                  <button
+                    type="button"
+                    class="btn sm danger"
+                    :disabled="backupBatchDeleting"
+                    @click="backupBatchDeleteOpen = true"
+                  >
+                    {{ t("settings.backupsDeleteSelected") }}
+                  </button>
+                </div>
+
+                <div v-if="filteredBackups.length === 0" class="trash-empty">
+                  <div class="trash-empty-title">{{ t("settings.backupsFilterEmpty") }}</div>
+                  <button type="button" class="btn sm" @click="backupsSearch = ''">
+                    {{ t("settings.trashFilterReset") }}
+                  </button>
+                </div>
+
+                <div v-for="entry in filteredBackups" :key="entry.id" class="inset-row">
+                  <div class="row-info backup-row-info">
+                    <input
+                      type="checkbox"
+                      class="backup-row-check"
+                      :checked="selectedBackupIds.has(entry.id)"
+                      @change="toggleBackupSelect(entry.id)"
+                    />
+                    <div class="backup-row-body">
+                      <div class="row-name">
+                        <span class="trash-slug">{{ entry.slug }}</span>
+                        <span class="backup-kind-pill">{{ backupKindLabel(entry.kind) }}</span>
+                        <span v-if="entry.existsInStore" class="backup-store-pill" :title="t('settings.backupsInStoreTip')">
+                          {{ t("settings.backupsInStoreBadge") }}
+                        </span>
+                      </div>
+                      <div v-if="entry.description" class="row-meta trash-desc" :title="entry.description">
+                        {{ entry.description }}
+                      </div>
+                      <div class="row-meta">
+                        <template v-if="entry.createdAt">
+                          {{ t("settings.backupsCreatedAt", { time: formatTrashTime(entry.createdAt) }) }} ·
+                        </template>
+                        <span class="mono">{{ formatBytes(entry.sizeBytes) }}</span> ·
+                        {{ t("settings.backupsFileCount", { n: entry.fileCount }) }} ·
+                        <span class="mono">{{ entry.id }}</span>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="row-ctrl">
+                    <button
+                      v-if="!entry.existsInStore"
+                      type="button"
+                      class="btn sm tint"
+                      :disabled="backupRestoringId === entry.id"
+                      @click="restoreBackupEntry(entry)"
+                    >
+                      {{ t("settings.backupsRestore") }}
+                    </button>
+                    <button type="button" class="btn sm" @click="openBackupPreview(entry)">
+                      {{ t("settings.backupsPreview") }}
+                    </button>
+                    <button type="button" class="btn sm ghost" @click="openPathInExplorer(entry.path)">
+                      {{ t("settings.backupsOpenDir") }}
+                    </button>
+                    <button
+                      type="button"
+                      class="btn sm danger"
+                      :disabled="backupDeletingId === entry.id"
+                      @click="backupDeleteEntry = entry"
+                    >
+                      {{ t("settings.backupsDelete") }}
+                    </button>
+                  </div>
+                </div>
+              </template>
+            </div>
+          </div>
+        </template>
+
+        <!-- 6. System & Network -->
         <template v-else-if="activeSection === 'system'">
           <div class="set-group">
             <div class="insp-group-label">
@@ -1205,6 +1878,207 @@ onBeforeUnmount(stopRecording);
         </div>
       </div>
     </AppOverlay>
+    <!-- Backup SKILL.md Preview -->
+    <AppOverlay :open="!!backupPreviewEntry" variant="dialog" wide @close="closeBackupPreview">
+      <template v-if="backupPreviewEntry">
+        <div class="overlay-head">
+          <div>
+            <h3>{{ backupPreviewEntry.slug }}</h3>
+            <div class="row-meta">
+              <template v-if="backupPreviewEntry.createdAt">
+                {{ t("settings.backupsCreatedAt", { time: formatTrashTime(backupPreviewEntry.createdAt) }) }} ·
+              </template>
+              <span class="mono">{{ formatBytes(backupPreviewEntry.sizeBytes) }}</span> ·
+              {{ t("settings.backupsPreviewDirLabel") }}
+            </div>
+          </div>
+          <button type="button" class="icon-btn" :aria-label="t('common.close')" @click="closeBackupPreview">
+            <AppIcon name="close" :size="15" />
+          </button>
+        </div>
+        <div class="overlay-body">
+          <div class="mono trash-preview-path">
+            {{ store.home ? displayPath(backupPreviewEntry.path, store.home) : backupPreviewEntry.path }}
+          </div>
+          <div v-if="backupPreviewEntry.existsInStore" class="trash-conflict-banner">
+            {{ t("settings.backupsInStoreTip") }}
+          </div>
+          <div v-if="backupPreviewLoading" class="empty">{{ t("common.loading") }}</div>
+          <template v-else-if="backupPreviewData">
+            <p v-if="backupPreviewData.truncated" class="row-meta">{{ t("settings.trashPreviewTruncated") }}</p>
+            <pre v-if="backupPreviewData.content" class="pre trash-preview-code">{{ backupPreviewData.content }}</pre>
+            <div v-else class="empty">{{ t("settings.trashPreviewEmpty") }}</div>
+          </template>
+        </div>
+        <div class="overlay-foot">
+          <button type="button" class="btn sm" @click="openPathInExplorer(backupPreviewEntry.path)">
+            <AppIcon name="external" :size="12" />
+            <span>{{ t("settings.trashOpenDir") }}</span>
+          </button>
+          <div class="right">
+            <button type="button" class="btn" @click="closeBackupPreview">{{ t("common.close") }}</button>
+            <button
+              v-if="!backupPreviewEntry.existsInStore"
+              type="button"
+              class="btn primary"
+              :disabled="backupRestoringId === backupPreviewEntry.id"
+              @click="restoreBackupEntry(backupPreviewEntry)"
+            >
+              {{ t("settings.backupsRestoreNow") }}
+            </button>
+          </div>
+        </div>
+      </template>
+    </AppOverlay>
+
+    <!-- Confirm Delete Single Backup -->
+    <AppOverlay :open="!!backupDeleteEntry" variant="dialog" @close="backupDeleteEntry = null">
+      <template v-if="backupDeleteEntry">
+        <div class="overlay-head">
+          <div>
+            <h3>{{ t("settings.backupsDeleteConfirmTitle") }}</h3>
+          </div>
+          <button type="button" class="icon-btn" :aria-label="t('common.close')" @click="backupDeleteEntry = null">
+            <AppIcon name="close" :size="15" />
+          </button>
+        </div>
+        <div class="overlay-body">
+          <p class="trash-confirm-msg">
+            {{
+              t("settings.backupsDeleteConfirmBody", {
+                slug: backupDeleteEntry.slug,
+                size: formatBytes(backupDeleteEntry.sizeBytes),
+              })
+            }}
+          </p>
+          <div class="mono trash-preview-path">
+            {{ store.home ? displayPath(backupDeleteEntry.path, store.home) : backupDeleteEntry.path }}
+          </div>
+        </div>
+        <div class="overlay-foot">
+          <div class="right">
+            <button type="button" class="btn" @click="backupDeleteEntry = null">{{ t("common.cancel") }}</button>
+            <button
+              type="button"
+              class="btn danger"
+              :disabled="backupDeletingId === backupDeleteEntry.id"
+              @click="confirmDeleteBackupEntry"
+            >
+              {{ t("settings.backupsDelete") }}
+            </button>
+          </div>
+        </div>
+      </template>
+    </AppOverlay>
+
+    <!-- Confirm Batch Delete Backups -->
+    <AppOverlay :open="backupBatchDeleteOpen" variant="dialog" @close="backupBatchDeleteOpen = false">
+      <div class="overlay-head">
+        <div>
+          <h3>{{ t("settings.backupsDeleteBatchConfirmTitle") }}</h3>
+        </div>
+        <button type="button" class="icon-btn" :aria-label="t('common.close')" @click="backupBatchDeleteOpen = false">
+          <AppIcon name="close" :size="15" />
+        </button>
+      </div>
+      <div class="overlay-body">
+        <p class="trash-confirm-msg">
+          {{
+            t("settings.backupsDeleteBatchConfirmBody", {
+              n: selectedBackupCount,
+              size: formatBytes(selectedBackupBytes),
+            })
+          }}
+        </p>
+      </div>
+      <div class="overlay-foot">
+        <div class="right">
+          <button type="button" class="btn" @click="backupBatchDeleteOpen = false">{{ t("common.cancel") }}</button>
+          <button
+            type="button"
+            class="btn danger"
+            :disabled="backupBatchDeleting"
+            @click="confirmBatchDeleteBackups"
+          >
+            {{ t("settings.backupsDeleteBatchConfirmBtn", { n: selectedBackupCount }) }}
+          </button>
+        </div>
+      </div>
+    </AppOverlay>
+
+    <!-- Confirm Prune Backups -->
+    <AppOverlay :open="!!backupPruneConfirm" variant="dialog" @close="backupPruneConfirm = null">
+      <template v-if="backupPruneConfirm">
+        <div class="overlay-head">
+          <div>
+            <h3>{{ t("settings.backupsPruneConfirmTitle") }}</h3>
+          </div>
+          <button type="button" class="icon-btn" :aria-label="t('common.close')" @click="backupPruneConfirm = null">
+            <AppIcon name="close" :size="15" />
+          </button>
+        </div>
+        <div class="overlay-body">
+          <p class="trash-confirm-msg">
+            {{
+              t("settings.backupsPruneConfirmBody", {
+                label: backupPruneConfirm.label,
+                n: backupPruneConfirm.report.matchedCount,
+                size: formatBytes(backupPruneConfirm.report.freedBytes),
+              })
+            }}
+          </p>
+        </div>
+        <div class="overlay-foot">
+          <div class="right">
+            <button type="button" class="btn" @click="backupPruneConfirm = null">{{ t("common.cancel") }}</button>
+            <button
+              type="button"
+              class="btn danger"
+              :disabled="backupPruning"
+              @click="confirmBackupPrune"
+            >
+              {{ t("settings.backupsPruneConfirmBtn", { n: backupPruneConfirm.report.matchedCount }) }}
+            </button>
+          </div>
+        </div>
+      </template>
+    </AppOverlay>
+
+    <!-- Confirm Clear All Backups -->
+    <AppOverlay :open="backupClearConfirmOpen" variant="dialog" @close="backupClearConfirmOpen = false">
+      <div class="overlay-head">
+        <div>
+          <h3>{{ t("settings.backupsClearConfirmTitle") }}</h3>
+        </div>
+        <button type="button" class="icon-btn" :aria-label="t('common.close')" @click="backupClearConfirmOpen = false">
+          <AppIcon name="close" :size="15" />
+        </button>
+      </div>
+      <div class="overlay-body">
+        <p class="trash-confirm-msg">
+          {{
+            t("settings.backupsClearConfirmBody", {
+              n: backupsCount,
+              size: formatBytes(backupsTotalBytes),
+            })
+          }}
+        </p>
+      </div>
+      <div class="overlay-foot">
+        <div class="right">
+          <button type="button" class="btn" @click="backupClearConfirmOpen = false">{{ t("common.cancel") }}</button>
+          <button
+            type="button"
+            class="btn danger"
+            :disabled="backupClearing"
+            @click="confirmClearBackups"
+          >
+            {{ t("settings.backupsClearConfirmBtn", { n: backupsCount }) }}
+          </button>
+        </div>
+      </div>
+    </AppOverlay>
+
     <!-- Release Notes (Markdown) -->
     <AppOverlay :open="releaseNotesOpen" variant="dialog" wide @close="releaseNotesOpen = false">
       <div class="overlay-head">
@@ -1729,6 +2603,80 @@ onBeforeUnmount(stopRecording);
   font-size: 13px;
   line-height: 1.55;
   color: var(--text);
+}
+
+/* Backups Management */
+.backup-select {
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 0.5px solid var(--line-strong);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 12px;
+}
+.backup-toolbar {
+  flex-wrap: wrap;
+}
+.backup-check-all {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--dim);
+  cursor: pointer;
+  user-select: none;
+  flex: none;
+}
+.backup-sort {
+  flex: none;
+}
+.backup-batch-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 12px;
+  border-bottom: 0.5px solid var(--line);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+.backup-row-info {
+  display: flex;
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 10px;
+}
+.backup-row-check {
+  margin-top: 3px;
+  flex: none;
+}
+.backup-row-body {
+  min-width: 0;
+  flex: 1;
+}
+.backup-kind-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 7px;
+  border-radius: 5px;
+  background: var(--fill-tertiary);
+  color: var(--dim);
+  font-size: 11px;
+  font-weight: 500;
+  flex: none;
+}
+.backup-store-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 7px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 500;
+  flex: none;
 }
 
 /* Release Notes Modal */

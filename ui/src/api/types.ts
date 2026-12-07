@@ -463,6 +463,7 @@ export interface AppPaths {
   store: string;
   data: string;
   sourcesCache: string;
+  backups: string;
   trash: string;
 }
 
@@ -480,4 +481,55 @@ export interface TrashEntry {
 export interface TrashPreview {
   content: string;
   truncated: boolean;
+}
+
+/** One backup snapshot directory inside `dirs.backups()`. */
+export interface BackupEntry {
+  id: string;
+  batch: string;
+  kind: string;
+  slug: string;
+  path: string;
+  createdAt: string | null;
+  sizeBytes: number;
+  fileCount: number;
+  description: string | null;
+  existsInStore: boolean;
+}
+
+/** Summary of everything currently sitting in `dirs.backups()`. */
+export interface BackupsSummary {
+  count: number;
+  totalBytes: number;
+  oldestAt: string | null;
+  newestAt: string | null;
+  entries: BackupEntry[];
+}
+
+/** Preview payload for a backup entry's `SKILL.md`. */
+export interface BackupPreview {
+  content: string;
+  truncated: boolean;
+}
+
+/** Criteria for batch-pruning backups. */
+export interface PruneRequest {
+  olderThanDays?: number | null;
+  keepLatest?: number | null;
+  keepPerSlug?: number | null;
+  dryRun?: boolean;
+}
+
+/** Result of a prune, batch delete, or clear operation. */
+export interface PruneReport {
+  matchedCount: number;
+  freedBytes: number;
+  ids: string[];
+}
+
+/** Persisted auto-cleanup retention policy stored in `kv`. */
+export interface BackupRetentionPolicy {
+  maxAgeDays: number | null;
+  maxCount: number | null;
+  keepPerSlug: number | null;
 }

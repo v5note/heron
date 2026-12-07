@@ -63,6 +63,8 @@ pub struct DoctorPlan {
     candidates: Vec<heron_store::models::DetectedRow>,
     projections: Vec<heron_store::models::ProjectionRow>,
     skills: Vec<(String, PathBuf)>,
+    backups_dir: PathBuf,
+    store_root: PathBuf,
 }
 
 /// Stage 1: snapshot every row `doctor` inspects under a short lock.
@@ -80,6 +82,8 @@ pub fn prepare(ctx: &Ctx) -> Result<DoctorPlan> {
         candidates,
         projections,
         skills,
+        backups_dir: ctx.dirs.backups(),
+        store_root: ctx.store_root(),
     })
 }
 
@@ -193,6 +197,25 @@ pub fn execute_plan(
             }
             if canceled {
                 break;
+            }
+        }
+    }
+
+    // 4) Backup directory growth check (read-only).
+    if !canceled {
+        let empty = std::collections::HashSet::new();
+        if let Ok(summary) = crate::backups::scan_backups(&plan.backups_dir, &empty, &plan.store_root)
+        {
+            if summary.count >= crate::backups::DOCTOR_COUNT_THRESHOLD
+                || summary.total_bytes >= crate::backups::DOCTOR_BYTES_THRESHOLD
+            {
+                let mb = summary.total_bytes as f64 / (1024.0 * 1024.0);
+                issues.push(Issue {
+                    id: "backups-large".to_owned(),
+                    severity: Severity::Warn,
+                    subject: format!("{} ({mb:.1} MB)", summary.count),
+                    actions: vec!["manage-backups".to_owned()],
+                });
             }
         }
     }

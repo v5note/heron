@@ -148,6 +148,15 @@ pub fn run() {
             trash_restore,
             trash_delete,
             trash_preview,
+            backups_list,
+            backups_preview,
+            backups_delete,
+            backups_delete_batch,
+            backups_prune,
+            backups_clear,
+            backups_restore,
+            backups_policy_get,
+            backups_policy_set,
             tray_install,
         ])
         .on_window_event(|window, event| {
