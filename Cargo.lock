@@ -1750,7 +1750,7 @@ checksum = "e17592d60ebacc7d5e169f4663c5f84f9161cc90328abcfe8456f41e4dfcb284"
 
 [[package]]
 name = "heron-app"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "heron-core",
  "heron-platform",
@@ -1772,7 +1772,7 @@ dependencies = [
 
 [[package]]
 name = "heron-cli"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "chrono",
  "clap",
@@ -1790,7 +1790,7 @@ dependencies = [
 
 [[package]]
 name = "heron-core"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "semver",
  "serde",
@@ -1800,7 +1800,7 @@ dependencies = [
 
 [[package]]
 name = "heron-git"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "heron-core",
  "heron-platform",
@@ -1812,7 +1812,7 @@ dependencies = [
 
 [[package]]
 name = "heron-platform"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "directories",
  "dunce",
@@ -1827,7 +1827,7 @@ dependencies = [
 
 [[package]]
 name = "heron-projection"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "heron-core",
  "heron-platform",
@@ -1839,7 +1839,7 @@ dependencies = [
 
 [[package]]
 name = "heron-scan"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "blake3",
  "globset",
@@ -1853,7 +1853,7 @@ dependencies = [
 
 [[package]]
 name = "heron-service"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "blake3",
  "heron-core",
@@ -1874,7 +1874,7 @@ dependencies = [
 
 [[package]]
 name = "heron-source"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "heron-core",
  "heron-git",
@@ -1888,7 +1888,7 @@ dependencies = [
 
 [[package]]
 name = "heron-store"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "chrono",
  "heron-core",
@@ -1900,7 +1900,7 @@ dependencies = [
 
 [[package]]
 name = "heron-vcs"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "heron-core",
  "heron-platform",

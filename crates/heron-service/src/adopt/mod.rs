@@ -524,6 +524,8 @@ pub fn execute(ctx: &mut Ctx, plan: &AdoptPlan, placement: AdoptPlacement) -> Re
         event::finish(tx, event_id, false)?;
         Ok(())
     })?;
+    // Best-effort auto-cleanup according to the user's backup retention policy; never fails adopt.
+    let _ = crate::backups::apply_retention_policy(ctx);
     report.adopted.push(slug);
     Ok(report)
 }

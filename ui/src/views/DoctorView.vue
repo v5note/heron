@@ -125,7 +125,11 @@ async function handleAction(issue: Issue, action: string) {
     return;
   }
   if (action === "restore-from-backup") {
-    void router.push("/settings");
+    void router.push({ path: "/settings", query: { section: "dataPaths" } });
+    return;
+  }
+  if (action === "manage-backups") {
+    void router.push({ path: "/settings", query: { section: "backups" } });
     return;
   }
 

@@ -6,10 +6,12 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type {
-  AdoptPlan, AgentUnmanagedSkill, AppPaths, ClientRow, ConflictPayload, CustomClientInput,
+  AdoptPlan, AgentUnmanagedSkill, AppPaths, BackupPreview, BackupRetentionPolicy, BackupsSummary,
+  ClientRow, ConflictPayload, CustomClientInput,
   DetectedMeta, DetectedPreview, DetectedRow, DiffReport, DiscoveredProject, DoctorFixOutcome,
   Drift, FavoriteRow, InstallPlan, InstallPreview, LiveBindProjectReport, LockFile, MarketInfo,
-  MarketItem, ProjectSkill, ProxyConfig, RemoveDetectedOutcome, RemoveOutcome, RemovePlan,
+  MarketItem, ProjectSkill, ProxyConfig, PruneReport, PruneRequest, RemoveDetectedOutcome,
+  RemoveOutcome, RemovePlan,
   ScanReport, SkillRow, StarPrompt, TargetRow, TrashEntry, TrashPreview, UnknownAgentCandidate,
   UpgradeCandidate, UpgradeOutcome, VisibilityReport,
 } from "./types";
@@ -222,6 +224,16 @@ export const api = {
   trashRestore: (trashId: string) => call<SkillRow>("trash_restore", { trashId }),
   trashDelete: (trashId: string) => call<void>("trash_delete", { trashId }),
   trashPreview: (trashId: string) => call<TrashPreview>("trash_preview", { trashId }),
+  backupsList: () => call<BackupsSummary>("backups_list"),
+  backupsPreview: (backupId: string) => call<BackupPreview>("backups_preview", { backupId }),
+  backupsDelete: (backupId: string) => call<number>("backups_delete", { backupId }),
+  backupsDeleteBatch: (backupIds: string[]) => call<PruneReport>("backups_delete_batch", { backupIds }),
+  backupsPrune: (req: PruneRequest) => call<PruneReport>("backups_prune", { req }),
+  backupsClear: () => call<PruneReport>("backups_clear"),
+  backupsRestore: (backupId: string) => call<SkillRow>("backups_restore", { backupId }),
+  backupsPolicyGet: () => call<BackupRetentionPolicy>("backups_policy_get"),
+  backupsPolicySet: (policy: BackupRetentionPolicy) =>
+    call<BackupRetentionPolicy>("backups_policy_set", { policy }),
   /** (Re)build the tray icon's menu. Calling it again with new labels replaces the menu in place. */
   trayInstall: (items: TrayItem[]) => call<null>("tray_install", { items }),
 };

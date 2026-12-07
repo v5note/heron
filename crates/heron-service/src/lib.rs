@@ -10,6 +10,7 @@
 //! Implementation doc §7.4.
 
 pub mod adopt;
+pub mod backups;
 pub mod clients;
 pub mod context;
 pub mod detect;
