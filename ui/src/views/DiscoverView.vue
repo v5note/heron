@@ -118,13 +118,20 @@ const loadStepLabel = computed(() => {
   return t("discover.loadingStepMeta");
 });
 
+function applyRouteSearchSeed() {
+  const seeded = routeSearchSeed(route);
+  if (!seeded) return;
+  query.value = seeded;
+  clientFilter.value = "all";
+  entryFilter.value = "all";
+}
+
 // A page visit must not re-walk the whole disk: load the index (which every page shares) once, and
 // leave the rescan to the explicit "扫描本机" action in the toolbar.
 onMounted(() => {
   document.addEventListener("mousedown", closeFilterOnOutside);
   // A global-search jump lands here with ?q=<name>; narrow the table to it immediately.
-  const seeded = routeSearchSeed(route);
-  if (seeded) query.value = seeded;
+  applyRouteSearchSeed();
   if (!store.ready) {
     void store.init();
     // Start probing unmanaged Agent symlinks/broken links immediately in parallel with init.
@@ -134,6 +141,8 @@ onMounted(() => {
     void store.loadAgentUnmanaged();
   }
 });
+
+watch(() => route.query.q, applyRouteSearchSeed);
 
 function closeFilterOnOutside(event: MouseEvent) {
   if (filterBox.value && !filterBox.value.contains(event.target as Node)) filterOpen.value = false;

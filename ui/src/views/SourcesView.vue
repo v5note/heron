@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from "vue";
+import { computed, onMounted, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRoute, useRouter } from "vue-router";
 import { openUrl } from "@tauri-apps/plugin-opener";
@@ -217,14 +217,21 @@ function deepLink(market: MarketInfo) {
   return `${base}/search?q=${encodeURIComponent(q)}`;
 }
 
+async function applyRouteSearchSeed() {
+  const seeded = routeSearchSeed(route);
+  if (!seeded) return;
+  if (!store.markets.length) await store.loadMarkets();
+  query.value = seeded;
+  activeMarketFilter.value = "all";
+  void run();
+}
+
 onMounted(async () => {
   if (!store.markets.length) await store.loadMarkets();
-  const seeded = routeSearchSeed(route);
-  if (seeded) {
-    query.value = seeded;
-    void run();
-  }
+  await applyRouteSearchSeed();
 });
+
+watch(() => route.query.q, () => void applyRouteSearchSeed());
 </script>
 
 <template>

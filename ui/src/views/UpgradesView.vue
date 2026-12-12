@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
+import { useRoute } from "vue-router";
 import ActionPill from "../components/ActionPill.vue";
 import AppIcon from "../components/AppIcon.vue";
 import AppOverlay from "../components/AppOverlay.vue";
@@ -9,6 +10,7 @@ import ConflictEditor from "../components/ConflictEditor.vue";
 import PageHeader from "../components/PageHeader.vue";
 import StateChip from "../components/StateChip.vue";
 import { useAppStore } from "../stores/app";
+import { routeSearchSeed } from "../utils/routeQuery";
 
 type FilterKind = "all" | "upgradable" | "tracked" | "not_tracked";
 
@@ -24,6 +26,7 @@ const STATE_PRIORITY: Record<string, number> = {
 
 const store = useAppStore();
 const { t } = useI18n();
+const route = useRoute();
 const selected = ref<string[]>([]);
 const editing = ref<string | null>(null);
 const filter = ref<FilterKind>("all");
@@ -32,12 +35,22 @@ const query = ref("");
 const confirmOverwrite = ref(false);
 const pendingSlugs = ref<string[]>([]);
 
+function applyRouteSearchSeed() {
+  const seeded = routeSearchSeed(route);
+  if (!seeded) return;
+  query.value = seeded;
+  filter.value = "all";
+}
+
 onMounted(() => {
+  applyRouteSearchSeed();
   void store.loadUpgradesCached();
   if (!store.upgradesLastCheckedAt && !store.upgradesRun.running) {
     void store.checkUpgrades();
   }
 });
+
+watch(() => route.query.q, applyRouteSearchSeed);
 
 const run = computed(() => store.upgradesRun);
 

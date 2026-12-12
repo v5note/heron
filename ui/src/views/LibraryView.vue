@@ -181,11 +181,22 @@ async function confirmRemove() {
   }
 }
 
-onMounted(async () => {
+function applyRouteSearchSeed() {
   const seeded = routeSearchSeed(route);
-  if (seeded) query.value = seeded;
+  if (!seeded) return;
+  query.value = seeded;
+  filter.value = "all";
+  if (store.skills.some((s) => s.slug === seeded)) {
+    selectedSlug.value = seeded;
+  }
+}
+
+onMounted(async () => {
+  applyRouteSearchSeed();
   if (!store.ready) await store.init();
 });
+
+watch(() => route.query.q, applyRouteSearchSeed);
 </script>
 
 <template>
