@@ -270,9 +270,10 @@ export const api = {
       forceOverrideCritical,
       targetIds: targetIds ?? null,
     }),
-  aiAuditSkill: (slug: string, useAi = true, forceRefresh = false) =>
-    call<AuditReport>("ai_audit_skill", { slug, useAi, forceRefresh }),
-  aiAuditAll: (useAi = true) => call<AuditReport[]>("ai_audit_all", { useAi }),
+  aiAuditSkill: (slug: string, useAi = true, forceRefresh = false, locale?: string | null) =>
+    call<AuditReport>("ai_audit_skill", { slug, useAi, forceRefresh, locale: locale ?? null }),
+  aiAuditAll: (useAi = true, locale?: string | null) =>
+    call<AuditReport[]>("ai_audit_all", { useAi, locale: locale ?? null }),
   aiMergeConflict: (slug: string, relPath: string, base: string, local: string, upstream: string) =>
     call<AiMergeSuggestion>("ai_merge_conflict", { slug, relPath, base, local, upstream }),
   aiOptimizePlan: (slug: string, mode?: OptimizeMode | null, targetTokens?: number | null) =>

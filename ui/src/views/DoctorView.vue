@@ -7,6 +7,7 @@ import { useI18n } from "vue-i18n";
 import { useRouter } from "vue-router";
 import ActionPill from "../components/ActionPill.vue";
 import AiAuditModal from "../components/AiAuditModal.vue";
+import AiWorkingBanner from "../components/AiWorkingBanner.vue";
 import AppIcon from "../components/AppIcon.vue";
 import AppOverlay from "../components/AppOverlay.vue";
 import PageHeader from "../components/PageHeader.vue";
@@ -17,7 +18,7 @@ import { useAppStore } from "../stores/app";
 
 const store = useAppStore();
 const router = useRouter();
-const { t, te } = useI18n();
+const { t, te, locale } = useI18n();
 onMounted(() => {
   if (!store.doctor) void store.runDoctor();
 });
@@ -257,10 +258,27 @@ async function runPurge() {
 /* ---------- AI 深度体检（安全审计汇总 + 跨 Skill 触发冲突） ---------- */
 const aiDeepRunning = ref(false);
 const aiDeepChecked = ref(false);
+const aiDeepStep = ref<"audit" | "conflicts">("audit");
+const aiDeepCancelRequested = ref(false);
 const aiAudits = ref<AuditReport[]>([]);
 const aiConflicts = ref<AiSkillConflict[]>([]);
 const auditModalSlug = ref("");
 const disablingConflictKeys = reactive<Record<string, boolean>>({});
+
+const aiDeepBannerTitle = computed(() =>
+  aiDeepStep.value === "audit"
+    ? t("ai.doctorDeepAuditRunning")
+    : t("ai.doctorDeepConflictRunning"),
+);
+
+async function cancelAiDeepDoctor() {
+  aiDeepCancelRequested.value = true;
+  try {
+    await api.aiCancelTask();
+  } catch {
+    // ignore
+  }
+}
 
 interface ConflictActionTarget {
   slug: string;
@@ -316,16 +334,24 @@ async function runAiDeepDoctor() {
   }
   if (aiDeepRunning.value) return;
   aiDeepRunning.value = true;
+  aiDeepCancelRequested.value = false;
+  aiDeepStep.value = "audit";
   try {
-    const [audits, conflicts] = await Promise.all([
-      api.aiAuditAll(true),
-      api.aiDoctorConflicts(),
-    ]);
-    aiAudits.value = audits;
-    aiConflicts.value = conflicts;
+    aiAudits.value = await api.aiAuditAll(true, locale.value);
     aiDeepChecked.value = true;
+    if (aiDeepCancelRequested.value) {
+      store.toast("warn", t("ai.doctorDeepCanceled"));
+      return;
+    }
+    aiDeepStep.value = "conflicts";
+    aiConflicts.value = await api.aiDoctorConflicts();
   } catch (e) {
-    store.fail(e);
+    const code = (e as { code?: string })?.code;
+    if (code === "E_CANCELLED" || aiDeepCancelRequested.value) {
+      store.toast("warn", t("ai.doctorDeepCanceled"));
+    } else {
+      store.fail(e);
+    }
   } finally {
     aiDeepRunning.value = false;
   }
@@ -360,7 +386,7 @@ async function runAiDeepDoctor() {
           v-if="aiDeepRunning"
           type="button"
           class="btn sm"
-          @click="api.aiCancelTask()"
+          @click="cancelAiDeepDoctor"
         >
           {{ t("ai.cancelTask") }}
         </button>
@@ -418,6 +444,13 @@ async function runAiDeepDoctor() {
       <div class="card count"><div class="stat warn" :class="{ 'stat-bump': freshBump }">{{ counts.warn }}</div><div class="muted">{{ t("doctor.severity.warn") }}</div></div>
       <div class="card count"><div class="stat" :class="{ 'stat-bump': freshBump }">{{ counts.info }}</div><div class="muted">{{ t("doctor.severity.info") }}</div></div>
     </div>
+
+    <AiWorkingBanner
+      v-if="aiDeepRunning"
+      :title="aiDeepBannerTitle"
+      class="ai-deep-banner"
+      @cancel="cancelAiDeepDoctor"
+    />
 
     <!-- 跑动中的进度行：只报后端真给出来的计数，不编造百分比。 -->
     <p v-if="run.running" class="checking">
@@ -630,6 +663,7 @@ async function runAiDeepDoctor() {
 .purge-ack { display: flex; align-items: flex-start; gap: 8px; font-size: 12.5px; line-height: 1.6; cursor: pointer; }
 .purge-ack input { margin-top: 2px; accent-color: var(--bad); }
 
+.ai-deep-banner { margin-bottom: 16px; }
 .ai-deep-sections { display: flex; flex-direction: column; gap: 14px; margin-top: 16px; }
 .ai-deep-card { padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
 .ai-deep-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; font-size: 13px; }

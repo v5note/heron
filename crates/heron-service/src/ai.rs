@@ -8,12 +8,13 @@ use std::path::Path;
 use std::sync::atomic::AtomicBool;
 
 use heron_ai::{
-    build_provider, build_provider_for_probe, compute_content_hash, detect_cli_providers,
-    plan_adapt_for_client, plan_conflict_merge, plan_create_skill, plan_create_skill_from_project,
-    plan_detect_conflicts, plan_discover_action_plan, plan_discover_audit, plan_discover_dedup,
-    plan_discover_merge, plan_discover_summarize, plan_discover_summarize_batch,
-    plan_enrich_skills, plan_optimize_skill, plan_project_recommendations, plan_semantic_search,
-    plan_universal_install, resolve_api_key, run_audit_with_provider, store_api_key,
+    build_provider, build_provider_for_probe, cache_rules_version_for_locale,
+    compute_content_hash, detect_cli_providers, plan_adapt_for_client, plan_conflict_merge,
+    plan_create_skill, plan_create_skill_from_project, plan_detect_conflicts,
+    plan_discover_action_plan, plan_discover_audit, plan_discover_dedup, plan_discover_merge,
+    plan_discover_summarize, plan_discover_summarize_batch, plan_enrich_skills,
+    plan_optimize_skill, plan_project_recommendations, plan_semantic_search,
+    plan_universal_install, resolve_api_key, run_audit_with_provider_for_locale, store_api_key,
     validate_generated_rel_path, AiAdaptOutput, AiConfig, AiInstallPlan, AiMergeSuggestion,
     AiOptimizePlan, AiProjectRecommendReport, AiProvider, AiProviderKind, AiSemanticHit,
     AiSkillConflict, AuditFileInput, AuditReport, CliProviderStatus, DiscoverActionPlan,
@@ -562,42 +563,44 @@ pub fn install_apply_with_targets(
 // Dual-Layer Security & Quality Audit
 // ---------------------------------------------------------------------------
 
-pub fn audit_skill(
-    ctx: &mut Ctx,
-    slug: &str,
-    use_ai: bool,
-    force_refresh: bool,
-    cancel: &AtomicBool,
-    sink: Option<&dyn ProgressSink>,
-) -> Result<AuditReport> {
-    let provider = if use_ai {
-        let cfg = get_config(ctx)?;
-        if cfg.enabled {
-            Some(build_provider(&cfg)?)
-        } else {
-            None
-        }
-    } else {
-        None
-    };
-    audit_skill_with_provider(
-        ctx,
-        slug,
-        provider.as_deref(),
-        force_refresh,
-        cancel,
-        sink,
-    )
+/// Snapshot prepared under a brief `Ctx` lock so callers (such as Tauri IPC commands) can run
+/// long-running LLM/CLI audits without holding `AppState.ctx`.
+pub struct PreparedSkillAudit {
+    pub slug: String,
+    pub files: Vec<AuditFileInput>,
+    pub cache_ver: String,
+    pub cached: Option<AuditReport>,
 }
 
-pub fn audit_skill_with_provider(
-    ctx: &mut Ctx,
+pub fn build_optional_provider(ctx: &Ctx, use_ai: bool) -> Result<Option<Box<dyn AiProvider>>> {
+    if !use_ai {
+        return Ok(None);
+    }
+    let cfg = get_config(ctx)?;
+    if cfg.enabled {
+        Ok(Some(build_provider(&cfg)?))
+    } else {
+        Ok(None)
+    }
+}
+
+pub fn build_required_provider(ctx: &Ctx) -> Result<Box<dyn AiProvider>> {
+    let cfg = get_config(ctx)?;
+    build_provider(&cfg)
+}
+
+pub fn list_active_skill_slugs(ctx: &Ctx) -> Result<Vec<String>> {
+    let rows = skill::list(ctx.db.conn(), false)?;
+    Ok(rows.into_iter().map(|r| r.slug).collect())
+}
+
+pub fn prepare_skill_audit(
+    ctx: &Ctx,
     slug: &str,
-    provider: Option<&dyn AiProvider>,
+    want_ai: bool,
     force_refresh: bool,
-    cancel: &AtomicBool,
-    sink: Option<&dyn ProgressSink>,
-) -> Result<AuditReport> {
+    locale: Option<&str>,
+) -> Result<PreparedSkillAudit> {
     let skill_dir = ctx.skill_dir_of(slug);
     if !skill_dir.is_dir() {
         return Err(ErrorCode::NotManaged
@@ -607,20 +610,24 @@ pub fn audit_skill_with_provider(
     }
     let files = collect_skill_dir_files(&skill_dir)?;
     let content_hash = compute_content_hash(&files);
+    let cache_ver = cache_rules_version_for_locale(locale);
 
+    let mut cached_report = None;
     if !force_refresh {
         if let Some(cached) =
-            ai_repo::get_audit_cache(ctx.db.conn(), &content_hash, AUDIT_RULES_VERSION)?
+            ai_repo::get_audit_cache(ctx.db.conn(), &content_hash, &cache_ver)?
         {
-            let want_ai = provider.is_some();
             let cached_is_ai = cached.provider_model != "static";
             if !want_ai || cached_is_ai {
-                if let Ok(findings) = serde_json::from_str::<Vec<heron_ai::AuditFinding>>(&cached.findings_json) {
-                    let (score, risk_level) = heron_ai::tasks::audit::compute_score_and_risk(&findings);
-                    return Ok(AuditReport {
+                if let Ok(findings) =
+                    serde_json::from_str::<Vec<heron_ai::AuditFinding>>(&cached.findings_json)
+                {
+                    let (score, risk_level) =
+                        heron_ai::tasks::audit::compute_score_and_risk(&findings);
+                    cached_report = Some(AuditReport {
                         slug: slug.to_owned(),
                         content_hash: cached.content_hash,
-                        rules_version: cached.rules_version,
+                        rules_version: AUDIT_RULES_VERSION.to_owned(),
                         score,
                         risk_level,
                         summary: cached.summary,
@@ -637,7 +644,19 @@ pub fn audit_skill_with_provider(
         }
     }
 
-    let report = run_audit_with_provider(slug, &files, provider, cancel, sink)?;
+    Ok(PreparedSkillAudit {
+        slug: slug.to_owned(),
+        files,
+        cache_ver,
+        cached: cached_report,
+    })
+}
+
+pub fn save_skill_audit_cache(
+    ctx: &mut Ctx,
+    report: &AuditReport,
+    cache_ver: &str,
+) -> Result<()> {
     let findings_json =
         serde_json::to_string(&report.findings).unwrap_or_else(|_| "[]".to_owned());
     let model_label = report
@@ -650,7 +669,7 @@ pub fn audit_skill_with_provider(
             tx.conn(),
             &AiAuditCacheRow {
                 content_hash: report.content_hash.clone(),
-                rules_version: report.rules_version.clone(),
+                rules_version: cache_ver.to_owned(),
                 provider_model: model_label,
                 risk_level: report.risk_level.as_str().to_owned(),
                 findings_json,
@@ -658,8 +677,74 @@ pub fn audit_skill_with_provider(
                 audited_at: String::new(),
             },
         )
-    })?;
+    })
+}
 
+pub fn audit_skill(
+    ctx: &mut Ctx,
+    slug: &str,
+    use_ai: bool,
+    force_refresh: bool,
+    cancel: &AtomicBool,
+    sink: Option<&dyn ProgressSink>,
+) -> Result<AuditReport> {
+    audit_skill_with_locale(ctx, slug, use_ai, force_refresh, None, cancel, sink)
+}
+
+pub fn audit_skill_with_locale(
+    ctx: &mut Ctx,
+    slug: &str,
+    use_ai: bool,
+    force_refresh: bool,
+    locale: Option<&str>,
+    cancel: &AtomicBool,
+    sink: Option<&dyn ProgressSink>,
+) -> Result<AuditReport> {
+    let provider = build_optional_provider(ctx, use_ai)?;
+    audit_skill_with_provider_and_locale(
+        ctx,
+        slug,
+        provider.as_deref(),
+        force_refresh,
+        locale,
+        cancel,
+        sink,
+    )
+}
+
+pub fn audit_skill_with_provider(
+    ctx: &mut Ctx,
+    slug: &str,
+    provider: Option<&dyn AiProvider>,
+    force_refresh: bool,
+    cancel: &AtomicBool,
+    sink: Option<&dyn ProgressSink>,
+) -> Result<AuditReport> {
+    audit_skill_with_provider_and_locale(ctx, slug, provider, force_refresh, None, cancel, sink)
+}
+
+pub fn audit_skill_with_provider_and_locale(
+    ctx: &mut Ctx,
+    slug: &str,
+    provider: Option<&dyn AiProvider>,
+    force_refresh: bool,
+    locale: Option<&str>,
+    cancel: &AtomicBool,
+    sink: Option<&dyn ProgressSink>,
+) -> Result<AuditReport> {
+    let prepared = prepare_skill_audit(ctx, slug, provider.is_some(), force_refresh, locale)?;
+    if let Some(cached) = prepared.cached {
+        return Ok(cached);
+    }
+    let report = run_audit_with_provider_for_locale(
+        &prepared.slug,
+        &prepared.files,
+        provider,
+        locale,
+        cancel,
+        sink,
+    )?;
+    save_skill_audit_cache(ctx, &report, &prepared.cache_ver)?;
     Ok(report)
 }
 
@@ -669,14 +754,39 @@ pub fn audit_all(
     cancel: &AtomicBool,
     sink: Option<&dyn ProgressSink>,
 ) -> Result<Vec<AuditReport>> {
+    audit_all_with_locale(ctx, use_ai, None, cancel, sink)
+}
+
+pub fn audit_all_with_locale(
+    ctx: &mut Ctx,
+    use_ai: bool,
+    locale: Option<&str>,
+    cancel: &AtomicBool,
+    sink: Option<&dyn ProgressSink>,
+) -> Result<Vec<AuditReport>> {
     let rows = skill::list(ctx.db.conn(), false)?;
+    let provider = build_optional_provider(ctx, use_ai)?;
     let mut reports = Vec::with_capacity(rows.len());
     for row in rows {
         if cancel.load(std::sync::atomic::Ordering::Relaxed) {
             return Err(ErrorCode::Cancelled.msg().into());
         }
-        if let Ok(rep) = audit_skill(ctx, &row.slug, use_ai, false, cancel, sink) {
-            reports.push(rep);
+        match audit_skill_with_provider_and_locale(
+            ctx,
+            &row.slug,
+            provider.as_deref(),
+            false,
+            locale,
+            cancel,
+            sink,
+        ) {
+            Ok(rep) => reports.push(rep),
+            Err(e) if e.as_msg().code == "E_CANCELLED" => return Err(e),
+            Err(_) => {
+                if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+                    return Err(ErrorCode::Cancelled.msg().into());
+                }
+            }
         }
     }
     Ok(reports)
@@ -1040,22 +1150,9 @@ pub fn semantic_search_with_provider(
     plan_semantic_search(provider, query, &catalog, limit, cancel, sink)
 }
 
-pub fn doctor_conflicts(
+pub fn prepare_doctor_conflict_groups(
     ctx: &Ctx,
-    cancel: &AtomicBool,
-    sink: Option<&dyn ProgressSink>,
-) -> Result<Vec<AiSkillConflict>> {
-    let cfg = get_config(ctx)?;
-    let provider = build_provider(&cfg)?;
-    doctor_conflicts_with_provider(ctx, provider.as_ref(), cancel, sink)
-}
-
-pub fn doctor_conflicts_with_provider(
-    ctx: &Ctx,
-    provider: &dyn AiProvider,
-    cancel: &AtomicBool,
-    sink: Option<&dyn ProgressSink>,
-) -> Result<Vec<AiSkillConflict>> {
+) -> Result<Vec<(Option<String>, Vec<SkillCatalogEntry>)>> {
     let full_catalog = build_hub_catalog(ctx)?;
     let by_slug: std::collections::HashMap<String, SkillCatalogEntry> = full_catalog
         .iter()
@@ -1075,29 +1172,50 @@ pub fn doctor_conflicts_with_provider(
         }
     }
 
-    let active_groups: Vec<(String, Vec<SkillCatalogEntry>)> = by_target
+    let active_groups: Vec<(Option<String>, Vec<SkillCatalogEntry>)> = by_target
         .into_iter()
         .filter_map(|(target_id, slugs)| {
             let entries: Vec<SkillCatalogEntry> = slugs
                 .into_iter()
                 .filter_map(|s| by_slug.get(&s).cloned())
                 .collect();
-            (entries.len() >= 2).then_some((target_id, entries))
+            (entries.len() >= 2).then_some((Some(target_id), entries))
         })
         .collect();
 
     if active_groups.is_empty() {
-        return plan_detect_conflicts(provider, &full_catalog, cancel, sink);
+        Ok(vec![(None, full_catalog)])
+    } else {
+        Ok(active_groups)
     }
+}
 
+pub fn doctor_conflicts(
+    ctx: &Ctx,
+    cancel: &AtomicBool,
+    sink: Option<&dyn ProgressSink>,
+) -> Result<Vec<AiSkillConflict>> {
+    let provider = build_required_provider(ctx)?;
+    doctor_conflicts_with_provider(ctx, provider.as_ref(), cancel, sink)
+}
+
+pub fn doctor_conflicts_with_provider(
+    ctx: &Ctx,
+    provider: &dyn AiProvider,
+    cancel: &AtomicBool,
+    sink: Option<&dyn ProgressSink>,
+) -> Result<Vec<AiSkillConflict>> {
+    let groups = prepare_doctor_conflict_groups(ctx)?;
     let mut all_conflicts = Vec::new();
-    for (target_id, entries) in active_groups {
+    for (target_id, entries) in groups {
         if cancel.load(std::sync::atomic::Ordering::Relaxed) {
             return Err(ErrorCode::Cancelled.msg().into());
         }
         let mut group_conflicts = plan_detect_conflicts(provider, &entries, cancel, sink)?;
-        for c in &mut group_conflicts {
-            c.target_id = Some(target_id.clone());
+        if let Some(tid) = target_id {
+            for c in &mut group_conflicts {
+                c.target_id = Some(tid.clone());
+            }
         }
         all_conflicts.extend(group_conflicts);
     }

@@ -4,6 +4,7 @@ import { useI18n } from "vue-i18n";
 import { api } from "../api";
 import type { AiProjectRecommendReport } from "../api/types";
 import { useAppStore } from "../stores/app";
+import AiWorkingBanner from "./AiWorkingBanner.vue";
 import AppIcon from "./AppIcon.vue";
 import AppOverlay from "./AppOverlay.vue";
 
@@ -95,12 +96,11 @@ async function applySelected(exportLock: boolean) {
     </div>
 
     <div class="overlay-body rec-body">
-      <div v-if="loading" class="ai-banner">
-        <span>{{ store.aiProgress?.detail || store.aiProgress?.stage || t("ai.working") }}</span>
-        <button type="button" class="btn sm" @click="api.aiCancelTask()">
-          {{ t("ai.cancelTask") }}
-        </button>
-      </div>
+      <AiWorkingBanner
+        v-if="loading"
+        :title="t('ai.recommendRunning')"
+        :subtitle="t('ai.workingSub')"
+      />
 
       <template v-else-if="report">
         <div v-if="report.detected_stack.length || (report.total_added_tokens ?? 0) > 0" class="stack-row">

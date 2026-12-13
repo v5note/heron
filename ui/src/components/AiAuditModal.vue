@@ -4,6 +4,7 @@ import { useI18n } from "vue-i18n";
 import { api } from "../api";
 import type { AuditReport } from "../api/types";
 import { useAppStore } from "../stores/app";
+import AiWorkingBanner from "./AiWorkingBanner.vue";
 import AppIcon from "./AppIcon.vue";
 import AppOverlay from "./AppOverlay.vue";
 
@@ -13,17 +14,28 @@ const props = defineProps<{
 }>();
 
 const emit = defineEmits<{ (e: "close"): void }>();
-const { t } = useI18n();
+const { t, te, locale } = useI18n();
 const store = useAppStore();
 
 const loading = ref(false);
 const report = ref<AuditReport | null>(null);
 
+function severityLabel(severity: string): string {
+  const key = `ai.risk.${severity}`;
+  return te(key) ? t(key) : severity;
+}
+
+function sourceLabel(source: string): string {
+  if (source === "llm") return t("ai.auditSourceAi");
+  if (source === "static") return t("ai.auditSourceStatic");
+  return source;
+}
+
 async function runAudit(forceRefresh = false) {
   if (!props.slug) return;
   loading.value = true;
   try {
-    report.value = await api.aiAuditSkill(props.slug, true, forceRefresh);
+    report.value = await api.aiAuditSkill(props.slug, true, forceRefresh, locale.value);
   } catch (e) {
     store.fail(e);
   } finally {
@@ -32,7 +44,7 @@ async function runAudit(forceRefresh = false) {
 }
 
 watch(
-  () => [props.open, props.slug] as const,
+  () => [props.open, props.slug, locale.value] as const,
   ([isOpen, slug]) => {
     if (isOpen && slug) {
       report.value = null;
@@ -54,17 +66,16 @@ watch(
     </div>
 
     <div class="overlay-body audit-body">
-      <div v-if="loading" class="ai-banner">
-        <span>{{ store.aiProgress?.detail || t("ai.working") }}</span>
-        <button type="button" class="btn sm" @click="api.aiCancelTask()">
-          {{ t("ai.cancelTask") }}
-        </button>
-      </div>
+      <AiWorkingBanner
+        v-if="loading"
+        :title="t('ai.auditRunning')"
+        :subtitle="t('ai.auditRunningSub')"
+      />
 
       <template v-else-if="report">
         <div class="audit-summary">
           <span class="ai-risk-badge" :class="report.risk_level">
-            {{ t(`ai.risk.${report.risk_level}`) }}
+            {{ severityLabel(report.risk_level) }}
           </span>
           <strong>{{ t("ai.auditScore", { score: report.score }) }}</strong>
           <span class="chip">{{ t("ai.auditRulesVersion", { ver: report.rules_version }) }}</span>
@@ -80,9 +91,9 @@ watch(
         <div v-else class="findings-list">
           <div v-for="(f, i) in report.findings" :key="i" class="finding-card">
             <div class="finding-head">
-              <span class="ai-risk-badge" :class="f.severity">{{ f.severity }}</span>
+              <span class="ai-risk-badge" :class="f.severity">{{ severityLabel(f.severity) }}</span>
               <strong>{{ f.title }}</strong>
-              <span class="chip">{{ f.source }}</span>
+              <span class="chip">{{ sourceLabel(f.source) }}</span>
               <span v-if="f.file" class="mono muted">{{ f.file }}<template v-if="f.line_hint">:{{ f.line_hint }}</template></span>
             </div>
             <p class="finding-detail">{{ f.detail }}</p>
@@ -93,8 +104,9 @@ watch(
     </div>
 
     <div class="overlay-foot">
-      <button class="btn" :disabled="loading" @click="runAudit(true)">
-        {{ t("ai.auditRefresh") }}
+      <button class="btn" :class="{ 'is-busy': loading }" :disabled="loading" @click="runAudit(true)">
+        <AppIcon v-if="loading" name="refresh" :size="13" class="spin" />
+        <span>{{ t("ai.auditRefresh") }}</span>
       </button>
       <span class="right">
         <button class="btn primary" @click="emit('close')">{{ t("common.close") }}</button>

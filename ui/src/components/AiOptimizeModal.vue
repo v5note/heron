@@ -4,6 +4,7 @@ import { useI18n } from "vue-i18n";
 import { api } from "../api";
 import type { AiOptimizePlan, OptimizeMode } from "../api/types";
 import { useAppStore } from "../stores/app";
+import AiWorkingBanner from "./AiWorkingBanner.vue";
 import AppIcon from "./AppIcon.vue";
 import AppOverlay from "./AppOverlay.vue";
 
@@ -123,12 +124,11 @@ async function applyOptimization() {
         </button>
       </div>
 
-      <div v-if="planning" class="ai-banner">
-        <span>{{ store.aiProgress?.detail || store.aiProgress?.stage || t("ai.working") }}</span>
-        <button type="button" class="btn sm" @click="api.aiCancelTask()">
-          {{ t("ai.cancelTask") }}
-        </button>
-      </div>
+      <AiWorkingBanner
+        v-if="planning"
+        :title="t('ai.optimizeRunning')"
+        :subtitle="t('ai.workingSub')"
+      />
 
       <template v-if="plan">
         <div class="ai-banner">

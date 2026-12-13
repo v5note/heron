@@ -27,8 +27,9 @@ pub use provider::{
 pub use redact::redact_secrets;
 pub use tasks::adapt::{plan_adapt_for_client, AiAdaptOutput};
 pub use tasks::audit::{
-    compute_content_hash, run_audit_with_provider, run_static_audit, AuditFileInput, AuditFinding,
-    AuditReport, FindingSeverity, RiskLevel, AUDIT_RULES_VERSION,
+    cache_rules_version_for_locale, compute_content_hash, is_zh_locale, run_audit_with_provider,
+    run_audit_with_provider_for_locale, run_static_audit, run_static_audit_for_locale,
+    AuditFileInput, AuditFinding, AuditReport, FindingSeverity, RiskLevel, AUDIT_RULES_VERSION,
 };
 pub use tasks::discover::{
     plan_discover_action_plan, plan_discover_audit, plan_discover_dedup, plan_discover_merge,

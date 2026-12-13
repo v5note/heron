@@ -12,7 +12,7 @@ use heron_ai::{
     DiscoverAiSummary, DiscoverCompatAudit, DiscoverDedupReport, DiscoverMergePlan, OptimizeMode,
     ProgressSink, ProviderHealth, StagedPatch,
 };
-use heron_core::Msg;
+use heron_core::{ErrorCode, Msg};
 use heron_service::ai::{
     AdoptMergedOutcome, AiInstallApplyOutcome, AiOptimizeApplyOutcome, AiRecommendApplyOutcome,
     DiscoverPlanApplyOutcome, DiscoverPlanExecutionItem, SkillAiMetaSummary,
@@ -76,6 +76,25 @@ impl ProgressSink for TauriProgressSink {
             }),
         );
     }
+}
+
+struct PrefixedProgressSink<'a> {
+    inner: &'a TauriProgressSink,
+    prefix: String,
+}
+
+impl ProgressSink for PrefixedProgressSink<'_> {
+    fn on_stage(&self, stage: &str, detail: Option<&str>) {
+        let msg = match detail {
+            Some(d) if !d.is_empty() && !self.prefix.contains(d) => {
+                format!("{} · {d}", self.prefix)
+            }
+            _ => self.prefix.clone(),
+        };
+        self.inner.on_stage(stage, Some(&msg));
+    }
+
+    fn on_delta(&self, _chunk: &str) {}
 }
 
 fn arm_ai_cancel(app: &tauri::AppHandle) -> std::sync::Arc<std::sync::atomic::AtomicBool> {
@@ -279,22 +298,49 @@ pub(crate) async fn ai_audit_skill(
     slug: String,
     use_ai: Option<bool>,
     force_refresh: Option<bool>,
+    locale: Option<String>,
 ) -> Result<AuditReport, Msg> {
     let cancel = arm_ai_cancel(&app);
     let sink = TauriProgressSink::new(app.clone(), "audit");
     let app_clone = app.clone();
+    let use_ai = use_ai.unwrap_or(true);
+    let force_refresh = force_refresh.unwrap_or(false);
     tauri::async_runtime::spawn_blocking(move || {
         let state = app_clone.state::<AppState>();
-        let mut ctx = state.ctx.lock().unwrap();
-        let out = heron_service::ai::audit_skill(
-            &mut ctx,
-            &slug,
-            use_ai.unwrap_or(true),
-            force_refresh.unwrap_or(false),
-            &cancel,
-            Some(&sink),
-        )
-        .map_err(err);
+        let out: Result<AuditReport, Msg> = (|| {
+            let (provider, prepared) = {
+                let ctx = state.ctx.lock().unwrap();
+                let provider =
+                    heron_service::ai::build_optional_provider(&ctx, use_ai).map_err(err)?;
+                let prepared = heron_service::ai::prepare_skill_audit(
+                    &ctx,
+                    &slug,
+                    provider.is_some(),
+                    force_refresh,
+                    locale.as_deref(),
+                )
+                .map_err(err)?;
+                (provider, prepared)
+            };
+            if let Some(cached) = prepared.cached {
+                return Ok(cached);
+            }
+            let report = heron_ai::run_audit_with_provider_for_locale(
+                &prepared.slug,
+                &prepared.files,
+                provider.as_deref(),
+                locale.as_deref(),
+                &cancel,
+                Some(&sink),
+            )
+            .map_err(err)?;
+            {
+                let mut ctx = state.ctx.lock().unwrap();
+                heron_service::ai::save_skill_audit_cache(&mut ctx, &report, &prepared.cache_ver)
+                    .map_err(err)?;
+            }
+            Ok(report)
+        })();
         finish_ai_running(&app_clone, "audit", &out);
         out
     })
@@ -306,20 +352,80 @@ pub(crate) async fn ai_audit_skill(
 pub(crate) async fn ai_audit_all(
     app: tauri::AppHandle,
     use_ai: Option<bool>,
+    locale: Option<String>,
 ) -> Result<Vec<AuditReport>, Msg> {
     let cancel = arm_ai_cancel(&app);
     let sink = TauriProgressSink::new(app.clone(), "audit_all");
     let app_clone = app.clone();
+    let use_ai = use_ai.unwrap_or(true);
     tauri::async_runtime::spawn_blocking(move || {
         let state = app_clone.state::<AppState>();
-        let mut ctx = state.ctx.lock().unwrap();
-        let out = heron_service::ai::audit_all(
-            &mut ctx,
-            use_ai.unwrap_or(true),
-            &cancel,
-            Some(&sink),
-        )
-        .map_err(err);
+        let out: Result<Vec<AuditReport>, Msg> = (|| {
+            let (provider, slugs) = {
+                let ctx = state.ctx.lock().unwrap();
+                let provider =
+                    heron_service::ai::build_optional_provider(&ctx, use_ai).map_err(err)?;
+                let slugs = heron_service::ai::list_active_skill_slugs(&ctx).map_err(err)?;
+                (provider, slugs)
+            };
+            let total = slugs.len();
+            let mut reports = Vec::with_capacity(total);
+            for (idx, slug) in slugs.into_iter().enumerate() {
+                if cancel.load(Ordering::Relaxed) {
+                    return Err(ErrorCode::Cancelled.msg());
+                }
+                let label = format!("{}/{} · {}", idx + 1, total, slug);
+                sink.on_stage("audit_all", Some(&label));
+                let prepared = {
+                    let ctx = state.ctx.lock().unwrap();
+                    match heron_service::ai::prepare_skill_audit(
+                        &ctx,
+                        &slug,
+                        provider.is_some(),
+                        false,
+                        locale.as_deref(),
+                    ) {
+                        Ok(p) => p,
+                        Err(_) => continue,
+                    }
+                };
+                if let Some(cached) = prepared.cached {
+                    reports.push(cached);
+                    continue;
+                }
+                let item_sink = PrefixedProgressSink {
+                    inner: &sink,
+                    prefix: label,
+                };
+                match heron_ai::run_audit_with_provider_for_locale(
+                    &prepared.slug,
+                    &prepared.files,
+                    provider.as_deref(),
+                    locale.as_deref(),
+                    &cancel,
+                    Some(&item_sink),
+                ) {
+                    Ok(report) => {
+                        {
+                            let mut ctx = state.ctx.lock().unwrap();
+                            let _ = heron_service::ai::save_skill_audit_cache(
+                                &mut ctx,
+                                &report,
+                                &prepared.cache_ver,
+                            );
+                        }
+                        reports.push(report);
+                    }
+                    Err(e) if e.as_msg().code == "E_CANCELLED" => return Err(err(e)),
+                    Err(_) => {
+                        if cancel.load(Ordering::Relaxed) {
+                            return Err(ErrorCode::Cancelled.msg());
+                        }
+                    }
+                }
+            }
+            Ok(reports)
+        })();
         finish_ai_running(&app_clone, "audit_all", &out);
         out
     })
@@ -440,8 +546,47 @@ pub(crate) async fn ai_doctor_conflicts(
     let app_clone = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let state = app_clone.state::<AppState>();
-        let ctx = state.ctx.lock().unwrap();
-        let out = heron_service::ai::doctor_conflicts(&ctx, &cancel, Some(&sink)).map_err(err);
+        let out: Result<Vec<AiSkillConflict>, Msg> = (|| {
+            let (provider, groups) = {
+                let ctx = state.ctx.lock().unwrap();
+                let provider = heron_service::ai::build_required_provider(&ctx).map_err(err)?;
+                let groups =
+                    heron_service::ai::prepare_doctor_conflict_groups(&ctx).map_err(err)?;
+                (provider, groups)
+            };
+            let total = groups.len();
+            let mut all_conflicts = Vec::new();
+            for (idx, (target_id, entries)) in groups.into_iter().enumerate() {
+                if cancel.load(Ordering::Relaxed) {
+                    return Err(ErrorCode::Cancelled.msg());
+                }
+                let label = format!(
+                    "{}/{} · {}",
+                    idx + 1,
+                    total,
+                    target_id.as_deref().unwrap_or("library")
+                );
+                sink.on_stage("doctor_conflicts", Some(&label));
+                let item_sink = PrefixedProgressSink {
+                    inner: &sink,
+                    prefix: label,
+                };
+                let mut group_conflicts = heron_ai::plan_detect_conflicts(
+                    provider.as_ref(),
+                    &entries,
+                    &cancel,
+                    Some(&item_sink),
+                )
+                .map_err(err)?;
+                if let Some(tid) = target_id {
+                    for c in &mut group_conflicts {
+                        c.target_id = Some(tid.clone());
+                    }
+                }
+                all_conflicts.extend(group_conflicts);
+            }
+            Ok(all_conflicts)
+        })();
         finish_ai_running(&app_clone, "doctor_conflicts", &out);
         out
     })

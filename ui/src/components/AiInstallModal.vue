@@ -4,6 +4,7 @@ import { useI18n } from "vue-i18n";
 import { api } from "../api";
 import type { AiInstallPlan } from "../api/types";
 import { useAppStore } from "../stores/app";
+import AiWorkingBanner from "./AiWorkingBanner.vue";
 import AppIcon from "./AppIcon.vue";
 import AppOverlay from "./AppOverlay.vue";
 
@@ -256,9 +257,11 @@ async function cancelAi() {
         </div>
       </div>
 
-      <div v-if="planning && store.aiProgress" class="ai-banner">
-        <span>{{ store.aiProgress.detail || store.aiProgress.stage }}</span>
-      </div>
+      <AiWorkingBanner
+        v-if="planning"
+        :title="t('ai.generatingPlan')"
+        :subtitle="t('ai.workingSub')"
+      />
 
       <div v-if="plan" class="plan-box">
         <div class="plan-head">

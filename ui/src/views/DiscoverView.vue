@@ -4,6 +4,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRoute, useRouter } from "vue-router";
+import AiWorkingBanner from "../components/AiWorkingBanner.vue";
 import AppIcon from "../components/AppIcon.vue";
 import AppOverlay from "../components/AppOverlay.vue";
 import DetectedPreviewModal from "../components/DetectedPreviewModal.vue";
@@ -1935,12 +1936,11 @@ async function applyMergedVariant() {
         </button>
       </div>
       <div class="overlay-body ai-disc-body">
-        <div v-if="aiLoading" class="ai-banner">
-          <span>{{ store.aiProgress?.detail || store.aiProgress?.stage || t("ai.working") }}</span>
-          <button type="button" class="btn sm" @click="api.aiCancelTask()">
-            {{ t("ai.cancelTask") }}
-          </button>
-        </div>
+        <AiWorkingBanner
+          v-if="aiLoading"
+          :title="aiModalKind === 'merge' ? t('ai.discoverMergeRunning') : aiModalKind === 'plan' ? t('ai.discoverPlanRunning') : aiModalKind === 'dedup' ? t('ai.discoverDedupRunning') : aiModalKind === 'summary' ? t('ai.discoverSummaryRunning') : t('ai.discoverCompatRunning')"
+          :subtitle="aiModalKind === 'merge' ? t('ai.discoverMergeRunningSub') : t('ai.workingSub')"
+        />
 
         <template v-else-if="aiModalKind === 'plan' && aiPlan">
           <p class="ai-disc-summary">{{ aiPlan.summary }}</p>
