@@ -14,9 +14,11 @@ pub use cli_agent::{detect_cli_providers, CliAgentProvider};
 pub use http_llm::HttpLlmProvider;
 pub use mock::MockAiProvider;
 
-/// Progress callback for streaming stage updates to CLI or Tauri events.
+/// Progress callback for streaming stage updates and token deltas to CLI or Tauri events.
 pub trait ProgressSink: Send + Sync {
     fn on_stage(&self, stage: &str, detail: Option<&str>);
+    /// Called with incremental text chunks when the provider streams output.
+    fn on_delta(&self, _chunk: &str) {}
 }
 
 /// Provider-agnostic completion request.

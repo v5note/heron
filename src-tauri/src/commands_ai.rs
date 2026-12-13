@@ -24,6 +24,21 @@ use crate::state::{err, request_cancel, AppState};
 struct TauriProgressSink {
     app: tauri::AppHandle,
     task: String,
+    streamed_chars: std::sync::atomic::AtomicUsize,
+    last_emit: std::sync::Mutex<std::time::Instant>,
+}
+
+impl TauriProgressSink {
+    fn new(app: tauri::AppHandle, task: &str) -> Self {
+        Self {
+            app,
+            task: task.to_owned(),
+            streamed_chars: std::sync::atomic::AtomicUsize::new(0),
+            last_emit: std::sync::Mutex::new(
+                std::time::Instant::now() - std::time::Duration::from_secs(1),
+            ),
+        }
+    }
 }
 
 impl ProgressSink for TauriProgressSink {
@@ -34,6 +49,30 @@ impl ProgressSink for TauriProgressSink {
                 "task": self.task,
                 "stage": stage,
                 "detail": detail,
+            }),
+        );
+    }
+
+    fn on_delta(&self, chunk: &str) {
+        if chunk.is_empty() {
+            return;
+        }
+        let total = self
+            .streamed_chars
+            .fetch_add(chunk.chars().count(), Ordering::Relaxed)
+            + chunk.chars().count();
+        if let Ok(mut last) = self.last_emit.lock() {
+            if last.elapsed() < std::time::Duration::from_millis(160) {
+                return;
+            }
+            *last = std::time::Instant::now();
+        }
+        let _ = self.app.emit(
+            "ai:progress",
+            serde_json::json!({
+                "task": self.task,
+                "stage": "streaming",
+                "detail": format!("Streaming… ({total} chars)"),
             }),
         );
     }
@@ -135,10 +174,7 @@ pub(crate) async fn ai_install_plan(
     preferred_slug: Option<String>,
 ) -> Result<AiInstallPlan, Msg> {
     let cancel = arm_ai_cancel(&app);
-    let sink = TauriProgressSink {
-        app: app.clone(),
-        task: "install".to_owned(),
-    };
+    let sink = TauriProgressSink::new(app.clone(), "install");
     let app_clone = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let state = app_clone.state::<AppState>();
@@ -165,10 +201,7 @@ pub(crate) async fn ai_create_plan(
     preferred_slug: Option<String>,
 ) -> Result<AiInstallPlan, Msg> {
     let cancel = arm_ai_cancel(&app);
-    let sink = TauriProgressSink {
-        app: app.clone(),
-        task: "create".to_owned(),
-    };
+    let sink = TauriProgressSink::new(app.clone(), "create");
     let app_clone = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let state = app_clone.state::<AppState>();
@@ -196,10 +229,7 @@ pub(crate) async fn ai_create_from_project_plan(
     preferred_slug: Option<String>,
 ) -> Result<AiInstallPlan, Msg> {
     let cancel = arm_ai_cancel(&app);
-    let sink = TauriProgressSink {
-        app: app.clone(),
-        task: "create_from_project".to_owned(),
-    };
+    let sink = TauriProgressSink::new(app.clone(), "create_from_project");
     let app_clone = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let state = app_clone.state::<AppState>();
@@ -251,10 +281,7 @@ pub(crate) async fn ai_audit_skill(
     force_refresh: Option<bool>,
 ) -> Result<AuditReport, Msg> {
     let cancel = arm_ai_cancel(&app);
-    let sink = TauriProgressSink {
-        app: app.clone(),
-        task: "audit".to_owned(),
-    };
+    let sink = TauriProgressSink::new(app.clone(), "audit");
     let app_clone = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let state = app_clone.state::<AppState>();
@@ -281,10 +308,7 @@ pub(crate) async fn ai_audit_all(
     use_ai: Option<bool>,
 ) -> Result<Vec<AuditReport>, Msg> {
     let cancel = arm_ai_cancel(&app);
-    let sink = TauriProgressSink {
-        app: app.clone(),
-        task: "audit_all".to_owned(),
-    };
+    let sink = TauriProgressSink::new(app.clone(), "audit_all");
     let app_clone = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let state = app_clone.state::<AppState>();
@@ -313,10 +337,7 @@ pub(crate) async fn ai_merge_conflict(
     upstream: String,
 ) -> Result<AiMergeSuggestion, Msg> {
     let cancel = arm_ai_cancel(&app);
-    let sink = TauriProgressSink {
-        app: app.clone(),
-        task: "merge_conflict".to_owned(),
-    };
+    let sink = TauriProgressSink::new(app.clone(), "merge_conflict");
     let app_clone = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let state = app_clone.state::<AppState>();
@@ -347,10 +368,7 @@ pub(crate) async fn ai_optimize_plan(
     target_tokens: Option<u32>,
 ) -> Result<AiOptimizePlan, Msg> {
     let cancel = arm_ai_cancel(&app);
-    let sink = TauriProgressSink {
-        app: app.clone(),
-        task: "optimize".to_owned(),
-    };
+    let sink = TauriProgressSink::new(app.clone(), "optimize");
     let app_clone = app.clone();
     let opt_mode = OptimizeMode::parse(mode.as_deref().unwrap_or("balanced"));
     tauri::async_runtime::spawn_blocking(move || {
@@ -393,10 +411,7 @@ pub(crate) async fn ai_semantic_search(
     limit: Option<usize>,
 ) -> Result<Vec<AiSemanticHit>, Msg> {
     let cancel = arm_ai_cancel(&app);
-    let sink = TauriProgressSink {
-        app: app.clone(),
-        task: "semantic_search".to_owned(),
-    };
+    let sink = TauriProgressSink::new(app.clone(), "semantic_search");
     let app_clone = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let state = app_clone.state::<AppState>();
@@ -421,10 +436,7 @@ pub(crate) async fn ai_doctor_conflicts(
     app: tauri::AppHandle,
 ) -> Result<Vec<AiSkillConflict>, Msg> {
     let cancel = arm_ai_cancel(&app);
-    let sink = TauriProgressSink {
-        app: app.clone(),
-        task: "doctor_conflicts".to_owned(),
-    };
+    let sink = TauriProgressSink::new(app.clone(), "doctor_conflicts");
     let app_clone = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let state = app_clone.state::<AppState>();
@@ -443,10 +455,7 @@ pub(crate) async fn ai_recommend_project(
     project_path: String,
 ) -> Result<AiProjectRecommendReport, Msg> {
     let cancel = arm_ai_cancel(&app);
-    let sink = TauriProgressSink {
-        app: app.clone(),
-        task: "recommend_project".to_owned(),
-    };
+    let sink = TauriProgressSink::new(app.clone(), "recommend_project");
     let app_clone = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let state = app_clone.state::<AppState>();
@@ -489,10 +498,7 @@ pub(crate) async fn ai_discover_summarize(
     detected_path: String,
 ) -> Result<DiscoverAiSummary, Msg> {
     let cancel = arm_ai_cancel(&app);
-    let sink = TauriProgressSink {
-        app: app.clone(),
-        task: "discover_summarize".to_owned(),
-    };
+    let sink = TauriProgressSink::new(app.clone(), "discover_summarize");
     let app_clone = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let state = app_clone.state::<AppState>();
@@ -513,10 +519,7 @@ pub(crate) async fn ai_discover_audit(
     detected_path: String,
 ) -> Result<DiscoverCompatAudit, Msg> {
     let cancel = arm_ai_cancel(&app);
-    let sink = TauriProgressSink {
-        app: app.clone(),
-        task: "discover_audit".to_owned(),
-    };
+    let sink = TauriProgressSink::new(app.clone(), "discover_audit");
     let app_clone = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let state = app_clone.state::<AppState>();
@@ -538,10 +541,7 @@ pub(crate) async fn ai_discover_merge_plan(
     detected_paths: Vec<String>,
 ) -> Result<DiscoverMergePlan, Msg> {
     let cancel = arm_ai_cancel(&app);
-    let sink = TauriProgressSink {
-        app: app.clone(),
-        task: "discover_merge".to_owned(),
-    };
+    let sink = TauriProgressSink::new(app.clone(), "discover_merge");
     let app_clone = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let state = app_clone.state::<AppState>();
@@ -564,10 +564,7 @@ pub(crate) async fn ai_discover_merge_plan(
 #[tauri::command]
 pub(crate) async fn ai_discover_dedup(app: tauri::AppHandle) -> Result<DiscoverDedupReport, Msg> {
     let cancel = arm_ai_cancel(&app);
-    let sink = TauriProgressSink {
-        app: app.clone(),
-        task: "discover_dedup".to_owned(),
-    };
+    let sink = TauriProgressSink::new(app.clone(), "discover_dedup");
     let app_clone = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let state = app_clone.state::<AppState>();
@@ -583,10 +580,7 @@ pub(crate) async fn ai_discover_dedup(app: tauri::AppHandle) -> Result<DiscoverD
 #[tauri::command]
 pub(crate) async fn ai_discover_plan(app: tauri::AppHandle) -> Result<DiscoverActionPlan, Msg> {
     let cancel = arm_ai_cancel(&app);
-    let sink = TauriProgressSink {
-        app: app.clone(),
-        task: "discover_plan".to_owned(),
-    };
+    let sink = TauriProgressSink::new(app.clone(), "discover_plan");
     let app_clone = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let state = app_clone.state::<AppState>();
@@ -605,10 +599,7 @@ pub(crate) async fn ai_discover_apply_plan(
     items: Vec<DiscoverPlanExecutionItem>,
 ) -> Result<DiscoverPlanApplyOutcome, Msg> {
     let cancel = arm_ai_cancel(&app);
-    let sink = TauriProgressSink {
-        app: app.clone(),
-        task: "discover_apply_plan".to_owned(),
-    };
+    let sink = TauriProgressSink::new(app.clone(), "discover_apply_plan");
     let app_clone = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let state = app_clone.state::<AppState>();
@@ -629,10 +620,7 @@ pub(crate) async fn ai_enrich_library(
     slugs: Option<Vec<String>>,
 ) -> Result<Vec<SkillAiMetaSummary>, Msg> {
     let cancel = arm_ai_cancel(&app);
-    let sink = TauriProgressSink {
-        app: app.clone(),
-        task: "enrich_library".to_owned(),
-    };
+    let sink = TauriProgressSink::new(app.clone(), "enrich_library");
     let app_clone = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let state = app_clone.state::<AppState>();
@@ -657,10 +645,7 @@ pub(crate) async fn ai_discover_summarize_batch(
     detected_paths: Vec<String>,
 ) -> Result<Vec<DiscoverAiSummary>, Msg> {
     let cancel = arm_ai_cancel(&app);
-    let sink = TauriProgressSink {
-        app: app.clone(),
-        task: "discover_summarize_batch".to_owned(),
-    };
+    let sink = TauriProgressSink::new(app.clone(), "discover_summarize_batch");
     let app_clone = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let state = app_clone.state::<AppState>();

@@ -465,6 +465,16 @@ function skillAvatarBg(slug: string): string {
   return palette[Math.abs(h) % palette.length];
 }
 
+function skillAiMetaOf(slug: string) {
+  return store.skillAiMeta[slug] ?? null;
+}
+
+function skillAuditTone(level: string | null | undefined): string {
+  if (level === "critical" || level === "high") return "bad";
+  if (level === "medium" || level === "low") return "warn";
+  return "good";
+}
+
 function isSkillDimmed(slug: string): boolean {
   if (!store.selectedGraphNode) return false;
   if (store.selectedGraphNode.type === "skill") return store.selectedGraphNode.id !== slug;
@@ -785,7 +795,17 @@ onBeforeUnmount(() => {
                 {{ (skill.display_name || skill.slug).slice(0, 1).toUpperCase() }}
               </span>
               <span class="node-main">
-                <span class="node-title">{{ skill.display_name || skill.slug }}</span>
+                <span class="node-title">
+                  {{ skill.display_name || skill.slug }}
+                  <span
+                    v-if="skillAiMetaOf(skill.slug)?.audit_score !== null && skillAiMetaOf(skill.slug)?.audit_score !== undefined"
+                    class="node-audit-pill"
+                    :class="skillAuditTone(skillAiMetaOf(skill.slug)?.audit_risk_level)"
+                    :title="skillAiMetaOf(skill.slug)?.audit_summary || undefined"
+                  >
+                    {{ skillAiMetaOf(skill.slug)?.audit_score }}
+                  </span>
+                </span>
                 <span class="node-sub">{{ skill.description || skill.origin }}</span>
               </span>
               <span class="node-pill">{{ skillConnectionCount(skill.slug) }}</span>
@@ -1437,6 +1457,17 @@ onBeforeUnmount(() => {
   color: var(--dim);
   flex: none;
 }
+.node-audit-pill {
+  padding: 1px 5px;
+  border-radius: 99px;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.3;
+  flex: none;
+}
+.node-audit-pill.good { background: color-mix(in srgb, var(--good-fill) 16%, transparent); color: var(--good); }
+.node-audit-pill.warn { background: color-mix(in srgb, var(--warn-fill) 16%, transparent); color: var(--warn); }
+.node-audit-pill.bad { background: color-mix(in srgb, var(--bad-fill) 16%, transparent); color: var(--bad); }
 .warn-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--warn-fill); flex: none; }
 .tiny-badge {
   font-size: 10px;

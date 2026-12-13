@@ -148,4 +148,66 @@ mod tests {
         assert_eq!(parsed.slug, "a}b{c");
         assert_eq!(parsed.count, 3);
     }
+
+    #[test]
+    fn complete_json_repairs_broken_output_once() {
+        use crate::provider::{MockAiProvider, ModelTier};
+
+        let mock = MockAiProvider::with_responses([
+            "not valid json at all",
+            r#"{"slug": "repaired-skill", "count": 7}"#,
+        ]);
+        let req = CompletionRequest {
+            tier: ModelTier::Fast,
+            system_prompt: "sys".into(),
+            user_prompt: "usr".into(),
+            json_schema_hint: Some(r#"{"slug":"string","count":0}"#),
+            max_tokens: 256,
+            temperature: 0.0,
+            timeout_secs: 30,
+        };
+        let cancel = AtomicBool::new(false);
+        let (parsed, _model): (Sample, String) =
+            complete_json(&mock, &req, &cancel, None).unwrap();
+        assert_eq!(parsed.slug, "repaired-skill");
+        assert_eq!(parsed.count, 7);
+    }
+
+    #[test]
+    fn complete_json_returns_schema_invalid_after_failed_repair() {
+        use crate::provider::{MockAiProvider, ModelTier};
+
+        let mock = MockAiProvider::with_responses(["bad 1", "still bad 2"]);
+        let req = CompletionRequest {
+            tier: ModelTier::Fast,
+            system_prompt: "sys".into(),
+            user_prompt: "usr".into(),
+            json_schema_hint: Some(r#"{"slug":"string","count":0}"#),
+            max_tokens: 256,
+            temperature: 0.0,
+            timeout_secs: 30,
+        };
+        let cancel = AtomicBool::new(false);
+        let err = complete_json::<Sample>(&mock, &req, &cancel, None).unwrap_err();
+        assert_eq!(err.as_msg().code, ErrorCode::AiSchemaInvalid);
+    }
+
+    #[test]
+    fn complete_json_honors_cancel_flag() {
+        use crate::provider::{MockAiProvider, ModelTier};
+
+        let mock = MockAiProvider::with_responses([r#"{"slug":"a","count":1}"#]);
+        let req = CompletionRequest {
+            tier: ModelTier::Fast,
+            system_prompt: "sys".into(),
+            user_prompt: "usr".into(),
+            json_schema_hint: None,
+            max_tokens: 256,
+            temperature: 0.0,
+            timeout_secs: 30,
+        };
+        let cancel = AtomicBool::new(true);
+        let err = complete_json::<Sample>(&mock, &req, &cancel, None).unwrap_err();
+        assert_eq!(err.as_msg().code, ErrorCode::Cancelled);
+    }
 }

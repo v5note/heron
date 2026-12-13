@@ -29,6 +29,7 @@ const togglingKeys = reactive<Record<string, boolean>>({});
 const removeDialog = ref(false);
 const removePlan = ref<RemovePlan | null>(null);
 const aiCreateOpen = ref(false);
+const aiCreatePrompt = ref("");
 const aiAuditSlug = ref<string | null>(null);
 const aiOptimizeSlug = ref<string | null>(null);
 const enriching = ref(false);
@@ -241,20 +242,32 @@ async function confirmRemove() {
 
 function applyRouteSearchSeed() {
   const seeded = routeSearchSeed(route);
-  if (!seeded) return;
-  query.value = seeded;
-  filter.value = "all";
-  if (store.skills.some((s) => s.slug === seeded)) {
-    selectedSlug.value = seeded;
+  if (seeded) {
+    query.value = seeded;
+    filter.value = "all";
+    if (store.skills.some((s) => s.slug === seeded)) {
+      selectedSlug.value = seeded;
+    }
+  }
+  if (route.query.aiCreate === "1") {
+    const prompt = typeof route.query.prompt === "string" ? route.query.prompt.trim() : "";
+    requireAi(() => {
+      aiCreatePrompt.value = prompt;
+      aiCreateOpen.value = true;
+    });
+    const nextQuery = { ...route.query };
+    delete nextQuery.aiCreate;
+    delete nextQuery.prompt;
+    void router.replace({ query: nextQuery });
   }
 }
 
 onMounted(async () => {
-  applyRouteSearchSeed();
   if (!store.ready) await store.init();
+  applyRouteSearchSeed();
 });
 
-watch(() => route.query.q, applyRouteSearchSeed);
+watch(() => [route.query.q, route.query.aiCreate, route.query.prompt], applyRouteSearchSeed);
 </script>
 
 <template>
@@ -572,7 +585,8 @@ watch(() => route.query.q, applyRouteSearchSeed);
     <AiInstallModal
       :open="aiCreateOpen"
       mode="create"
-      @close="aiCreateOpen = false"
+      :initial-input="aiCreatePrompt"
+      @close="aiCreateOpen = false; aiCreatePrompt = ''"
       @installed="(slug) => { selectedSlug = slug; void store.loadSkillAiMeta(); }"
     />
     <AiAuditModal

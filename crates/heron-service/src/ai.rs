@@ -615,7 +615,7 @@ pub fn audit_skill_with_provider(
             let want_ai = provider.is_some();
             let cached_is_ai = cached.provider_model != "static";
             if !want_ai || cached_is_ai {
-                if let Ok(findings) = serde_json::from_str(&cached.findings_json) {
+                if let Ok(findings) = serde_json::from_str::<Vec<heron_ai::AuditFinding>>(&cached.findings_json) {
                     let (score, risk_level) = heron_ai::tasks::audit::compute_score_and_risk(&findings);
                     return Ok(AuditReport {
                         slug: slug.to_owned(),
@@ -885,8 +885,8 @@ pub fn optimize_plan_with_provider(
         slug,
         &content,
         before_tokens,
-        mode,
         target_tokens,
+        mode,
         cancel,
         sink,
     )
@@ -897,6 +897,15 @@ pub fn optimize_apply(ctx: &mut Ctx, plan: &AiOptimizePlan) -> Result<AiOptimize
     let skill_md = skill_dir.join("SKILL.md");
     if !skill_md.is_file() {
         return Err(ErrorCode::NotManaged
+            .msg()
+            .with("slug", plan.slug.clone())
+            .into());
+    }
+
+    let content_dir = ctx.content_path_of(&plan.slug);
+    let repo = heron_vcs::SkillRepo::open(&content_dir);
+    if repo.is_repo() && repo.worktree_differs_from_head().unwrap_or(false) {
+        return Err(ErrorCode::DirtyWorktree
             .msg()
             .with("slug", plan.slug.clone())
             .into());
@@ -922,8 +931,6 @@ pub fn optimize_apply(ctx: &mut Ctx, plan: &AiOptimizePlan) -> Result<AiOptimize
             .with("detail", e.to_string())
     })?;
 
-    let content_dir = ctx.content_path_of(&plan.slug);
-    let repo = heron_vcs::SkillRepo::open(&content_dir);
     if repo.is_repo() {
         if let Ok(head) = repo.head() {
             let _ = repo.tag_named(&format!("heron-ai-backup-{stamp}"), &head);
@@ -2344,7 +2351,7 @@ fn load_discovered_snapshot(ctx: &Ctx, detected_path: &str) -> Result<Discovered
 }
 
 fn load_all_candidate_snapshots(ctx: &Ctx) -> Result<Vec<DiscoveredSkillSnapshot>> {
-    let rows = detected::list(ctx.db.conn(), Some("candidate"))?;
+    let rows = detected::list_by_state(ctx.db.conn(), "candidate")?;
     let mut out = Vec::new();
     for r in rows {
         if let Ok(snap) = load_discovered_snapshot(ctx, &r.path) {

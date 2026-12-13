@@ -170,6 +170,7 @@ const recommendOpen = ref(false);
 const createModalOpen = ref(false);
 const createInitialSlug = ref("");
 const createInitialPrompt = ref("");
+const exportingLock = ref(false);
 
 function openRecommendModal() {
   if (!store.aiEnabled) {
@@ -179,6 +180,20 @@ function openRecommendModal() {
     return;
   }
   recommendOpen.value = true;
+}
+
+async function exportProjectLock() {
+  if (!active.value || exportingLock.value) return;
+  exportingLock.value = true;
+  try {
+    const res = await api.lockExport(active.value, true);
+    const outPath = "path" in res && res.path ? res.path : `${active.value}/heron.lock`;
+    store.toast("ok", t("projects.exportLockDone", { path: displayPath(outPath, store.home) }));
+  } catch (e) {
+    store.fail(e);
+  } finally {
+    exportingLock.value = false;
+  }
 }
 
 function onCreateRecommended(payload: { slug: string; prompt: string }) {
@@ -303,6 +318,14 @@ onMounted(discover);
               <div class="proj-summary-actions">
                 <button type="button" class="btn sm ai" @click="openRecommendModal">
                   {{ t("ai.recommendBtn") }}
+                </button>
+                <button
+                  type="button"
+                  class="btn sm"
+                  :disabled="exportingLock"
+                  @click="exportProjectLock"
+                >
+                  <span>{{ exportingLock ? t("projects.exportingLock") : t("projects.exportLock") }}</span>
                 </button>
                 <button type="button" class="btn sm" @click="openFolder(active)">
                   <AppIcon name="external" :size="12" />

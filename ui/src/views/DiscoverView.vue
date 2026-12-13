@@ -1432,70 +1432,77 @@ async function applyMergedVariant() {
             </button>
           </div>
           <div class="card-actions">
-            <button
-              v-if="duplicatePathsOf(row)"
-              type="button"
-              class="btn sm ai-solid card-project-btn"
-              :disabled="aiLoading"
-              @click.stop.prevent="runAiMergeForGroup(slugKeyOf(row), duplicatePathsOf(row)!)"
-              @keydown.stop
-            >
-              {{ t("ai.discoverMergeBtn") }}
-            </button>
-            <button
-              v-else-if="isForeignLink(row)"
-              type="button"
-              class="btn sm tint card-project-btn"
-              :disabled="busy"
-              @click.stop.prevent="openForeignAdoptPreview(row)"
-              @keydown.stop
-            >
-              {{ t("discover.adoptAndRepoint") }}
-            </button>
-            <button
-              v-else-if="!isBroken(row) && isStandaloneExternal(row)"
-              type="button"
-              class="btn sm tint card-project-btn"
-              @click.stop.prevent="openProjectModal([row])"
-              @keydown.stop
-            >
-              {{ t("discover.projectToAgents") }}
-            </button>
-            <span class="spacer" />
-            <button
-              v-if="!isBroken(row)"
-              type="button"
-              class="btn sm ai"
-              @click.stop.prevent="runAiSummary(row)"
-              @keydown.stop
-            >
-              {{ t("ai.discoverSummaryBtn") }}
-            </button>
-            <button
-              v-if="!isBroken(row)"
-              type="button"
-              class="btn sm ai"
-              @click.stop.prevent="runAiCompatAudit(row)"
-              @keydown.stop
-            >
-              {{ t("ai.discoverAuditBtn") }}
-            </button>
-            <button
-              type="button"
-              class="btn sm"
-              @click.stop.prevent="openSkillPreview(row)"
-              @keydown.stop
-            >
-              {{ t("common.dryRun") }}
-            </button>
-            <button
-              type="button"
-              class="btn sm danger-ghost"
-              @click.stop.prevent="askDelete(row)"
-              @keydown.stop
-            >
-              {{ t("library.remove") }}
-            </button>
+            <div class="card-actions-primary">
+              <button
+                v-if="duplicatePathsOf(row)"
+                type="button"
+                class="btn sm ai-solid card-project-btn"
+                :disabled="aiLoading"
+                @click.stop.prevent="runAiMergeForGroup(slugKeyOf(row), duplicatePathsOf(row)!)"
+                @keydown.stop
+              >
+                {{ t("ai.discoverMergeBtn") }}
+              </button>
+              <button
+                v-else-if="isForeignLink(row)"
+                type="button"
+                class="btn sm tint card-project-btn"
+                :disabled="busy"
+                @click.stop.prevent="openForeignAdoptPreview(row)"
+                @keydown.stop
+              >
+                {{ t("discover.adoptAndRepoint") }}
+              </button>
+              <button
+                v-else-if="!isBroken(row) && isStandaloneExternal(row)"
+                type="button"
+                class="btn sm tint card-project-btn"
+                @click.stop.prevent="openProjectModal([row])"
+                @keydown.stop
+              >
+                {{ t("discover.projectToAgents") }}
+              </button>
+              <button
+                v-if="!isBroken(row)"
+                type="button"
+                class="btn sm ai"
+                @click.stop.prevent="runAiSummary(row)"
+                @keydown.stop
+              >
+                {{ t("ai.discoverSummaryBtn") }}
+              </button>
+              <button
+                v-if="!isBroken(row)"
+                type="button"
+                class="btn sm ai"
+                @click.stop.prevent="runAiCompatAudit(row)"
+                @keydown.stop
+              >
+                {{ t("ai.discoverAuditBtn") }}
+              </button>
+            </div>
+            <div class="card-actions-base">
+              <button
+                type="button"
+                class="btn sm card-icon-btn"
+                :title="t('common.dryRun')"
+                :aria-label="t('common.dryRun')"
+                @click.stop.prevent="openSkillPreview(row)"
+                @keydown.stop
+              >
+                <AppIcon name="eye" :size="13" />
+              </button>
+              <button
+                type="button"
+                class="btn sm danger-ghost card-icon-btn"
+                :title="t('library.remove')"
+                :aria-label="t('library.remove')"
+                @click.stop.prevent="askDelete(row)"
+                @keydown.stop
+              >
+                <AppIcon name="trash" :size="13" />
+              </button>
+            </div>
           </div>
         </footer>
       </article>
@@ -2253,9 +2260,9 @@ async function applyMergedVariant() {
 .box svg { fill: none; stroke: currentColor; stroke-width: 2.4; }
 
 /* ---------- cards ---------- */
-.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(268px, 1fr)); gap: 12px; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; }
 .skill-card {
-  display: flex; flex-direction: column; gap: 9px; min-width: 0;
+  display: flex; flex-direction: column; gap: 9px; min-width: 0; overflow: hidden;
   padding: 13px 14px 11px; border: 0.5px solid var(--line); border-radius: var(--radius);
   background: var(--group-bg); box-shadow: var(--lift); cursor: pointer;
   transition: transform 150ms var(--ease), box-shadow 150ms var(--ease), border-color 150ms var(--ease), background 150ms var(--ease);
@@ -2320,7 +2327,11 @@ async function applyMergedVariant() {
 .card-target-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .card-target { flex: 1; min-width: 0; font-size: 11px; color: var(--dim); }
 .card-locate-btn { flex: none; height: 20px; padding: 0 6px; font-size: 10.5px; }
-.card-actions { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.card-actions { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 5px; min-width: 0; }
+.card-actions-primary { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; min-width: 0; }
+.card-actions-base { display: flex; align-items: center; gap: 4px; margin-left: auto; flex: none; }
+.card-actions .btn.sm { height: 24px; padding: 0 6px; font-size: 11.5px; gap: 3px; flex: none; }
+.card-actions .card-icon-btn { width: 24px; padding: 0; justify-content: center; }
 .danger-ghost { color: var(--bad); }
 .danger-ghost:hover { background: var(--bad-weak, color-mix(in srgb, var(--bad) 12%, transparent)); border-color: color-mix(in srgb, var(--bad) 32%, var(--line)); color: var(--bad); }
 
@@ -2411,7 +2422,7 @@ async function applyMergedVariant() {
   background: var(--bg); color: var(--text);
 }
 
-.card-project-btn { flex: none; height: 22px; padding: 0 8px; font-size: 11px; }
+.card-project-btn { flex: none; }
 .proj-section { display: flex; flex-direction: column; gap: 6px; }
 .proj-section-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .proj-label { font-size: 12px; font-weight: 600; color: var(--dim); }

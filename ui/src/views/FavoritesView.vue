@@ -361,16 +361,16 @@ watch(
         <p class="app-desc-2">{{ row.fav.description || row.fav.url }}</p>
 
         <div class="app-card-foot">
-          <div style="display: flex; gap: 4px; flex-wrap: wrap;">
+          <div class="app-card-foot-left">
             <button type="button" class="btn sm ai" @click="openAiFavInstall(row.fav)">{{ t("ai.favSmartInstall") }}</button>
-            <button type="button" class="btn sm ghost" @click="openEditDrawer(row.fav)">{{ t("menu.edit") }}</button>
-            <button type="button" class="btn sm ghost" @click="removeFavorite(row.fav)">
+            <button type="button" class="btn sm ghost fav-edit-btn" @click="openEditDrawer(row.fav)">{{ t("menu.edit") }}</button>
+            <button type="button" class="btn sm ghost fav-del-btn" :title="t('library.remove')" :aria-label="t('library.remove')" @click="removeFavorite(row.fav)">
               <AppIcon name="trash" :size="13" />
             </button>
           </div>
           <button
             type="button"
-            class="btn sm"
+            class="btn sm fav-primary-btn"
             :class="[
               row.parsed.kind === 'repo' ? (favInstalled(row.fav) ? 'tint' : 'accent') : '',
               { 'is-busy': busyKey === `fav:${row.fav.id}` },
@@ -497,15 +497,16 @@ watch(
   color: var(--dim);
 }
 .search-field input { border: 0; outline: 0; background: transparent; width: 100%; height: 28px; padding: 0; font-size: 12.5px; }
-.cards-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(256px, 1fr)); gap: 12px; }
+.cards-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(272px, 1fr)); gap: 12px; }
 .app-card {
+  min-width: 0; overflow: hidden;
   padding: 15px 16px; border-radius: var(--radius);
   background: var(--group-bg); box-shadow: var(--lift); border: 0.5px solid var(--line);
   display: flex; flex-direction: column; gap: 10px;
   transition: transform 150ms var(--ease), box-shadow 150ms var(--ease);
 }
 .app-card:hover { transform: translateY(-2px); box-shadow: var(--popover-shadow); }
-.app-card-top { display: flex; align-items: flex-start; gap: 10px; }
+.app-card-top { display: flex; align-items: flex-start; gap: 10px; min-width: 0; }
 .app-icon-lg {
   width: 36px; height: 36px; border-radius: 9px;
   display: grid; place-items: center; font-weight: 700; font-size: 14.5px; flex: none;
@@ -519,8 +520,17 @@ watch(
 }
 .app-card-foot {
   margin-top: auto; padding-top: 9px; border-top: 0.5px solid var(--line);
-  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap;
 }
+.app-card-foot-left {
+  display: flex; align-items: center; gap: 4px; flex-wrap: nowrap; min-width: 0;
+}
+.app-card-foot .btn.sm {
+  height: 25px; padding: 0 7px; font-size: 11.5px; gap: 4px; flex: none;
+}
+.app-card-foot .fav-edit-btn { padding: 0 6px; }
+.app-card-foot .fav-del-btn { width: 25px; padding: 0; justify-content: center; }
+.app-card-foot .fav-primary-btn { margin-left: auto; }
 .cand-box {
   padding-top: 8px; border-top: 0.5px dashed var(--line);
   display: flex; flex-direction: column; gap: 6px;

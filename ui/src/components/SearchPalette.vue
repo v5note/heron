@@ -159,6 +159,15 @@ async function runAiSemanticSearch() {
   }
 }
 
+function launchAiCreateFromPalette() {
+  const prompt = term.value.trim();
+  emit("close");
+  void router.push({
+    path: "/library",
+    query: prompt ? { aiCreate: "1", prompt } : { aiCreate: "1" },
+  });
+}
+
 const aiHits = computed<Item[]>(() =>
   aiHitsRaw.value.map((h) => ({
     key: `ai:${h.slug}`,
@@ -475,6 +484,13 @@ const noResult = computed(() => hasTerm.value && flat.value.length === 0 && !mar
           @click="runAiSemanticSearch"
         >
           {{ aiLoading ? t("ai.semanticSearching") : t("ai.semanticSearchBtn", { q: term.trim() }) }}
+        </button>
+        <button
+          type="button"
+          class="btn sm ghost"
+          @click="launchAiCreateFromPalette"
+        >
+          {{ t("ai.paletteCreateBtn") }}
         </button>
         <span v-if="aiSearched && !aiHitsRaw.length" class="p-ai-empty">{{ t("ai.semanticEmpty") }}</span>
       </div>

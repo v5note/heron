@@ -219,44 +219,74 @@ impl AiProvider for CliAgentProvider {
             }
         }
 
+        let stdout_pipe = child.stdout.take();
+        let stderr_pipe = child.stderr.take();
         let deadline = Instant::now() + Duration::from_secs(req.timeout_secs.max(15));
-        loop {
-            if cancel.load(Ordering::Relaxed) {
-                terminate_child_tree(&mut child);
-                return Err(ErrorCode::Cancelled.msg().into());
-            }
-            if Instant::now() >= deadline {
-                terminate_child_tree(&mut child);
-                return Err(ErrorCode::AiTimeout
-                    .msg()
-                    .with("provider", self.id())
-                    .with("timeout_secs", req.timeout_secs.to_string())
-                    .into());
-            }
-            match child.try_wait() {
-                Ok(Some(_)) => break,
-                Ok(None) => std::thread::sleep(Duration::from_millis(80)),
-                Err(e) => {
-                    return Err(ErrorCode::AiProviderUnavailable
+
+        let (status, raw_stdout, raw_stderr) = std::thread::scope(|scope| -> Result<_> {
+            let stdout_handle = scope.spawn(move || {
+                use std::io::Read;
+                let mut acc = String::new();
+                if let Some(mut pipe) = stdout_pipe {
+                    let mut buf = [0u8; 1024];
+                    while let Ok(n) = pipe.read(&mut buf) {
+                        if n == 0 {
+                            break;
+                        }
+                        let chunk = String::from_utf8_lossy(&buf[..n]);
+                        acc.push_str(&chunk);
+                        if let Some(s) = sink {
+                            s.on_delta(&chunk);
+                        }
+                    }
+                }
+                acc
+            });
+
+            let stderr_handle = scope.spawn(move || {
+                use std::io::Read;
+                let mut acc = Vec::new();
+                if let Some(mut pipe) = stderr_pipe {
+                    let _ = pipe.read_to_end(&mut acc);
+                }
+                String::from_utf8_lossy(&acc).into_owned()
+            });
+
+            let exit_status = loop {
+                if cancel.load(Ordering::Relaxed) {
+                    terminate_child_tree(&mut child);
+                    return Err(ErrorCode::Cancelled.msg().into());
+                }
+                if Instant::now() >= deadline {
+                    terminate_child_tree(&mut child);
+                    return Err(ErrorCode::AiTimeout
                         .msg()
                         .with("provider", self.id())
-                        .with("detail", e.to_string())
+                        .with("timeout_secs", req.timeout_secs.to_string())
                         .into());
                 }
-            }
-        }
+                match child.try_wait() {
+                    Ok(Some(st)) => break st,
+                    Ok(None) => std::thread::sleep(Duration::from_millis(60)),
+                    Err(e) => {
+                        return Err(ErrorCode::AiProviderUnavailable
+                            .msg()
+                            .with("provider", self.id())
+                            .with("detail", e.to_string())
+                            .into());
+                    }
+                }
+            };
 
-        let output = child.wait_with_output().map_err(|e| {
-            ErrorCode::AiProviderUnavailable
-                .msg()
-                .with("provider", self.id())
-                .with("detail", e.to_string())
+            let out_text = stdout_handle.join().unwrap_or_default();
+            let err_text = stderr_handle.join().unwrap_or_default();
+            Ok((exit_status, out_text, err_text))
         })?;
 
-        let stdout = String::from_utf8_lossy(&output.stdout).trim().to_owned();
-        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+        let stdout = raw_stdout.trim().to_owned();
+        let stderr = raw_stderr.trim().to_owned();
 
-        if !output.status.success() {
+        if !status.success() {
             let lower = stderr.to_ascii_lowercase();
             let code = if lower.contains("auth")
                 || lower.contains("login")

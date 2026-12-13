@@ -66,7 +66,7 @@ const aiConfig = ref<AiConfig>({
   http_model_strong: "gpt-4o",
   auto_audit_on_install: true,
   block_critical: true,
-  ai_adapt_on_project: true,
+  ai_adapt_on_project: false,
   api_key_configured: false,
 });
 const aiApiKey = ref("");
@@ -84,6 +84,16 @@ const aiProviderMode = computed<"cli" | "http">({
     } else if (mode === "http" && aiConfig.value.provider.startsWith("cli_")) {
       aiConfig.value.provider = "http_openai";
     }
+  },
+});
+
+const cliExtraArgsText = computed<string>({
+  get: () => (aiConfig.value.cli_extra_args ?? []).join(" "),
+  set: (raw) => {
+    aiConfig.value.cli_extra_args = raw
+      .split(/\s+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
   },
 });
 
@@ -166,15 +176,7 @@ async function testAiConnection() {
   }
 }
 
-watch(
-  () => route.query.section,
-  (sec) => {
-    if (typeof sec === "string" && (VALID_SECTIONS as string[]).includes(sec)) {
-      selectSection(sec as SettingsSection);
-    }
-  },
-  { immediate: true },
-);
+
 
 const update = ref<UpdateInfo | null>(null);
 const checkedUpToDate = ref(false);
@@ -989,6 +991,16 @@ function resetAllShortcuts() {
   store.resetShortcuts();
 }
 
+watch(
+  () => route.query.section,
+  (sec) => {
+    if (typeof sec === "string" && (VALID_SECTIONS as string[]).includes(sec)) {
+      selectSection(sec as SettingsSection);
+    }
+  },
+  { immediate: true },
+);
+
 onBeforeUnmount(stopRecording);
 </script>
 
@@ -1346,6 +1358,18 @@ onBeforeUnmount(stopRecording);
                     type="text"
                     class="ai-field-input mono"
                     :placeholder="t('ai.cliBinaryPh')"
+                  />
+                </div>
+
+                <div class="inset-row block">
+                  <div class="row-info">
+                    <div class="row-name">{{ t("ai.cliExtraArgsLabel") }}</div>
+                  </div>
+                  <input
+                    v-model="cliExtraArgsText"
+                    type="text"
+                    class="ai-field-input mono"
+                    :placeholder="t('ai.cliExtraArgsPh')"
                   />
                 </div>
               </template>

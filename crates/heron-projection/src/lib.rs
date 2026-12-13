@@ -11,7 +11,7 @@ pub mod budget;
 pub mod plan;
 pub mod verify;
 
-pub use budget::{estimate_tokens, BudgetEstimate};
+pub use budget::{estimate_body_tokens, estimate_tokens, BudgetEstimate};
 pub use heron_core::{HeronError, Msg, Result};
 pub use plan::{plan_projection, PlanAction, ProjectPlan, ProjectionRequest};
 

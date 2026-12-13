@@ -121,7 +121,89 @@ fn resolve_existing_local_path(raw: &str) -> Option<PathBuf> {
     }
 }
 
+/// Validate a remote URL before fetching or cloning to block SSRF against loopback,
+/// link-local cloud metadata, and private RFC1918 / RFC4193 addresses.
+pub fn validate_remote_url(url: &str) -> Result<()> {
+    let trimmed = url.trim();
+    let rest = trimmed
+        .strip_prefix("https://")
+        .or_else(|| trimmed.strip_prefix("http://"))
+        .ok_or_else(|| {
+            ErrorCode::SafetyRefused
+                .msg()
+                .with("path", trimmed)
+                .with("reason", "unsupported_url_scheme")
+        })?;
+
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    // Strip optional userinfo (`user:pass@host`)
+    let host_port = authority.rsplit('@').next().unwrap_or(authority);
+    let host = if let Some(bracketed) = host_port.strip_prefix('[') {
+        bracketed.split(']').next().unwrap_or_default()
+    } else {
+        host_port.split(':').next().unwrap_or_default()
+    }
+    .trim()
+    .trim_end_matches('.')
+    .to_ascii_lowercase();
+
+    if host.is_empty()
+        || host == "localhost"
+        || host.ends_with(".localhost")
+        || host.ends_with(".local")
+        || host.ends_with(".internal")
+        || host == "0.0.0.0"
+    {
+        return Err(ErrorCode::SafetyRefused
+            .msg()
+            .with("path", trimmed)
+            .with("reason", "ssrf_blocked_host")
+            .into());
+    }
+
+    if let Ok(ip) = host.parse::<std::net::IpAddr>() {
+        if is_forbidden_ip(ip) {
+            return Err(ErrorCode::SafetyRefused
+                .msg()
+                .with("path", trimmed)
+                .with("reason", "ssrf_blocked_ip")
+                .into());
+        }
+    }
+
+    Ok(())
+}
+
+fn is_forbidden_ip(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v4) => is_forbidden_ipv4(v4),
+        std::net::IpAddr::V6(v6) => {
+            if let Some(mapped) = v6.to_ipv4_mapped() {
+                return is_forbidden_ipv4(mapped);
+            }
+            let seg0 = v6.segments()[0];
+            v6.is_loopback()
+                || v6.is_unspecified()
+                || v6.is_multicast()
+                || (seg0 & 0xfe00) == 0xfc00 // fc00::/7 unique local
+                || (seg0 & 0xffc0) == 0xfe80 // fe80::/10 link-local
+        }
+    }
+}
+
+fn is_forbidden_ipv4(v4: std::net::Ipv4Addr) -> bool {
+    let octets = v4.octets();
+    v4.is_loopback()
+        || v4.is_private()
+        || v4.is_link_local()
+        || v4.is_unspecified()
+        || v4.is_broadcast()
+        || v4.is_multicast()
+        || (octets[0] == 100 && (octets[1] & 0xc0) == 64) // 100.64.0.0/10 CGNAT
+}
+
 fn collect_git_repo(url: &str) -> Result<CollectedSource> {
+    validate_remote_url(url)?;
     let tmp = tempfile::tempdir().map_err(|e| {
         ErrorCode::AiSourceFetchFailed
             .msg()
@@ -154,6 +236,7 @@ fn collect_git_repo(url: &str) -> Result<CollectedSource> {
 }
 
 fn collect_web_page(url: &str) -> Result<CollectedSource> {
+    validate_remote_url(url)?;
     let mut builder = ureq::AgentBuilder::new()
         .timeout_connect(Duration::from_secs(15))
         .timeout_read(Duration::from_secs(30));
