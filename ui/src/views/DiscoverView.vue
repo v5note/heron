@@ -21,7 +21,7 @@ import type {
 import { useAppStore, type ProjectionMode } from "../stores/app";
 
 const store = useAppStore();
-const { t, te } = useI18n();
+const { t, te, locale } = useI18n();
 const route = useRoute();
 const router = useRouter();
 const selected = ref<string[]>([]);
@@ -920,6 +920,18 @@ async function runAiDiscoverDedup() {
   }
 }
 
+function summaryText(item: DiscoverAiSummary | null | undefined): string {
+  if (!item) return "";
+  if (locale.value === "en-US") {
+    return item.summary_en || item.summary || item.summary_zh || "";
+  }
+  return item.summary_zh || item.summary || item.summary_en || "";
+}
+
+function summaryTextOf(path: string): string {
+  return summaryText(summaryMap.value[path]);
+}
+
 async function runBatchAiSummary() {
   aiMenuOpen.value = false;
   if (!ensureAiEnabled() || aiBatchBusy.value) return;
@@ -927,20 +939,17 @@ async function runBatchAiSummary() {
     selected.value.length
       ? rows.value.filter((r) => selected.value.includes(r.path) && !isBroken(r))
       : selectableVisible.value
-  ).slice(0, 12);
+  ).slice(0, 18);
   if (!targets.length) return;
   aiBatchBusy.value = true;
   try {
-    let ok = 0;
-    for (const row of targets) {
-      try {
-        summaryMap.value[row.path] = await api.aiDiscoverSummarize(row.path);
-        ok++;
-      } catch {
-        // Continue remaining items in batch.
-      }
+    const results = await api.aiDiscoverSummarizeBatch(targets.map((r) => r.path));
+    for (const item of results) {
+      summaryMap.value[item.detected_id] = item;
     }
-    if (ok > 0) store.toast("ok", t("ai.discoverBatchSummaryDone", { n: ok }));
+    if (results.length > 0) store.toast("ok", t("ai.discoverBatchSummaryDone", { n: results.length }));
+  } catch (e) {
+    store.fail(e);
   } finally {
     aiBatchBusy.value = false;
   }
@@ -1358,12 +1367,20 @@ async function applyMergedVariant() {
           </div>
           <span v-if="!isBroken(row)" class="tick" :class="{ on: selected.includes(row.path) }" aria-hidden="true" />
         </header>
-        <p class="card-desc" :class="{ none: !summaryMap[row.path]?.summary && !descriptionOf(row) }" :title="summaryMap[row.path]?.summary || descriptionOf(row) || undefined">
-          {{ summaryMap[row.path]?.summary || descriptionOf(row) || t("discover.noDescription") }}
+        <p class="card-desc" :class="{ none: !summaryTextOf(row.path) && !descriptionOf(row) }" :title="summaryTextOf(row.path) || descriptionOf(row) || undefined">
+          {{ summaryTextOf(row.path) || descriptionOf(row) || t("discover.noDescription") }}
         </p>
         <div v-if="summaryMap[row.path] || compatMap[row.path] || stagedPatches[row.path]" class="card-ai-meta">
           <span v-for="tag in (summaryMap[row.path]?.tags ?? []).slice(0, 3)" :key="tag" class="chip ai plain">
             #{{ tag }}
+          </span>
+          <span
+            v-for="cid in (summaryMap[row.path]?.recommended_clients ?? []).slice(0, 2)"
+            :key="`rec-${cid}`"
+            class="chip neutral plain"
+            :title="t('ai.discoverRecommendedClients')"
+          >
+            {{ clientLabel(cid) }}
           </span>
           <span v-if="summaryMap[row.path]?.adopt_recommendation" class="chip neutral plain">
             {{ summaryMap[row.path].adopt_recommendation }}
@@ -1549,10 +1566,10 @@ async function applyMergedVariant() {
               <span class="list-sep">→</span>
               <span class="mono list-path" :title="linkTargetOf(row) ?? undefined">{{ displayPath(linkTargetOf(row)!, store.home) }}</span>
             </template>
-            <template v-else-if="summaryMap[row.path]?.summary || descriptionOf(row)">
+            <template v-else-if="summaryTextOf(row.path) || descriptionOf(row)">
               <span class="list-sep">·</span>
-              <span class="list-desc" :title="summaryMap[row.path]?.summary || descriptionOf(row)">
-                {{ summaryMap[row.path]?.summary || descriptionOf(row) }}
+              <span class="list-desc" :title="summaryTextOf(row.path) || descriptionOf(row)">
+                {{ summaryTextOf(row.path) || descriptionOf(row) }}
               </span>
             </template>
           </div>
@@ -1973,10 +1990,16 @@ async function applyMergedVariant() {
         </template>
 
         <template v-else-if="aiModalKind === 'summary' && aiSummary">
-          <p class="ai-disc-summary">{{ aiSummary.summary }}</p>
+          <p class="ai-disc-summary">{{ summaryText(aiSummary) }}</p>
           <div class="ai-disc-row">
             <span v-for="tag in aiSummary.tags" :key="tag" class="chip ai">#{{ tag }}</span>
             <span class="chip">{{ aiSummary.adopt_recommendation }}</span>
+          </div>
+          <div v-if="aiSummary.recommended_clients?.length" class="ai-disc-row">
+            <span class="muted" style="font-size: 12px">{{ t("ai.discoverRecommendedClients") }}</span>
+            <span v-for="cid in aiSummary.recommended_clients" :key="cid" class="chip neutral plain">
+              {{ clientLabel(cid) }}
+            </span>
           </div>
         </template>
 

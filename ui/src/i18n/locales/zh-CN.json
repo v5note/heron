@@ -1273,6 +1273,14 @@
     "disableOnAgent": "在 {agent} 停用 {slug}",
     "disabledOnAgentToast": "已在 {agent} 停用 {slug}",
     "recommendAddedTokens": "预计新增上下文约 ~{n} tokens",
-    "apiKeySavedOs": "系统凭据库 ✓"
+    "apiKeySavedOs": "系统凭据库 ✓",
+    "enrichLibraryBtn": "✨ 补全摘要",
+    "enrichingLibrary": "正在补全摘要…",
+    "enrichLibraryDone": "已为 {n} 个 Skill 更新 AI 摘要与标签",
+    "highRiskWarning": "检测到高风险（High）模式，请审阅上方审计详情后再决定是否写入。",
+    "confirmHighRiskLabel": "我已审阅上述高风险提示，确认写入公共库",
+    "slugConflictWarn": "公共库已存在同名 Slug",
+    "estimatedTokens": "约 ~{n} tokens",
+    "discoverRecommendedClients": "建议客户端"
   }
 }

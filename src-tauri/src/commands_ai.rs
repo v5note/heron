@@ -624,6 +624,62 @@ pub(crate) async fn ai_discover_apply_plan(
 }
 
 #[tauri::command]
+pub(crate) async fn ai_enrich_library(
+    app: tauri::AppHandle,
+    slugs: Option<Vec<String>>,
+) -> Result<Vec<SkillAiMetaSummary>, Msg> {
+    let cancel = arm_ai_cancel(&app);
+    let sink = TauriProgressSink {
+        app: app.clone(),
+        task: "enrich_library".to_owned(),
+    };
+    let app_clone = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app_clone.state::<AppState>();
+        let mut ctx = state.ctx.lock().unwrap();
+        let out = heron_service::ai::enrich_library_meta(
+            &mut ctx,
+            slugs.as_deref(),
+            &cancel,
+            Some(&sink),
+        )
+        .map_err(err);
+        finish_ai_running(&app_clone, "enrich_library", &out);
+        out
+    })
+    .await
+    .map_err(|e| Msg::new("E_INTERNAL").with("detail", e.to_string()))?
+}
+
+#[tauri::command]
+pub(crate) async fn ai_discover_summarize_batch(
+    app: tauri::AppHandle,
+    detected_paths: Vec<String>,
+) -> Result<Vec<DiscoverAiSummary>, Msg> {
+    let cancel = arm_ai_cancel(&app);
+    let sink = TauriProgressSink {
+        app: app.clone(),
+        task: "discover_summarize_batch".to_owned(),
+    };
+    let app_clone = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app_clone.state::<AppState>();
+        let mut ctx = state.ctx.lock().unwrap();
+        let out = heron_service::ai::discover_summarize_batch(
+            &mut ctx,
+            &detected_paths,
+            &cancel,
+            Some(&sink),
+        )
+        .map_err(err);
+        finish_ai_running(&app_clone, "discover_summarize_batch", &out);
+        out
+    })
+    .await
+    .map_err(|e| Msg::new("E_INTERNAL").with("detail", e.to_string()))?
+}
+
+#[tauri::command]
 pub(crate) async fn adopt_merged(
     app: tauri::AppHandle,
     slug: String,

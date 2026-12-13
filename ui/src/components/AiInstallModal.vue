@@ -36,6 +36,7 @@ const editedFiles = ref<Record<string, string>>({});
 const activeRelPath = ref("");
 const editedSlug = ref("");
 const forceCritical = ref(false);
+const confirmHighRisk = ref(false);
 const selectedTargetIds = ref<string[]>([]);
 
 const liveGlobalTargets = computed(() =>
@@ -54,6 +55,7 @@ watch(
       activeRelPath.value = "";
       editedSlug.value = "";
       forceCritical.value = false;
+      confirmHighRisk.value = false;
       selectedTargetIds.value = [];
     }
   },
@@ -61,6 +63,27 @@ watch(
 );
 
 const isCritical = computed(() => plan.value?.audit_preview.risk_level === "critical");
+const isHigh = computed(() => plan.value?.audit_preview.risk_level === "high");
+const slugConflict = computed(() => {
+  const slug = editedSlug.value.trim().toLowerCase();
+  if (!slug) return false;
+  return store.skills.some((s) => s.slug.toLowerCase() === slug);
+});
+const estimatedBodyTokens = computed(() => {
+  const skillFile =
+    (plan.value?.files ?? []).find((f) => f.rel_path.toUpperCase() === "SKILL.MD") ??
+    plan.value?.files[0];
+  if (!skillFile) return 0;
+  const text = editedFiles.value[skillFile.rel_path] ?? skillFile.content ?? "";
+  if (!text) return 0;
+  let nonAscii = 0;
+  let ascii = 0;
+  for (const ch of text) {
+    if ((ch.codePointAt(0) ?? 0) > 127) nonAscii++;
+    else ascii++;
+  }
+  return Math.max(1, Math.ceil(nonAscii * 1.5 + ascii / 4));
+});
 const extraFilesCount = computed(() =>
   Math.max(0, (plan.value?.files.length ?? 0) - 1),
 );
@@ -81,7 +104,12 @@ const activeFileContent = computed({
   },
 });
 const canApply = computed(
-  () => !!plan.value && !applying.value && (!isCritical.value || forceCritical.value),
+  () =>
+    !!plan.value &&
+    !applying.value &&
+    !slugConflict.value &&
+    (!isCritical.value || forceCritical.value) &&
+    (!isHigh.value || confirmHighRisk.value),
 );
 const canGenerate = computed(() => {
   if (planning.value || applying.value) return false;
@@ -104,6 +132,7 @@ async function generatePlan() {
   planning.value = true;
   plan.value = null;
   forceCritical.value = false;
+  confirmHighRisk.value = false;
   try {
     const slugArg = preferredSlug.value.trim() || null;
     const res =
@@ -236,6 +265,9 @@ async function cancelAi() {
           <div class="plan-meta">
             <strong>{{ t("ai.planPreviewTitle") }}</strong>
             <span class="chip ai">{{ t("ai.originFormat", { fmt: plan.origin_format }) }}</span>
+            <span v-if="estimatedBodyTokens > 0" class="chip mono plain neutral">
+              {{ t("ai.estimatedTokens", { n: estimatedBodyTokens }) }}
+            </span>
             <span v-if="extraFilesCount > 0" class="chip">
               {{ t("ai.extraFiles", { n: extraFilesCount }) }}
             </span>
@@ -243,7 +275,15 @@ async function cancelAi() {
               {{ t(`ai.risk.${plan.audit_preview.risk_level}`) }} · {{ plan.audit_preview.score }}/100
             </span>
           </div>
-          <input v-model="editedSlug" class="input slug-input mono" :disabled="applying" />
+          <div class="slug-wrap">
+            <span v-if="slugConflict" class="chip bad">{{ t("ai.slugConflictWarn") }}</span>
+            <input
+              v-model="editedSlug"
+              class="input slug-input mono"
+              :class="{ conflict: slugConflict }"
+              :disabled="applying"
+            />
+          </div>
         </div>
 
         <div v-if="executableFiles.length" class="exec-warn-box">
@@ -257,6 +297,14 @@ async function cancelAi() {
             <span class="finding-title">{{ f.title }}</span>
             <span class="muted">{{ f.detail }}</span>
           </div>
+        </div>
+
+        <div v-if="isHigh" class="high-risk-box">
+          <p class="high-risk-msg">{{ t("ai.highRiskWarning") }}</p>
+          <label class="check-row">
+            <input v-model="confirmHighRisk" type="checkbox" />
+            <span>{{ t("ai.confirmHighRiskLabel") }}</span>
+          </label>
         </div>
 
         <div v-if="isCritical" class="critical-box">
@@ -338,11 +386,15 @@ async function cancelAi() {
 .plan-box { display: flex; flex-direction: column; gap: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
 .plan-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 .plan-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.slug-wrap { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .slug-input { width: 220px; }
+.slug-input.conflict { border-color: var(--bad); }
 .exec-warn-box { padding: 8px 10px; border: 1px solid var(--warn); border-radius: var(--radius-sm); background: color-mix(in srgb, var(--warn) 10%, transparent); display: flex; flex-direction: column; gap: 2px; font-size: 12px; color: var(--warn); }
 .findings-box { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--fill-quaternary); font-size: 12px; }
 .finding-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .finding-title { font-weight: 600; }
+.high-risk-box { padding: 10px 12px; border: 1px solid var(--warn); border-radius: var(--radius-sm); background: color-mix(in srgb, var(--warn) 10%, transparent); display: flex; flex-direction: column; gap: 6px; }
+.high-risk-msg { margin: 0; font-size: 12.5px; font-weight: 600; color: var(--warn); }
 .critical-box { padding: 10px 12px; border: 1px solid var(--bad); border-radius: var(--radius-sm); background: color-mix(in srgb, var(--bad) 10%, transparent); display: flex; flex-direction: column; gap: 6px; }
 .critical-msg { margin: 0; font-size: 12.5px; font-weight: 600; color: var(--bad); }
 .check-row { display: flex; align-items: center; gap: 8px; font-size: 12.5px; cursor: pointer; }

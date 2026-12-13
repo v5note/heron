@@ -32,9 +32,10 @@ pub use tasks::audit::{
 };
 pub use tasks::discover::{
     plan_discover_action_plan, plan_discover_audit, plan_discover_dedup, plan_discover_merge,
-    plan_discover_summarize, DiscoverActionPlan, DiscoverAiSummary, DiscoverCompatAudit,
-    DiscoverCompatIssue, DiscoverDedupGroup, DiscoverDedupReport, DiscoverMergePlan,
-    DiscoverMergeVariant, DiscoverPlanItem, DiscoveredSkillSnapshot, StagedPatch,
+    plan_discover_summarize, plan_discover_summarize_batch, run_discover_static_prescan,
+    DiscoverActionPlan, DiscoverAiSummary, DiscoverCompatAudit, DiscoverCompatIssue,
+    DiscoverDedupGroup, DiscoverDedupReport, DiscoverMergePlan, DiscoverMergeVariant,
+    DiscoverPlanItem, DiscoveredSkillSnapshot, StagedPatch,
 };
 pub use tasks::install::{
     plan_create_skill, plan_create_skill_from_project, plan_universal_install, sanitize_slug,
@@ -46,5 +47,6 @@ pub use tasks::recommend::{
     plan_project_recommendations, AiProjectRecommendReport, AiProjectRecommendation,
 };
 pub use tasks::semantics::{
-    plan_detect_conflicts, plan_semantic_search, AiSemanticHit, AiSkillConflict, SkillCatalogEntry,
+    plan_detect_conflicts, plan_enrich_skills, plan_semantic_search, AiSemanticHit,
+    AiSkillConflict, SkillCatalogEntry, SkillEnrichment,
 };

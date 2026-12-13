@@ -31,6 +31,7 @@ const removePlan = ref<RemovePlan | null>(null);
 const aiCreateOpen = ref(false);
 const aiAuditSlug = ref<string | null>(null);
 const aiOptimizeSlug = ref<string | null>(null);
+const enriching = ref(false);
 
 const descExpanded = ref(false);
 const descOverflow = ref(false);
@@ -173,6 +174,20 @@ function requireAi(action: () => void) {
   action();
 }
 
+async function enrichLibraryMeta() {
+  if (enriching.value) return;
+  enriching.value = true;
+  try {
+    const res = await api.aiEnrichLibrary();
+    await store.loadSkillAiMeta();
+    store.toast("ok", t("ai.enrichLibraryDone", { n: res.length }));
+  } catch (e) {
+    store.fail(e);
+  } finally {
+    enriching.value = false;
+  }
+}
+
 async function toggleProject(skill: SkillRow, target: TargetRow) {
   const key = `${skill.slug}:${target.id}`;
   if (togglingKeys[key]) return;
@@ -277,6 +292,24 @@ watch(() => route.query.q, applyRouteSearchSeed);
               {{ t("library.viewList") }}
             </button>
           </div>
+          <button
+            v-if="enriching"
+            type="button"
+            class="btn sm"
+            @click="api.aiCancelTask()"
+          >
+            {{ t("ai.cancelTask") }}
+          </button>
+          <button
+            type="button"
+            class="btn sm ai"
+            :class="{ 'ai-off': !store.aiEnabled }"
+            :disabled="enriching || !store.skills.length"
+            :title="!store.aiEnabled ? t('ai.disabledHint') : undefined"
+            @click="requireAi(() => { void enrichLibraryMeta(); })"
+          >
+            <span>{{ enriching ? t("ai.enrichingLibrary") : t("ai.enrichLibraryBtn") }}</span>
+          </button>
           <button
             type="button"
             class="btn sm ai"

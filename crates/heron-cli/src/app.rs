@@ -262,6 +262,11 @@ pub enum AiCmd {
         #[arg(long = "export-lock")]
         export_lock: bool,
     },
+    /// Enrich Hub skill library with bilingual summaries, AI tags, and semantic intent phrases.
+    Index {
+        /// Optional specific slugs to enrich; omit to enrich all skills missing metadata.
+        slugs: Vec<String>,
+    },
     /// AI-assisted inbox (待收拢) analysis: plan / merge / dedup / summarize / audit.
     Discover {
         #[command(subcommand)]
@@ -2107,6 +2112,20 @@ fn cmd_ai(ctx: &mut Ctx, action: AiCmd, json: bool) -> Result<ExitCode> {
             }
             Ok(ExitCode::SUCCESS)
         }
+        AiCmd::Index { slugs } => {
+            let filter = if slugs.is_empty() { None } else { Some(slugs.as_slice()) };
+            let metas = heron_service::ai::enrich_library_meta(ctx, filter, &cancel, None)?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&metas).unwrap());
+            } else {
+                println!("enriched/indexed {} skill(s)", metas.len());
+                for m in &metas {
+                    let summary = if !m.summary_zh.is_empty() { &m.summary_zh } else { &m.summary_en };
+                    println!("  {:<28} {}", m.slug, summary);
+                }
+            }
+            Ok(ExitCode::SUCCESS)
+        }
         AiCmd::Discover { action } => match action {
             AiDiscoverCmd::Plan { dry_run, apply } => {
                 let plan = heron_service::ai::discover_plan(ctx, &cancel, None)?;
@@ -2186,12 +2205,17 @@ fn cmd_ai(ctx: &mut Ctx, action: AiCmd, json: bool) -> Result<ExitCode> {
                         .map(|r| r.path)
                         .collect()
                 };
-                let mut results = Vec::new();
-                for p in targets {
-                    if let Ok(s) = heron_service::ai::discover_summarize(ctx, &p, &cancel, None) {
-                        results.push(s);
+                let results = if targets.len() <= 1 {
+                    let mut out = Vec::new();
+                    for p in targets {
+                        if let Ok(s) = heron_service::ai::discover_summarize(ctx, &p, &cancel, None) {
+                            out.push(s);
+                        }
                     }
-                }
+                    out
+                } else {
+                    heron_service::ai::discover_summarize_batch(ctx, &targets, &cancel, None)?
+                };
                 if json {
                     println!("{}", serde_json::to_string_pretty(&results).unwrap());
                 } else {

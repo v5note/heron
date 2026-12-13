@@ -6,7 +6,7 @@ use heron_core::Result;
 use serde::{Deserialize, Serialize};
 
 use crate::config::ModelTier;
-use crate::prompts::{SYSTEM_CONFLICT_DETECT, SYSTEM_SEMANTIC_SEARCH};
+use crate::prompts::{SYSTEM_CONFLICT_DETECT, SYSTEM_ENRICH_SKILLS, SYSTEM_SEMANTIC_SEARCH};
 use crate::provider::{AiProvider, CompletionRequest, ProgressSink};
 use crate::schema::complete_json;
 
@@ -16,6 +16,25 @@ pub struct SkillCatalogEntry {
     pub description: String,
     pub tags: Vec<String>,
     pub excerpt: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SkillEnrichment {
+    pub slug: String,
+    #[serde(default)]
+    pub summary_zh: String,
+    #[serde(default)]
+    pub summary_en: String,
+    #[serde(default)]
+    pub ai_tags: Vec<String>,
+    #[serde(default)]
+    pub intent_phrases: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct RawEnrichOutput {
+    #[serde(default)]
+    items: Vec<SkillEnrichment>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -49,6 +68,47 @@ struct RawSemanticOutput {
 struct RawConflictsOutput {
     #[serde(default)]
     conflicts: Vec<AiSkillConflict>,
+}
+
+/// Batch-enrich Hub library skills with bilingual summaries, tags, and intent phrases (design §3.5).
+pub fn plan_enrich_skills(
+    provider: &dyn AiProvider,
+    catalog: &[SkillCatalogEntry],
+    cancel: &AtomicBool,
+    sink: Option<&dyn ProgressSink>,
+) -> Result<Vec<SkillEnrichment>> {
+    if catalog.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut out = Vec::with_capacity(catalog.len());
+    for chunk in catalog.chunks(6) {
+        if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+            return Err(heron_core::ErrorCode::Cancelled.msg().into());
+        }
+        if let Some(s) = sink {
+            s.on_stage(
+                "enrich_skills",
+                Some(&format!("{}/{}", out.len() + chunk.len(), catalog.len())),
+            );
+        }
+        let chunk_json = serde_json::to_string(chunk).unwrap_or_else(|_| "[]".to_owned());
+        let req = CompletionRequest {
+            tier: ModelTier::Fast,
+            system_prompt: SYSTEM_ENRICH_SKILLS.to_owned(),
+            user_prompt: format!(
+                "Enrich these skills with bilingual summaries, tags, and intent phrases:\n{chunk_json}\n\nReturn JSON:\n{{\"items\":[{{\"slug\":\"...\",\"summary_zh\":\"...\",\"summary_en\":\"...\",\"ai_tags\":[\"...\"],\"intent_phrases\":[\"...\"]}}]}}"
+            ),
+            json_schema_hint: Some(
+                r#"{"items":[{"slug":"string","summary_zh":"string","summary_en":"string","ai_tags":["string"],"intent_phrases":["string"]}]}"#,
+            ),
+            max_tokens: 2048,
+            temperature: 0.1,
+            timeout_secs: 75,
+        };
+        let (raw, _): (RawEnrichOutput, String) = complete_json(provider, &req, cancel, sink)?;
+        out.extend(raw.items);
+    }
+    Ok(out)
 }
 
 pub fn plan_semantic_search(

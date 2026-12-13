@@ -1273,6 +1273,14 @@
     "disableOnAgent": "Disable {slug} on {agent}",
     "disabledOnAgentToast": "Disabled {slug} on {agent}",
     "recommendAddedTokens": "Estimated context cost: ~{n} tokens",
-    "apiKeySavedOs": "OS Credential Store ✓"
+    "apiKeySavedOs": "OS Credential Store ✓",
+    "enrichLibraryBtn": "✨ Enrich Summaries",
+    "enrichingLibrary": "Enriching summaries…",
+    "enrichLibraryDone": "Updated AI summaries & tags for {n} skill(s)",
+    "highRiskWarning": "High-risk patterns detected. Review the audit findings above before saving.",
+    "confirmHighRiskLabel": "I have reviewed the high-risk findings and confirm saving",
+    "slugConflictWarn": "Slug already exists in library",
+    "estimatedTokens": "~{n} tokens",
+    "discoverRecommendedClients": "Recommended clients"
   }
 }

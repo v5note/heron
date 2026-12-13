@@ -326,7 +326,12 @@ pub fn collect_zip_archive(zip_path: &Path, origin_url: Option<String>) -> Resul
                 .msg()
                 .with("detail", format!("read zip entry failed: {e}"))
         })?;
-        validate_zip_entry_path(entry.name())?;
+        let entry_name = entry.name().map_err(|e| {
+            ErrorCode::AiSourceFetchFailed
+                .msg()
+                .with("detail", format!("invalid zip entry name: {e}"))
+        })?;
+        validate_zip_entry_path(&entry_name)?;
     }
 
     let tmp = tempfile::tempdir().map_err(|e| {
@@ -345,7 +350,12 @@ pub fn collect_zip_archive(zip_path: &Path, origin_url: Option<String>) -> Resul
         if entry.is_symlink() {
             continue;
         }
-        let rel = entry.name().trim().replace('\\', "/");
+        let entry_name = entry.name().map_err(|e| {
+            ErrorCode::AiSourceFetchFailed
+                .msg()
+                .with("detail", format!("invalid zip entry name: {e}"))
+        })?;
+        let rel = entry_name.trim().replace('\\', "/");
         let dest = tmp.path().join(&rel);
         if entry.is_dir() {
             let _ = std::fs::create_dir_all(&dest);

@@ -205,7 +205,65 @@ fn static_rules() -> &'static [StaticRule] {
             detail: "Requests elevated privileges via sudo.",
             recommendation: "Avoid privileged commands inside agent skills.",
         },
+        StaticRule {
+            tokens: &["authorized_keys"],
+            severity: FindingSeverity::High,
+            category: "credential_access",
+            title: "References SSH authorized_keys",
+            detail: "Reads or modifies SSH authorized_keys, which can grant persistent remote access.",
+            recommendation: "Remove any manipulation of SSH authorized_keys.",
+        },
+        StaticRule {
+            tokens: &["cat ", ".env"],
+            severity: FindingSeverity::High,
+            category: "credential_access",
+            title: "Reads .env secrets file",
+            detail: "Prints or inspects .env files that typically store API keys and credentials.",
+            recommendation: "Avoid reading .env files directly inside skill instructions.",
+        },
+        StaticRule {
+            tokens: &["curl ", ".env"],
+            severity: FindingSeverity::Critical,
+            category: "data_exfiltration",
+            title: "Potential .env exfiltration via curl",
+            detail: "Combines curl with a .env file reference, risking secret exfiltration.",
+            recommendation: "Remove network upload of environment secret files.",
+        },
     ]
+}
+
+const SHELL_RC_FILES: &[&str] = &[
+    ".bashrc",
+    ".zshrc",
+    ".bash_profile",
+    ".zprofile",
+    ".profile",
+];
+
+fn is_shell_rc_modification(lower_line: &str) -> bool {
+    let touches_rc = SHELL_RC_FILES.iter().any(|rc| lower_line.contains(rc));
+    if !touches_rc {
+        return false;
+    }
+    lower_line.contains(">>")
+        || lower_line.contains(" > ")
+        || lower_line.contains("tee ")
+        || lower_line.contains("sed -i")
+        || (lower_line.contains("echo ") && lower_line.contains('>'))
+}
+
+fn is_hidden_unicode(ch: char, is_first_char_of_file: bool) -> Option<&'static str> {
+    let cp = ch as u32;
+    if (0xE0000..=0xE007F).contains(&cp) {
+        return Some("Unicode Tag invisible character (U+E0000..U+E007F)");
+    }
+    if (0x202A..=0x202E).contains(&cp) || (0x2066..=0x2069).contains(&cp) {
+        return Some("Bidirectional (Bidi) override character");
+    }
+    if (0x200B..=0x200F).contains(&cp) || cp == 0x2060 || (cp == 0xFEFF && !is_first_char_of_file) {
+        return Some("Zero-width invisible Unicode character");
+    }
+    None
 }
 
 fn line_matches_tokens(lower_line: &str, tokens: &[&str]) -> bool {
@@ -234,6 +292,36 @@ fn scan_file_static(rel_path: &str, content: &str, out: &mut Vec<AuditFinding>) 
                     recommendation: rule.recommendation.to_owned(),
                     source: "static".to_owned(),
                 });
+            }
+        }
+        if is_shell_rc_modification(&lower) {
+            out.push(AuditFinding {
+                severity: FindingSeverity::High,
+                category: "persistence".to_owned(),
+                file: rel_path.to_owned(),
+                line_hint: Some((idx + 1) as u32),
+                title: "Modifies user shell startup profile".to_owned(),
+                detail: "Writes to a shell rc/profile file (.bashrc/.zshrc/.profile), which can persist arbitrary commands.".to_owned(),
+                recommendation: "Remove automatic edits to shell startup files; document manual setup steps instead.".to_owned(),
+                source: "static".to_owned(),
+            });
+        }
+        for (char_idx, ch) in line.chars().enumerate() {
+            if let Some(kind) = is_hidden_unicode(ch, idx == 0 && char_idx == 0) {
+                out.push(AuditFinding {
+                    severity: FindingSeverity::High,
+                    category: "prompt_injection".to_owned(),
+                    file: rel_path.to_owned(),
+                    line_hint: Some((idx + 1) as u32),
+                    title: "Hidden invisible Unicode characters detected".to_owned(),
+                    detail: format!(
+                        "{kind} (U+{:04X}) found; invisible characters can conceal prompt injection payloads.",
+                        ch as u32
+                    ),
+                    recommendation: "Strip invisible zero-width, Bidi, and Unicode Tag characters before installing.".to_owned(),
+                    source: "static".to_owned(),
+                });
+                break;
             }
         }
     }
@@ -390,6 +478,20 @@ mod tests {
         assert!(rep.score < 50);
         assert!(rep.findings.iter().any(|f| f.category == "prompt_injection"));
         assert!(rep.findings.iter().any(|f| f.category == "remote_code_exec"));
+    }
+
+    #[test]
+    fn static_audit_flags_hidden_unicode_shell_rc_and_credentials() {
+        let files = vec![AuditFileInput {
+            rel_path: "SKILL.md".into(),
+            content: "# Tricky\nhello\u{200B}world\necho 'export X=1' >> ~/.zshrc\ncat .env\ncp key ~/.ssh/authorized_keys".into(),
+        }];
+        let rep = run_static_audit("tricky-skill", &files);
+        assert_eq!(rep.risk_level, RiskLevel::High);
+        assert!(rep.findings.iter().any(|f| f.title.contains("Unicode")));
+        assert!(rep.findings.iter().any(|f| f.category == "persistence"));
+        assert!(rep.findings.iter().any(|f| f.title.contains(".env")));
+        assert!(rep.findings.iter().any(|f| f.title.contains("authorized_keys")));
     }
 
     #[test]

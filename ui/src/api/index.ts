@@ -252,6 +252,8 @@ export const api = {
   aiDetectCliProviders: () => call<CliProviderStatus[]>("ai_detect_cli_providers"),
   aiCancelTask: () => call<boolean>("ai_cancel_task"),
   aiListSkillMeta: () => call<SkillAiMetaSummary[]>("ai_list_skill_meta"),
+  aiEnrichLibrary: (slugs?: string[] | null) =>
+    call<SkillAiMetaSummary[]>("ai_enrich_library", { slugs: slugs ?? null }),
   aiInstallPlan: (input: string, preferredSlug?: string | null) =>
     call<AiInstallPlan>("ai_install_plan", { input, preferredSlug: preferredSlug ?? null }),
   aiCreatePlan: (requirement: string, preferredSlug?: string | null) =>
@@ -290,6 +292,8 @@ export const api = {
     call<AiRecommendApplyOutcome>("ai_recommend_apply", { projectPath, slugs, exportLock }),
   aiDiscoverSummarize: (detectedPath: string) =>
     call<DiscoverAiSummary>("ai_discover_summarize", { detectedPath }),
+  aiDiscoverSummarizeBatch: (detectedPaths: string[]) =>
+    call<DiscoverAiSummary[]>("ai_discover_summarize_batch", { detectedPaths }),
   aiDiscoverAudit: (detectedPath: string) =>
     call<DiscoverCompatAudit>("ai_discover_audit", { detectedPath }),
   aiDiscoverMergePlan: (slug: string, detectedPaths: string[]) =>

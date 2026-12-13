@@ -230,7 +230,7 @@ impl AiProvider for CliAgentProvider {
                 return Err(ErrorCode::AiTimeout
                     .msg()
                     .with("provider", self.id())
-                    .with("timeout_secs", req.timeout_secs)
+                    .with("timeout_secs", req.timeout_secs.to_string())
                     .into());
             }
             match child.try_wait() {

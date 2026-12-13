@@ -11,14 +11,15 @@ use heron_ai::{
     build_provider, build_provider_for_probe, compute_content_hash, detect_cli_providers,
     plan_adapt_for_client, plan_conflict_merge, plan_create_skill, plan_create_skill_from_project,
     plan_detect_conflicts, plan_discover_action_plan, plan_discover_audit, plan_discover_dedup,
-    plan_discover_merge, plan_discover_summarize, plan_optimize_skill,
-    plan_project_recommendations, plan_semantic_search, plan_universal_install, resolve_api_key,
-    run_audit_with_provider, store_api_key, validate_generated_rel_path, AiAdaptOutput, AiConfig,
-    AiInstallPlan, AiMergeSuggestion, AiOptimizePlan, AiProjectRecommendReport, AiProvider,
-    AiProviderKind, AiSemanticHit, AiSkillConflict, AuditFileInput, AuditReport, CliProviderStatus,
-    DiscoverActionPlan, DiscoverAiSummary, DiscoverCompatAudit, DiscoverDedupReport,
-    DiscoverMergePlan, DiscoveredSkillSnapshot, OptimizeMode, ProgressSink, ProviderHealth,
-    RiskLevel, SkillCatalogEntry, StagedPatch, AUDIT_RULES_VERSION,
+    plan_discover_merge, plan_discover_summarize, plan_discover_summarize_batch,
+    plan_enrich_skills, plan_optimize_skill, plan_project_recommendations, plan_semantic_search,
+    plan_universal_install, resolve_api_key, run_audit_with_provider, store_api_key,
+    validate_generated_rel_path, AiAdaptOutput, AiConfig, AiInstallPlan, AiMergeSuggestion,
+    AiOptimizePlan, AiProjectRecommendReport, AiProvider, AiProviderKind, AiSemanticHit,
+    AiSkillConflict, AuditFileInput, AuditReport, CliProviderStatus, DiscoverActionPlan,
+    DiscoverAiSummary, DiscoverCompatAudit, DiscoverDedupReport, DiscoverMergePlan,
+    DiscoveredSkillSnapshot, OptimizeMode, ProgressSink, ProviderHealth, RiskLevel,
+    SkillCatalogEntry, StagedPatch, AUDIT_RULES_VERSION,
 };
 use heron_core::{ErrorCode, ProjectionMode, Slug, SlugPolicy};
 use heron_projection::estimate_body_tokens;
@@ -329,6 +330,88 @@ pub fn install_apply_with_targets(
         return Err(ErrorCode::SlugConflict.msg().with("slug", slug).into());
     }
 
+    // P0.1: Standard Git SKILL.md repo shortcut — delegate to native `crate::install::install`
+    // so the skill keeps full upstream Git tracking (`heron upgrade` / `heron diff` / rollback).
+    if !plan.converted_by_ai {
+        if let Some(url) = plan.origin_url.as_deref().map(str::trim).filter(|u| !u.is_empty()) {
+            let native_req = crate::install::InstallRequest {
+                input: url.to_owned(),
+                ref_override: None,
+                subpath_override: None,
+                as_slug: Some(slug.clone()),
+            };
+            if let Ok(report) = crate::install::install(ctx, &native_req) {
+                let skill_dir = ctx.skill_dir_of(&report.slug);
+                let skill_md_text =
+                    std::fs::read_to_string(skill_dir.join("SKILL.md")).unwrap_or_default();
+                let body_tokens = estimate_body_tokens(&skill_md_text);
+                let content_hash = plan.audit_preview.content_hash.clone();
+                let findings_json = serde_json::to_string(&plan.audit_preview.findings)
+                    .unwrap_or_else(|_| "[]".to_owned());
+                let model_label = plan
+                    .audit_preview
+                    .model_used
+                    .clone()
+                    .unwrap_or_else(|| "static".to_owned());
+
+                let _ = ctx.db.write(|tx| {
+                    ai_repo::upsert_skill_meta(
+                        tx.conn(),
+                        &AiSkillMetaRow {
+                            slug: report.slug.clone(),
+                            content_hash: content_hash.clone(),
+                            summary_zh: plan.summary.clone(),
+                            summary_en: plan.summary.clone(),
+                            ai_tags: vec![],
+                            intent_phrases: vec![],
+                            body_tokens,
+                            origin_format: Some(plan.origin_format.clone()),
+                            origin_url: plan.origin_url.clone(),
+                            converted_by_ai: false,
+                            updated_at: String::new(),
+                        },
+                    )?;
+                    ai_repo::upsert_audit_cache(
+                        tx.conn(),
+                        &AiAuditCacheRow {
+                            content_hash,
+                            rules_version: plan.audit_preview.rules_version.clone(),
+                            provider_model: model_label,
+                            risk_level: plan.audit_preview.risk_level.as_str().to_owned(),
+                            findings_json,
+                            summary: plan.audit_preview.summary.clone(),
+                            audited_at: String::new(),
+                        },
+                    )?;
+                    Ok(())
+                });
+
+                let mut projected_targets = Vec::new();
+                for target_id in target_ids {
+                    let req = crate::project::ProjectRequest {
+                        slug: report.slug.clone(),
+                        target_id: target_id.clone(),
+                        mode: None,
+                        link_name: None,
+                    };
+                    if let Ok((p_plan, p_req)) = crate::project::plan(ctx, &req) {
+                        if crate::project::apply(ctx, &req, &p_plan, &p_req).is_ok() {
+                            projected_targets.push(target_id.clone());
+                        }
+                    }
+                }
+
+                return Ok(AiInstallApplyOutcome {
+                    slug: report.slug,
+                    path: report.path,
+                    files_written: plan.files.len().max(1),
+                    body_tokens,
+                    projected_targets,
+                });
+            }
+        }
+    }
+
     // Validate all generated paths before writing anything.
     let mut validated: Vec<(String, &str)> = Vec::with_capacity(plan.files.len());
     for f in &plan.files {
@@ -388,6 +471,13 @@ pub fn install_apply_with_targets(
         .unwrap_or("");
     let body_tokens = estimate_body_tokens(skill_md_content);
     let content_hash = plan.audit_preview.content_hash.clone();
+    let findings_json =
+        serde_json::to_string(&plan.audit_preview.findings).unwrap_or_else(|_| "[]".to_owned());
+    let audit_model_label = plan
+        .audit_preview
+        .model_used
+        .clone()
+        .unwrap_or_else(|| "static".to_owned());
 
     ctx.db.write(|tx| {
         skill::insert(
@@ -409,7 +499,7 @@ pub fn install_apply_with_targets(
             tx.conn(),
             &AiSkillMetaRow {
                 slug: slug.clone(),
-                content_hash,
+                content_hash: content_hash.clone(),
                 summary_zh: plan.summary.clone(),
                 summary_en: plan.summary.clone(),
                 ai_tags: vec!["ai-converted".to_owned()],
@@ -419,6 +509,18 @@ pub fn install_apply_with_targets(
                 origin_url: plan.origin_url.clone(),
                 converted_by_ai: plan.converted_by_ai,
                 updated_at: String::new(),
+            },
+        )?;
+        ai_repo::upsert_audit_cache(
+            tx.conn(),
+            &AiAuditCacheRow {
+                content_hash,
+                rules_version: plan.audit_preview.rules_version.clone(),
+                provider_model: audit_model_label,
+                risk_level: plan.audit_preview.risk_level.as_str().to_owned(),
+                findings_json,
+                summary: plan.audit_preview.summary.clone(),
+                audited_at: String::new(),
             },
         )?;
         event::record(
@@ -1374,6 +1476,81 @@ pub fn discover_summarize(
     Ok(out)
 }
 
+/// Batch-summarize discovered skills in chunks of 6 (design §3.7.1), reusing `ai_discover_cache`
+/// for already-summarized content hashes and persisting newly generated summaries.
+pub fn discover_summarize_batch(
+    ctx: &mut Ctx,
+    detected_paths: &[String],
+    cancel: &AtomicBool,
+    sink: Option<&dyn ProgressSink>,
+) -> Result<Vec<DiscoverAiSummary>> {
+    let mut snaps = Vec::with_capacity(detected_paths.len());
+    for p in detected_paths {
+        if let Ok(snap) = load_discovered_snapshot(ctx, p) {
+            snaps.push(snap);
+        }
+    }
+    let mut cached_map: std::collections::HashMap<String, DiscoverAiSummary> = Default::default();
+    let mut uncached: Vec<(DiscoveredSkillSnapshot, String)> = Vec::new();
+
+    for snap in &snaps {
+        let hash = blake3::hash(snap.content.as_bytes()).to_hex().to_string();
+        if let Ok(Some(row)) = ai_repo::get_discover_cache(
+            ctx.db.conn(),
+            &hash,
+            "summary",
+            DISCOVER_PROMPT_VERSION,
+        ) {
+            if let Ok(parsed) = serde_json::from_str::<DiscoverAiSummary>(&row.payload_json) {
+                cached_map.insert(snap.detected_id.clone(), parsed);
+                continue;
+            }
+        }
+        uncached.push((snap.clone(), hash));
+    }
+
+    if !uncached.is_empty() {
+        let cfg = get_config(ctx)?;
+        let provider = build_provider(&cfg)?;
+        let to_run: Vec<DiscoveredSkillSnapshot> =
+            uncached.iter().map(|(s, _)| s.clone()).collect();
+        let hash_by_id: std::collections::HashMap<String, String> = uncached
+            .into_iter()
+            .map(|(s, h)| (s.detected_id, h))
+            .collect();
+        let fresh = plan_discover_summarize_batch(provider.as_ref(), &to_run, cancel, sink)?;
+        for item in fresh {
+            if let (Some(hash), Ok(payload)) = (
+                hash_by_id.get(&item.detected_id),
+                serde_json::to_string(&item),
+            ) {
+                let _ = ctx.db.write(|tx| {
+                    ai_repo::upsert_discover_cache(
+                        tx.conn(),
+                        &AiDiscoverCacheRow {
+                            content_hash: hash.clone(),
+                            task_kind: "summary".to_owned(),
+                            prompt_version: DISCOVER_PROMPT_VERSION.to_owned(),
+                            provider_model: item.model_used.clone(),
+                            payload_json: payload,
+                            created_at: String::new(),
+                        },
+                    )
+                });
+            }
+            cached_map.insert(item.detected_id.clone(), item);
+        }
+    }
+
+    let mut ordered = Vec::with_capacity(snaps.len());
+    for snap in snaps {
+        if let Some(summary) = cached_map.remove(&snap.detected_id) {
+            ordered.push(summary);
+        }
+    }
+    Ok(ordered)
+}
+
 pub fn discover_audit(
     ctx: &mut Ctx,
     detected_path: &str,
@@ -1853,6 +2030,112 @@ pub fn list_skill_ai_meta(ctx: &Ctx) -> Result<Vec<SkillAiMetaSummary>> {
     Ok(out)
 }
 
+/// Batch-enrich Hub library `ai_skill_meta` (`summary_zh`, `summary_en`, `ai_tags`,
+/// `intent_phrases`, `body_tokens`) for skills missing or out-of-date metadata (design §3.5).
+pub fn enrich_library_meta(
+    ctx: &mut Ctx,
+    slugs: Option<&[String]>,
+    cancel: &AtomicBool,
+    sink: Option<&dyn ProgressSink>,
+) -> Result<Vec<SkillAiMetaSummary>> {
+    let all_skills = skill::list(ctx.db.conn(), false)?;
+    let existing_metas: std::collections::HashMap<String, AiSkillMetaRow> =
+        ai_repo::list_skill_meta(ctx.db.conn())?
+            .into_iter()
+            .map(|m| (m.slug.clone(), m))
+            .collect();
+
+    let mut to_enrich: Vec<(SkillCatalogEntry, String, u32)> = Vec::new();
+    for row in all_skills {
+        if let Some(filter) = slugs {
+            if !filter.is_empty() && !filter.iter().any(|s| s == &row.slug) {
+                continue;
+            }
+        }
+        let md_path = ctx.skill_dir_of(&row.slug).join("SKILL.md");
+        let content = std::fs::read_to_string(&md_path).unwrap_or_default();
+        let content_hash = blake3::hash(content.as_bytes()).to_hex().to_string();
+        let body_tokens = estimate_body_tokens(&content);
+
+        let needs_enrich = match existing_metas.get(&row.slug) {
+            Some(m) => {
+                slugs.is_some_and(|f| !f.is_empty())
+                    || m.content_hash != content_hash
+                    || (m.summary_zh.trim().is_empty() && m.summary_en.trim().is_empty())
+                    || m.ai_tags.is_empty()
+            }
+            None => true,
+        };
+        if needs_enrich {
+            to_enrich.push((
+                SkillCatalogEntry {
+                    slug: row.slug,
+                    description: row.description,
+                    tags: row.tags,
+                    excerpt: content.chars().take(1_200).collect(),
+                },
+                content_hash,
+                body_tokens,
+            ));
+        }
+    }
+
+    if !to_enrich.is_empty() {
+        let cfg = get_config(ctx)?;
+        let provider = build_provider(&cfg)?;
+        let catalog: Vec<SkillCatalogEntry> = to_enrich.iter().map(|(e, _, _)| e.clone()).collect();
+        let stats: std::collections::HashMap<String, (String, u32)> = to_enrich
+            .into_iter()
+            .map(|(e, h, t)| (e.slug, (h, t)))
+            .collect();
+        let enriched = plan_enrich_skills(provider.as_ref(), &catalog, cancel, sink)?;
+        ctx.db.write(|tx| {
+            for item in enriched {
+                let (content_hash, body_tokens) = stats
+                    .get(&item.slug)
+                    .cloned()
+                    .unwrap_or_else(|| (String::new(), 0));
+                let existing = ai_repo::get_skill_meta(tx.conn(), &item.slug)?;
+                let mut meta = existing.unwrap_or(AiSkillMetaRow {
+                    slug: item.slug.clone(),
+                    content_hash: content_hash.clone(),
+                    summary_zh: String::new(),
+                    summary_en: String::new(),
+                    ai_tags: vec![],
+                    intent_phrases: vec![],
+                    body_tokens,
+                    origin_format: None,
+                    origin_url: None,
+                    converted_by_ai: false,
+                    updated_at: String::new(),
+                });
+                if !content_hash.is_empty() {
+                    meta.content_hash = content_hash;
+                }
+                if body_tokens > 0 {
+                    meta.body_tokens = body_tokens;
+                }
+                if !item.summary_zh.trim().is_empty() {
+                    meta.summary_zh = item.summary_zh.trim().to_owned();
+                }
+                if !item.summary_en.trim().is_empty() {
+                    meta.summary_en = item.summary_en.trim().to_owned();
+                }
+                if !item.ai_tags.is_empty() {
+                    meta.ai_tags = item.ai_tags;
+                }
+                if !item.intent_phrases.is_empty() {
+                    meta.intent_phrases = item.intent_phrases;
+                }
+                ai_repo::upsert_skill_meta(tx.conn(), &meta)?;
+            }
+            Ok(())
+        })?;
+    }
+
+    list_skill_ai_meta(ctx)
+}
+
 /// Pass through any cached Discover AI summary/tags into `ai_skill_meta` when a discovered
 /// skill is adopted into the Hub, avoiding redundant LLM calls (design §3.7).
 pub(crate) fn pass_through_discover_summary(
@@ -1876,6 +2159,16 @@ pub(crate) fn pass_through_discover_summary(
         return;
     };
     let body_tokens = estimate_body_tokens(skill_md_content);
+    let zh = if !parsed.summary_zh.trim().is_empty() {
+        parsed.summary_zh.clone()
+    } else {
+        parsed.summary.clone()
+    };
+    let en = if !parsed.summary_en.trim().is_empty() {
+        parsed.summary_en.clone()
+    } else {
+        parsed.summary.clone()
+    };
     let _ = ctx.db.write(|tx| {
         let existing = ai_repo::get_skill_meta(tx.conn(), slug)?;
         let mut meta = existing.unwrap_or(AiSkillMetaRow {
@@ -1894,10 +2187,10 @@ pub(crate) fn pass_through_discover_summary(
         meta.content_hash = content_hash;
         meta.body_tokens = body_tokens;
         if meta.summary_zh.is_empty() {
-            meta.summary_zh = parsed.summary.clone();
+            meta.summary_zh = zh;
         }
         if meta.summary_en.is_empty() {
-            meta.summary_en = parsed.summary.clone();
+            meta.summary_en = en;
         }
         for tag in parsed.tags {
             if !meta.ai_tags.iter().any(|t| t == &tag) {
@@ -2227,7 +2520,10 @@ mod tests {
             detected_id: src_dir.to_string_lossy().to_string(),
             slug: "my-skill".into(),
             summary: "Cached Chinese summary".into(),
+            summary_zh: "Cached Chinese summary".into(),
+            summary_en: "Cached English summary".into(),
             tags: vec!["workflow".into()],
+            recommended_clients: vec!["claude".into()],
             adopt_recommendation: "replace".into(),
             model_used: "mock".into(),
         };

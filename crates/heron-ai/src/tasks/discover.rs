@@ -31,7 +31,13 @@ pub struct DiscoverAiSummary {
     pub detected_id: String,
     pub slug: String,
     pub summary: String,
+    #[serde(default)]
+    pub summary_zh: String,
+    #[serde(default)]
+    pub summary_en: String,
     pub tags: Vec<String>,
+    #[serde(default)]
+    pub recommended_clients: Vec<String>,
     pub adopt_recommendation: String,
     pub model_used: String,
 }
@@ -123,9 +129,38 @@ struct RawSummary {
     #[serde(default)]
     summary: String,
     #[serde(default)]
+    summary_zh: String,
+    #[serde(default)]
+    summary_en: String,
+    #[serde(default)]
     tags: Vec<String>,
+    #[serde(default)]
+    recommended_clients: Vec<String>,
     #[serde(default = "default_adopt_rec")]
     adopt_recommendation: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct RawBatchSummaryItem {
+    detected_id: String,
+    #[serde(default)]
+    summary: String,
+    #[serde(default)]
+    summary_zh: String,
+    #[serde(default)]
+    summary_en: String,
+    #[serde(default)]
+    tags: Vec<String>,
+    #[serde(default)]
+    recommended_clients: Vec<String>,
+    #[serde(default = "default_adopt_rec")]
+    adopt_recommendation: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct RawBatchSummaryOutput {
+    #[serde(default)]
+    items: Vec<RawBatchSummaryItem>,
 }
 
 fn default_adopt_rec() -> String {
@@ -184,28 +219,222 @@ pub fn plan_discover_summarize(
         tier: ModelTier::Fast,
         system_prompt: SYSTEM_DISCOVER_SUMMARIZE.to_owned(),
         user_prompt: format!(
-            "Skill slug: {}\nClient: {}\nContent:\n{}\n\nReturn JSON: {{\"summary\":\"...\",\"tags\":[\"...\"],\"adopt_recommendation\":\"adopt|review|skip\"}}",
+            "Skill slug: {}\nClient: {}\nContent:\n{}\n\nReturn JSON: {{\"summary\":\"...\",\"summary_zh\":\"...\",\"summary_en\":\"...\",\"tags\":[\"...\"],\"recommended_clients\":[\"claude\",\"cursor\",\"codex\"],\"adopt_recommendation\":\"adopt|review|skip\"}}",
             item.slug,
             item.client_id,
             redact_secrets(&item.content.chars().take(12_000).collect::<String>())
         ),
         json_schema_hint: Some(
-            r#"{"summary":"string","tags":["string"],"adopt_recommendation":"adopt|review|skip"}"#,
+            r#"{"summary":"string","summary_zh":"string","summary_en":"string","tags":["string"],"recommended_clients":["claude","cursor"],"adopt_recommendation":"adopt|review|skip"}"#,
         ),
-        max_tokens: 600,
+        max_tokens: 700,
         temperature: 0.1,
         timeout_secs: 45,
     };
 
     let (raw, model_used): (RawSummary, String) = complete_json(provider, &req, cancel, sink)?;
+    let summary_zh = if !raw.summary_zh.trim().is_empty() {
+        raw.summary_zh.trim().to_owned()
+    } else {
+        raw.summary.trim().to_owned()
+    };
+    let summary_en = if !raw.summary_en.trim().is_empty() {
+        raw.summary_en.trim().to_owned()
+    } else {
+        raw.summary.trim().to_owned()
+    };
+    let summary = if !raw.summary.trim().is_empty() {
+        raw.summary.trim().to_owned()
+    } else if !summary_zh.is_empty() {
+        summary_zh.clone()
+    } else {
+        summary_en.clone()
+    };
     Ok(DiscoverAiSummary {
         detected_id: item.detected_id.clone(),
         slug: item.slug.clone(),
-        summary: raw.summary.trim().to_owned(),
+        summary,
+        summary_zh,
+        summary_en,
         tags: raw.tags,
+        recommended_clients: raw.recommended_clients,
         adopt_recommendation: raw.adopt_recommendation,
         model_used,
     })
+}
+
+/// Batch summarize discovered skills in chunks of 6 with 1.5 KB redacted excerpts (design §3.7.1).
+pub fn plan_discover_summarize_batch(
+    provider: &dyn AiProvider,
+    items: &[DiscoveredSkillSnapshot],
+    cancel: &AtomicBool,
+    sink: Option<&dyn ProgressSink>,
+) -> Result<Vec<DiscoverAiSummary>> {
+    if items.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut results = Vec::with_capacity(items.len());
+    for chunk in items.chunks(6) {
+        if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+            return Err(heron_core::ErrorCode::Cancelled.msg().into());
+        }
+        if let Some(s) = sink {
+            s.on_stage(
+                "discover_summarize_batch",
+                Some(&format!("{}/{}", results.len() + chunk.len(), items.len())),
+            );
+        }
+        let payload: Vec<serde_json::Value> = chunk
+            .iter()
+            .map(|d| {
+                let excerpt: String = redact_secrets(&d.content).chars().take(1_500).collect();
+                serde_json::json!({
+                    "detected_id": d.detected_id,
+                    "slug": d.slug,
+                    "client_id": d.client_id,
+                    "excerpt": excerpt,
+                })
+            })
+            .collect();
+        let batch_json = serde_json::to_string(&payload).unwrap_or_else(|_| "[]".to_owned());
+        let req = CompletionRequest {
+            tier: ModelTier::Fast,
+            system_prompt: SYSTEM_DISCOVER_SUMMARIZE.to_owned(),
+            user_prompt: format!(
+                "Summarize each discovered skill below (generate both concise Chinese `summary_zh` and English `summary_en`, 2-4 `tags`, `recommended_clients` from [claude, cursor, codex, windsurf, cline, trae], and `adopt_recommendation` adopt|review|skip).\n\nSkills:\n{batch_json}\n\nReturn JSON: {{\"items\":[{{\"detected_id\":\"...\",\"summary_zh\":\"...\",\"summary_en\":\"...\",\"tags\":[\"...\"],\"recommended_clients\":[\"claude\",\"cursor\"],\"adopt_recommendation\":\"adopt|review|skip\"}}]}}"
+            ),
+            json_schema_hint: Some(
+                r#"{"items":[{"detected_id":"string","summary_zh":"string","summary_en":"string","tags":["string"],"recommended_clients":["claude"],"adopt_recommendation":"adopt|review|skip"}]}"#,
+            ),
+            max_tokens: 2400,
+            temperature: 0.1,
+            timeout_secs: 75,
+        };
+        let (raw, model_used): (RawBatchSummaryOutput, String) =
+            complete_json(provider, &req, cancel, sink)?;
+        let by_id: std::collections::HashMap<String, RawBatchSummaryItem> = raw
+            .items
+            .into_iter()
+            .map(|it| (it.detected_id.clone(), it))
+            .collect();
+        for snap in chunk {
+            if let Some(it) = by_id.get(&snap.detected_id) {
+                let summary_zh = if !it.summary_zh.trim().is_empty() {
+                    it.summary_zh.trim().to_owned()
+                } else {
+                    it.summary.trim().to_owned()
+                };
+                let summary_en = if !it.summary_en.trim().is_empty() {
+                    it.summary_en.trim().to_owned()
+                } else {
+                    it.summary.trim().to_owned()
+                };
+                let summary = if !it.summary.trim().is_empty() {
+                    it.summary.trim().to_owned()
+                } else if !summary_zh.is_empty() {
+                    summary_zh.clone()
+                } else {
+                    summary_en.clone()
+                };
+                results.push(DiscoverAiSummary {
+                    detected_id: snap.detected_id.clone(),
+                    slug: snap.slug.clone(),
+                    summary,
+                    summary_zh,
+                    summary_en,
+                    tags: it.tags.clone(),
+                    recommended_clients: it.recommended_clients.clone(),
+                    adopt_recommendation: it.adopt_recommendation.clone(),
+                    model_used: model_used.clone(),
+                });
+            }
+        }
+    }
+    Ok(results)
+}
+
+/// Zero-token deterministic pre-scan for discovered skills (design §3.7.2):
+/// flags hardcoded client-specific paths, missing/invalid YAML frontmatter, and High/Critical
+/// static security findings before invoking the LLM.
+pub fn run_discover_static_prescan(item: &DiscoveredSkillSnapshot) -> Vec<DiscoverCompatIssue> {
+    let mut issues = Vec::new();
+    let lower = item.content.to_ascii_lowercase();
+
+    const CLIENT_PATHS: &[(&str, &str)] = &[
+        ("~/.claude/", "Claude Code"),
+        ("~/.cursor/", "Cursor"),
+        ("~/.codex/", "Codex"),
+        ("~/.windsurf/", "Windsurf"),
+        ("~/.cline/", "Cline"),
+        (".claude/skills", "Claude Code"),
+        (".cursor/rules", "Cursor"),
+    ];
+    let mut matched_paths = Vec::new();
+    for (pat, client_name) in CLIENT_PATHS {
+        if lower.contains(pat) {
+            matched_paths.push(format!("{pat} ({client_name})"));
+        }
+    }
+    if !matched_paths.is_empty() {
+        issues.push(DiscoverCompatIssue {
+            severity: "medium".to_owned(),
+            kind: "hardcoded_client_path".to_owned(),
+            detail: format!("Hardcoded client path(s): {}", matched_paths.join(", ")),
+            suggestion: "Replace client-specific paths with relative paths or client-agnostic wording so this skill works across all Agents.".to_owned(),
+        });
+    }
+
+    // Check YAML frontmatter (`--- ... ---` with `name:` and `description:`)
+    let trimmed = item.content.trim_start();
+    let frontmatter_ok = if let Some(rest) = trimmed.strip_prefix("---") {
+        if let Some(end_idx) = rest.find("\n---") {
+            let fm = &rest[..end_idx];
+            let has_name = fm.lines().any(|l| l.trim_start().starts_with("name:"));
+            let has_desc = fm.lines().any(|l| l.trim_start().starts_with("description:"));
+            has_name && has_desc
+        } else {
+            false
+        }
+    } else {
+        false
+    };
+    if !frontmatter_ok {
+        issues.push(DiscoverCompatIssue {
+            severity: "medium".to_owned(),
+            kind: "missing_frontmatter".to_owned(),
+            detail: "Missing or incomplete YAML frontmatter (requires `name` and `description`).".to_owned(),
+            suggestion: "Add standard YAML frontmatter (`name` and `description`) at the top of SKILL.md.".to_owned(),
+        });
+    }
+
+    // Surface High/Critical findings from Layer 1 static security audit
+    let static_rep = crate::tasks::audit::run_static_audit(
+        &item.slug,
+        &[crate::tasks::audit::AuditFileInput {
+            rel_path: "SKILL.md".to_owned(),
+            content: item.content.clone(),
+        }],
+    );
+    for f in static_rep.findings {
+        if matches!(
+            f.severity,
+            crate::tasks::audit::FindingSeverity::High
+                | crate::tasks::audit::FindingSeverity::Critical
+        ) {
+            let sev = match f.severity {
+                crate::tasks::audit::FindingSeverity::Critical => "critical",
+                _ => "high",
+            };
+            issues.push(DiscoverCompatIssue {
+                severity: sev.to_owned(),
+                kind: format!("security:{}", f.category),
+                detail: format!("{}: {}", f.title, f.detail),
+                suggestion: f.recommendation,
+            });
+        }
+    }
+
+    issues
 }
 
 pub fn plan_discover_audit(
@@ -217,13 +446,15 @@ pub fn plan_discover_audit(
     if let Some(s) = sink {
         s.on_stage("discover_audit", Some(&item.slug));
     }
+    let static_issues = run_discover_static_prescan(item);
     let req = CompletionRequest {
         tier: ModelTier::Fast,
         system_prompt: SYSTEM_DISCOVER_AUDIT.to_owned(),
         user_prompt: format!(
-            "Skill slug: {}\nClient: {}\nContent:\n{}\n\nReturn JSON: {{\"compatible\":true,\"issues\":[{{\"severity\":\"low|medium|high\",\"kind\":\"...\",\"detail\":\"...\",\"suggestion\":\"...\"}}],\"patched_content\":null,\"patch_note\":\"...\"}}",
+            "Skill slug: {}\nClient: {}\nStatic pre-scan issues already detected: {}\nContent:\n{}\n\nReturn JSON: {{\"compatible\":true,\"issues\":[{{\"severity\":\"low|medium|high\",\"kind\":\"...\",\"detail\":\"...\",\"suggestion\":\"...\"}}],\"patched_content\":null,\"patch_note\":\"...\"}}",
             item.slug,
             item.client_id,
+            static_issues.len(),
             redact_secrets(&item.content.chars().take(16_000).collect::<String>())
         ),
         json_schema_hint: Some(
@@ -235,6 +466,15 @@ pub fn plan_discover_audit(
     };
 
     let (raw, model_used): (RawCompatAudit, String) = complete_json(provider, &req, cancel, sink)?;
+    let mut merged_issues = static_issues;
+    for llm_issue in raw.issues {
+        if !merged_issues
+            .iter()
+            .any(|i| i.kind == llm_issue.kind && i.detail == llm_issue.detail)
+        {
+            merged_issues.push(llm_issue);
+        }
+    }
     let staged_patch = raw
         .patched_content
         .filter(|p| !p.trim().is_empty() && p.trim() != item.content.trim())
@@ -248,8 +488,8 @@ pub fn plan_discover_audit(
     Ok(DiscoverCompatAudit {
         detected_id: item.detected_id.clone(),
         slug: item.slug.clone(),
-        compatible: raw.compatible && raw.issues.is_empty(),
-        issues: raw.issues,
+        compatible: raw.compatible && merged_issues.is_empty(),
+        issues: merged_issues,
         staged_patch,
         model_used,
     })

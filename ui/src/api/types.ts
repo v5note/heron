@@ -743,7 +743,10 @@ export interface DiscoverAiSummary {
   detected_id: string;
   slug: string;
   summary: string;
+  summary_zh?: string | null;
+  summary_en?: string | null;
   tags: string[];
+  recommended_clients?: string[];
   adopt_recommendation: string;
   model_used: string;
 }

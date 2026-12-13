@@ -80,3 +80,11 @@ Translate a canonical SKILL.md into the target client's native rule/skill format
 - For `cursor`: emit a Cursor `.mdc` file with YAML frontmatter (`description`, `globs`, `alwaysApply: false`) and concise rules.
 - For other clients (e.g. `claude`, `codex`, `windsurf`, `trae`, `cline`): emit a clean `SKILL.md` adapted to that client's conventions without hardcoded foreign paths.
 Return ONLY valid JSON matching the requested schema."#;
+
+pub const SYSTEM_ENRICH_SKILLS: &str = r#"You are Heron AI Skill Library Indexer.
+For each provided Skill, generate:
+- `summary_zh`: a crisp 1-sentence Chinese summary (<= 40 Chinese chars).
+- `summary_en`: a crisp 1-sentence English summary (<= 16 words).
+- `ai_tags`: 2-5 concise lowercase topic tags (e.g. ["rust", "testing", "code-review"]).
+- `intent_phrases`: 2-4 natural-language user intent phrases (Chinese & English mix) that should match this skill in semantic search.
+Return ONLY valid JSON matching the requested schema."#;
