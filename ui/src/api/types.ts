@@ -401,6 +401,7 @@ export interface Drift {
 
 export interface FileDiff {
   path: string;
+  base?: string | null;
   before: string | null;
   after: string | null;
 }
@@ -587,6 +588,7 @@ export interface SkillAiMetaSummary {
   summary_zh: string | null;
   summary_en: string | null;
   ai_tags: string[];
+  intent_phrases?: string[];
   body_tokens: number;
   origin_format: string | null;
   origin_url: string | null;
@@ -709,6 +711,7 @@ export interface AiSkillConflict {
   title: string;
   detail: string;
   suggestion: string;
+  target_id?: string | null;
 }
 
 export interface AiProjectRecommendation {
@@ -724,6 +727,7 @@ export interface AiProjectRecommendReport {
   project_path: string;
   detected_stack: string[];
   recommendations: AiProjectRecommendation[];
+  total_added_tokens?: number;
   model_used: string;
 }
 

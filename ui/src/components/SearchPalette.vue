@@ -183,14 +183,27 @@ const skillHits = computed<Item[]>(() => {
   if (!needle.value) return [];
   const out: Item[] = [];
   for (const s of store.skills) {
-    const hay = `${s.slug} ${s.display_name} ${s.description} ${s.origin} ${(s.tags ?? []).join(" ")}`.toLowerCase();
+    const aiMeta = store.skillAiMeta[s.slug];
+    const hay = [
+      s.slug,
+      s.display_name,
+      s.description,
+      s.origin,
+      ...(s.tags ?? []),
+      aiMeta?.summary_zh ?? "",
+      aiMeta?.summary_en ?? "",
+      ...(aiMeta?.ai_tags ?? []),
+      ...(aiMeta?.intent_phrases ?? []),
+    ]
+      .join(" ")
+      .toLowerCase();
     if (!hay.includes(needle.value)) continue;
     out.push({
       key: `skill:${s.slug}`,
       group: "skill",
       icon: GROUP_ICON.skill,
       title: s.display_name || s.slug,
-      subtitle: s.description || s.slug,
+      subtitle: aiMeta?.summary_zh || aiMeta?.summary_en || s.description || s.slug,
       to: "/library",
       query: { q: s.slug },
     });

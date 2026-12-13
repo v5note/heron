@@ -47,9 +47,15 @@ const distOpen = ref(false);
 const aiFavOpen = ref(false);
 const aiFavInput = ref("");
 const aiFavSlug = ref("");
-function openAiFavInstall(fav: FavoriteRow) {
-  aiFavInput.value = fav.url;
-  aiFavSlug.value = fav.name;
+function openAiFavInstall(fav?: FavoriteRow) {
+  if (!store.aiEnabled) {
+    store.toast("warn", t("ai.disabledHint"), {
+      action: { label: t("ai.goSettings"), to: "/settings?section=ai" },
+    });
+    return;
+  }
+  aiFavInput.value = fav?.url ?? "";
+  aiFavSlug.value = fav?.name ?? "";
   aiFavOpen.value = true;
 }
 const distProps = reactive({
@@ -300,9 +306,14 @@ watch(
         <h1>{{ t("favorites.title") }}</h1>
         <p class="muted">{{ t("favoritesExtra.subtitle") }}</p>
       </div>
-      <button type="button" class="btn accent" @click="openDrawer()">
-        <AppIcon name="plus" :size="14" /> {{ t("favoritesExtra.addManual") }}
-      </button>
+      <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+        <button type="button" class="btn ai" @click="openAiFavInstall()">
+          {{ t("ai.favSmartInstall") }}
+        </button>
+        <button type="button" class="btn accent" @click="openDrawer()">
+          <AppIcon name="plus" :size="14" /> {{ t("favoritesExtra.addManual") }}
+        </button>
+      </div>
     </div>
 
     <div class="fav-bar">

@@ -204,7 +204,10 @@ pub enum AiCmd {
         on: Vec<String>,
         #[arg(long)]
         dry_run: bool,
-        #[arg(long)]
+        /// Skip interactive [y/N] confirmation prompt.
+        #[arg(short = 'y', long)]
+        yes: bool,
+        #[arg(long, alias = "allow-risky")]
         force_critical: bool,
     },
     /// Generate a new standard SKILL.md from a natural-language requirement or project directory.
@@ -225,7 +228,7 @@ pub enum AiCmd {
         all: bool,
         #[arg(long)]
         static_only: bool,
-        #[arg(long)]
+        #[arg(long, alias = "no-cache")]
         refresh: bool,
     },
     /// Optimize a skill's token footprint (Plan -> Preview -> Apply).
@@ -247,8 +250,11 @@ pub enum AiCmd {
     },
     /// Recommend skills based on a project's tech stack.
     Recommend {
-        #[arg(default_value = ".")]
-        path: PathBuf,
+        /// Project directory path (positional fallback when --dir is omitted).
+        path: Option<PathBuf>,
+        /// Project directory path (design §4.1).
+        #[arg(long)]
+        dir: Option<PathBuf>,
         /// Project recommended library skills into this project.
         #[arg(long)]
         apply: bool,
@@ -1635,7 +1641,7 @@ fn cmd_resolve(
                 ctx,
                 slug,
                 &file.path,
-                "",
+                file.base.as_deref().unwrap_or(""),
                 file.before.as_deref().unwrap_or(""),
                 file.after.as_deref().unwrap_or(""),
                 &cancel,
@@ -1914,6 +1920,7 @@ fn cmd_ai(ctx: &mut Ctx, action: AiCmd, json: bool) -> Result<ExitCode> {
             as_slug,
             on,
             dry_run,
+            yes,
             force_critical,
         } => {
             let plan = heron_service::ai::install_plan(ctx, &input, as_slug.as_deref(), &cancel, None)?;
@@ -1927,6 +1934,20 @@ fn cmd_ai(ctx: &mut Ctx, action: AiCmd, json: bool) -> Result<ExitCode> {
                     println!("files  : {} total", plan.files.len());
                 }
                 return Ok(ExitCode::SUCCESS);
+            }
+            if !yes && !json && std::io::IsTerminal::is_terminal(&std::io::stdin()) {
+                println!("slug   : {}", plan.suggested_slug);
+                println!("format : {}", plan.origin_format);
+                println!("risk   : {:?} (score {}/100)", plan.audit_preview.risk_level, plan.audit_preview.score);
+                println!("files  : {} total", plan.files.len());
+                eprint!("Install {} into Heron store? [y/N] ", plan.suggested_slug);
+                let mut answer = String::new();
+                let _ = std::io::stdin().read_line(&mut answer);
+                let trimmed = answer.trim().to_ascii_lowercase();
+                if trimmed != "y" && trimmed != "yes" {
+                    println!("canceled");
+                    return Ok(ExitCode::SUCCESS);
+                }
             }
             let out = heron_service::ai::install_apply_with_targets(ctx, &plan, force_critical, &on)?;
             if json {
@@ -2052,10 +2073,12 @@ fn cmd_ai(ctx: &mut Ctx, action: AiCmd, json: bool) -> Result<ExitCode> {
         }
         AiCmd::Recommend {
             path,
+            dir,
             apply,
             export_lock,
         } => {
-            let path_str = path.to_string_lossy().to_string();
+            let resolved = dir.or(path).unwrap_or_else(|| PathBuf::from("."));
+            let path_str = resolved.to_string_lossy().to_string();
             let report = heron_service::ai::recommend_project(ctx, &path_str, &cancel, None)?;
             if apply || export_lock {
                 let library_slugs: Vec<String> = report
@@ -2068,7 +2091,7 @@ fn cmd_ai(ctx: &mut Ctx, action: AiCmd, json: bool) -> Result<ExitCode> {
                 if json {
                     println!("{}", serde_json::to_string_pretty(&serde_json::json!({ "report": report, "applied": applied })).unwrap());
                 } else {
-                    println!("stack: {}", report.detected_stack.join(", "));
+                    println!("stack: {} (added ~{} tokens)", report.detected_stack.join(", "), report.total_added_tokens);
                     println!("projected: {} item(s)", applied.projected.len());
                     if let Some(lock) = applied.lockfile_path {
                         println!("lockfile: {lock}");
@@ -2077,7 +2100,7 @@ fn cmd_ai(ctx: &mut Ctx, action: AiCmd, json: bool) -> Result<ExitCode> {
             } else if json {
                 println!("{}", serde_json::to_string_pretty(&report).unwrap());
             } else {
-                println!("stack: {}", report.detected_stack.join(", "));
+                println!("stack: {} (added ~{} tokens)", report.detected_stack.join(", "), report.total_added_tokens);
                 for item in &report.recommendations {
                     println!("  [{}] {:<26} {}", item.source, item.slug, item.reason);
                 }

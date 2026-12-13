@@ -684,4 +684,14 @@ mod tests {
         assert!(!col.content.contains(".env"));
         assert!(!col.content.contains("sk-123456"));
     }
+
+    #[test]
+    fn rejects_zip_slip_entries() {
+        assert!(validate_zip_entry_path("../evil.sh").is_err());
+        assert!(validate_zip_entry_path("foo/../../bar.md").is_err());
+        assert!(validate_zip_entry_path("/etc/passwd").is_err());
+        assert!(validate_zip_entry_path("C:\\windows\\system32\\cmd.exe").is_err());
+        assert!(validate_zip_entry_path("my-skill/SKILL.md").is_ok());
+        assert!(validate_zip_entry_path("my-skill/scripts/run.sh").is_ok());
+    }
 }

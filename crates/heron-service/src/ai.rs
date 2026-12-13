@@ -96,6 +96,8 @@ pub struct SkillAiMetaSummary {
     pub summary_zh: String,
     pub summary_en: String,
     pub ai_tags: Vec<String>,
+    #[serde(default)]
+    pub intent_phrases: Vec<String>,
     pub body_tokens: u32,
     pub origin_format: Option<String>,
     pub origin_url: Option<String>,
@@ -632,18 +634,27 @@ pub fn merge_conflict_with_provider(
         &ours_hash,
         &theirs_hash,
     )? {
+        let preserved_local =
+            serde_json::from_str::<Vec<String>>(&cached.preserved_local_json).unwrap_or_default();
+        let adopted_upstream =
+            serde_json::from_str::<Vec<String>>(&cached.adopted_upstream_json).unwrap_or_default();
         return Ok(AiMergeSuggestion {
             merged_content: cached.merged_content,
             summary: cached.explanation,
-            preserved_local: vec![],
-            adopted_upstream: vec![],
-            confidence: 0.9,
+            preserved_local,
+            adopted_upstream,
+            confidence: cached.confidence,
             model_used: cached.model_used,
         });
     }
 
     let suggestion =
         plan_conflict_merge(provider, slug, rel_path, base, local, upstream, cancel, sink)?;
+
+    let preserved_local_json =
+        serde_json::to_string(&suggestion.preserved_local).unwrap_or_else(|_| "[]".to_owned());
+    let adopted_upstream_json =
+        serde_json::to_string(&suggestion.adopted_upstream).unwrap_or_else(|_| "[]".to_owned());
 
     ctx.db.write(|tx| {
         ai_repo::upsert_conflict_suggestion(
@@ -657,6 +668,9 @@ pub fn merge_conflict_with_provider(
                 merged_content: suggestion.merged_content.clone(),
                 explanation: suggestion.summary.clone(),
                 unresolved_json: "[]".to_owned(),
+                preserved_local_json,
+                adopted_upstream_json,
+                confidence: suggestion.confidence,
                 model_used: suggestion.model_used.clone(),
                 created_at: String::new(),
             },
@@ -878,8 +892,52 @@ pub fn doctor_conflicts_with_provider(
     cancel: &AtomicBool,
     sink: Option<&dyn ProgressSink>,
 ) -> Result<Vec<AiSkillConflict>> {
-    let catalog = build_hub_catalog(ctx)?;
-    plan_detect_conflicts(provider, &catalog, cancel, sink)
+    let full_catalog = build_hub_catalog(ctx)?;
+    let by_slug: std::collections::HashMap<String, SkillCatalogEntry> = full_catalog
+        .iter()
+        .cloned()
+        .map(|entry| (entry.slug.clone(), entry))
+        .collect();
+
+    // Group enabled skills per target_id so conflicts are detected among skills co-active on the
+    // same target client (design §3.5).
+    let mut by_target: std::collections::BTreeMap<String, Vec<String>> = Default::default();
+    if let Ok(projs) = projection::list_all(ctx.db.conn()) {
+        for p in projs {
+            let list = by_target.entry(p.target_id).or_default();
+            if !list.iter().any(|s| s == &p.slug) {
+                list.push(p.slug);
+            }
+        }
+    }
+
+    let active_groups: Vec<(String, Vec<SkillCatalogEntry>)> = by_target
+        .into_iter()
+        .filter_map(|(target_id, slugs)| {
+            let entries: Vec<SkillCatalogEntry> = slugs
+                .into_iter()
+                .filter_map(|s| by_slug.get(&s).cloned())
+                .collect();
+            (entries.len() >= 2).then_some((target_id, entries))
+        })
+        .collect();
+
+    if active_groups.is_empty() {
+        return plan_detect_conflicts(provider, &full_catalog, cancel, sink);
+    }
+
+    let mut all_conflicts = Vec::new();
+    for (target_id, entries) in active_groups {
+        if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+            return Err(ErrorCode::Cancelled.msg().into());
+        }
+        let mut group_conflicts = plan_detect_conflicts(provider, &entries, cancel, sink)?;
+        for c in &mut group_conflicts {
+            c.target_id = Some(target_id.clone());
+        }
+        all_conflicts.extend(group_conflicts);
+    }
+    Ok(all_conflicts)
 }
 
 // ---------------------------------------------------------------------------
@@ -905,25 +963,53 @@ pub fn recommend_project_with_provider(
     sink: Option<&dyn ProgressSink>,
 ) -> Result<AiProjectRecommendReport> {
     let root = Path::new(project_path);
-    let detected_stack = detect_project_stack(root);
+    let (detected_stack, fingerprint_summary) = extract_project_fingerprint(root);
     let specs = crate::clients::loaded_specs(&ctx.db)?;
     let attached: Vec<String> = crate::projects::list_skills(root, &specs)
         .into_iter()
         .map(|s| s.slug)
         .collect();
     let library = build_hub_catalog(ctx)?;
-    plan_project_recommendations(
+    let mut report = plan_project_recommendations(
         provider,
         project_path,
         detected_stack,
+        &fingerprint_summary,
         &attached,
         &library,
         cancel,
         sink,
-    )
+    )?;
+
+    // Estimate total added prompt tokens for recommended Hub library skills (design §3.6).
+    let mut total_tokens: u32 = 0;
+    for rec in &report.recommendations {
+        if rec.source == "library" {
+            let tokens = ai_repo::get_skill_meta(ctx.db.conn(), &rec.slug)
+                .ok()
+                .flatten()
+                .map(|m| m.body_tokens)
+                .filter(|&n| n > 0)
+                .unwrap_or_else(|| {
+                    let md = ctx.skill_dir_of(&rec.slug).join("SKILL.md");
+                    std::fs::read_to_string(&md)
+                        .map(|s| estimate_body_tokens(&s))
+                        .unwrap_or(0)
+                });
+            total_tokens = total_tokens.saturating_add(tokens);
+        }
+    }
+    report.total_added_tokens = total_tokens;
+    Ok(report)
 }
 
 pub fn detect_project_stack(root: &Path) -> Vec<String> {
+    extract_project_fingerprint(root).0
+}
+
+/// Extract tech stack labels plus a compact manifest dependency fingerprint (<= 1.5 KB,
+/// design §3.6) without sending source code.
+pub fn extract_project_fingerprint(root: &Path) -> (Vec<String>, String) {
     let markers: &[(&str, &str)] = &[
         ("Cargo.toml", "Rust"),
         ("package.json", "Node.js / JavaScript"),
@@ -952,7 +1038,111 @@ pub fn detect_project_stack(root: &Path) -> Vec<String> {
     if found.is_empty() {
         found.push("General".to_owned());
     }
-    found
+
+    let mut fp_parts: Vec<String> = Vec::new();
+
+    if let Ok(raw) = std::fs::read_to_string(root.join("Cargo.toml")) {
+        let mut deps = Vec::new();
+        let mut in_deps = false;
+        for line in raw.lines() {
+            let trimmed = line.trim();
+            if trimmed.starts_with('[') {
+                in_deps = trimmed.contains("dependencies");
+                continue;
+            }
+            if in_deps && !trimmed.is_empty() && !trimmed.starts_with('#') {
+                if let Some((k, _)) = trimmed.split_once('=') {
+                    let name = k.trim().trim_matches('"');
+                    if !name.is_empty() && !deps.iter().any(|d: &String| d == name) {
+                        deps.push(name.to_owned());
+                    }
+                }
+            }
+            if deps.len() >= 30 {
+                break;
+            }
+        }
+        if !deps.is_empty() {
+            fp_parts.push(format!("Cargo.toml deps: {}", deps.join(", ")));
+        }
+    }
+
+    if let Ok(raw) = std::fs::read_to_string(root.join("package.json")) {
+        if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
+            let mut deps = Vec::new();
+            for section in ["dependencies", "devDependencies"] {
+                if let Some(obj) = val.get(section).and_then(|v| v.as_object()) {
+                    for k in obj.keys() {
+                        if !deps.iter().any(|d: &String| d == k) {
+                            deps.push(k.clone());
+                        }
+                        if deps.len() >= 30 {
+                            break;
+                        }
+                    }
+                }
+            }
+            if !deps.is_empty() {
+                fp_parts.push(format!("package.json deps: {}", deps.join(", ")));
+            }
+        }
+    }
+
+    if let Ok(raw) = std::fs::read_to_string(root.join("pyproject.toml")) {
+        let mut deps = Vec::new();
+        for line in raw.lines() {
+            let trimmed = line.trim().trim_matches(|c| c == '"' || c == '\'' || c == ',');
+            if let Some(name) = trimmed.split(['>', '<', '=', '~', ' ', '[']).next() {
+                if !name.is_empty()
+                    && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+                    && (line.contains(">=") || line.contains("==") || line.contains("~="))
+                    && !deps.iter().any(|d: &String| d == name)
+                {
+                    deps.push(name.to_owned());
+                }
+            }
+            if deps.len() >= 25 {
+                break;
+            }
+        }
+        if !deps.is_empty() {
+            fp_parts.push(format!("pyproject.toml deps: {}", deps.join(", ")));
+        }
+    }
+
+    if let Ok(raw) = std::fs::read_to_string(root.join("go.mod")) {
+        let mut deps = Vec::new();
+        for line in raw.lines() {
+            let trimmed = line.trim();
+            if trimmed.starts_with("module ")
+                || trimmed.starts_with("go ")
+                || trimmed.is_empty()
+                || trimmed.starts_with("//")
+                || trimmed == "require ("
+                || trimmed == ")"
+            {
+                continue;
+            }
+            let cleaned = trimmed.strip_prefix("require ").unwrap_or(trimmed);
+            if let Some(mod_path) = cleaned.split_whitespace().next() {
+                if mod_path.contains('.') && !deps.iter().any(|d: &String| d == mod_path) {
+                    deps.push(mod_path.to_owned());
+                }
+            }
+            if deps.len() >= 25 {
+                break;
+            }
+        }
+        if !deps.is_empty() {
+            fp_parts.push(format!("go.mod deps: {}", deps.join(", ")));
+        }
+    }
+
+    let mut fingerprint = fp_parts.join("\n");
+    if fingerprint.len() > 1500 {
+        fingerprint = fingerprint.chars().take(1500).collect();
+    }
+    (found, fingerprint)
 }
 
 /// Apply recommended library skills to a project's registered targets (registering the project
@@ -1343,6 +1533,21 @@ pub fn adopt_merged(
     let mut sources_marked = 0usize;
     let mut sources_replaced = 0usize;
 
+    // Reuse any cached Discover AI summary/tags from the merged content or source variants.
+    let cached_summary = find_cached_discover_summary(ctx, &final_skill_md, source_paths);
+    let mut merged_tags = vec!["ai-merged".to_owned()];
+    let (summary_zh, summary_en) = match cached_summary {
+        Some(s) => {
+            for tag in s.tags {
+                if !merged_tags.iter().any(|t| t == &tag) {
+                    merged_tags.push(tag);
+                }
+            }
+            (s.summary.clone(), s.summary)
+        }
+        None => (String::new(), String::new()),
+    };
+
     ctx.db.write(|tx| {
         if skill::get_ci(tx.conn(), &clean_slug)?.is_none() {
             skill::insert(
@@ -1351,7 +1556,7 @@ pub fn adopt_merged(
                     slug: clean_slug.clone(),
                     display_name,
                     description,
-                    tags: vec!["ai-merged".to_owned()],
+                    tags: merged_tags.clone(),
                     status: "active".to_owned(),
                     origin: "store".to_owned(),
                     storage_path: None,
@@ -1366,9 +1571,9 @@ pub fn adopt_merged(
             &AiSkillMetaRow {
                 slug: clean_slug.clone(),
                 content_hash,
-                summary_zh: String::new(),
-                summary_en: String::new(),
-                ai_tags: vec!["ai-merged".to_owned()],
+                summary_zh,
+                summary_en,
+                ai_tags: merged_tags,
                 intent_phrases: vec![],
                 body_tokens,
                 origin_format: Some("discover-merged".to_owned()),
@@ -1580,6 +1785,7 @@ pub fn list_skill_ai_meta(ctx: &Ctx) -> Result<Vec<SkillAiMetaSummary>> {
             summary_zh: m.summary_zh,
             summary_en: m.summary_en,
             ai_tags: m.ai_tags,
+            intent_phrases: m.intent_phrases,
             body_tokens: m.body_tokens,
             origin_format: m.origin_format,
             origin_url: m.origin_url,
@@ -1590,6 +1796,95 @@ pub fn list_skill_ai_meta(ctx: &Ctx) -> Result<Vec<SkillAiMetaSummary>> {
         });
     }
     Ok(out)
+}
+
+/// Pass through any cached Discover AI summary/tags into `ai_skill_meta` when a discovered
+/// skill is adopted into the Hub, avoiding redundant LLM calls (design §3.7).
+pub(crate) fn pass_through_discover_summary(
+    ctx: &mut Ctx,
+    slug: &str,
+    skill_md_content: &str,
+) {
+    if skill_md_content.trim().is_empty() {
+        return;
+    }
+    let content_hash = blake3::hash(skill_md_content.as_bytes()).to_hex().to_string();
+    let Ok(Some(cached)) = ai_repo::get_discover_cache(
+        ctx.db.conn(),
+        &content_hash,
+        "summary",
+        DISCOVER_PROMPT_VERSION,
+    ) else {
+        return;
+    };
+    let Ok(parsed) = serde_json::from_str::<DiscoverAiSummary>(&cached.payload_json) else {
+        return;
+    };
+    let body_tokens = estimate_body_tokens(skill_md_content);
+    let _ = ctx.db.write(|tx| {
+        let existing = ai_repo::get_skill_meta(tx.conn(), slug)?;
+        let mut meta = existing.unwrap_or(AiSkillMetaRow {
+            slug: slug.to_owned(),
+            content_hash: content_hash.clone(),
+            summary_zh: String::new(),
+            summary_en: String::new(),
+            ai_tags: vec![],
+            intent_phrases: vec![],
+            body_tokens,
+            origin_format: Some("discover".to_owned()),
+            origin_url: None,
+            converted_by_ai: false,
+            updated_at: String::new(),
+        });
+        meta.content_hash = content_hash;
+        meta.body_tokens = body_tokens;
+        if meta.summary_zh.is_empty() {
+            meta.summary_zh = parsed.summary.clone();
+        }
+        if meta.summary_en.is_empty() {
+            meta.summary_en = parsed.summary.clone();
+        }
+        for tag in parsed.tags {
+            if !meta.ai_tags.iter().any(|t| t == &tag) {
+                meta.ai_tags.push(tag);
+            }
+        }
+        ai_repo::upsert_skill_meta(tx.conn(), &meta)
+    });
+}
+
+fn find_cached_discover_summary(
+    ctx: &Ctx,
+    merged_content: &str,
+    source_paths: &[String],
+) -> Option<DiscoverAiSummary> {
+    let merged_hash = blake3::hash(merged_content.as_bytes()).to_hex().to_string();
+    if let Ok(Some(cached)) = ai_repo::get_discover_cache(
+        ctx.db.conn(),
+        &merged_hash,
+        "summary",
+        DISCOVER_PROMPT_VERSION,
+    ) {
+        if let Ok(parsed) = serde_json::from_str::<DiscoverAiSummary>(&cached.payload_json) {
+            return Some(parsed);
+        }
+    }
+    for p in source_paths {
+        if let Ok(preview) = crate::detected_ops::preview_detected(p) {
+            let h = blake3::hash(preview.content.as_bytes()).to_hex().to_string();
+            if let Ok(Some(cached)) = ai_repo::get_discover_cache(
+                ctx.db.conn(),
+                &h,
+                "summary",
+                DISCOVER_PROMPT_VERSION,
+            ) {
+                if let Ok(parsed) = serde_json::from_str::<DiscoverAiSummary>(&cached.payload_json) {
+                    return Some(parsed);
+                }
+            }
+        }
+    }
+    None
 }
 
 // ---------------------------------------------------------------------------
@@ -1772,5 +2067,198 @@ mod tests {
         .unwrap();
         let opt_out = optimize_apply(&mut ctx, &opt_plan).unwrap();
         assert!(Path::new(&opt_out.backup_path).is_file());
+    }
+
+    #[test]
+    fn merge_conflict_cache_preserves_metadata() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut ctx = test_ctx(tmp.path());
+        let mock = MockAiProvider::with_responses([
+            r#"{"merged_content":"line1\nlocal\nupstream","summary":"Merged cleanly","preserved_local":["kept local rule"],"adopted_upstream":["added upstream rule"],"confidence":0.92}"#,
+        ]);
+        let cancel = AtomicBool::new(false);
+        let first = merge_conflict_with_provider(
+            &mut ctx,
+            &mock,
+            "demo",
+            "SKILL.md",
+            "line1",
+            "line1\nlocal",
+            "line1\nupstream",
+            &cancel,
+            None,
+        )
+        .unwrap();
+        assert_eq!(first.preserved_local, vec!["kept local rule"]);
+        assert_eq!(first.adopted_upstream, vec!["added upstream rule"]);
+        assert!((first.confidence - 0.92).abs() < 0.01);
+
+        let empty_mock = MockAiProvider::with_responses(Vec::<String>::new());
+        let second = merge_conflict_with_provider(
+            &mut ctx,
+            &empty_mock,
+            "demo",
+            "SKILL.md",
+            "line1",
+            "line1\nlocal",
+            "line1\nupstream",
+            &cancel,
+            None,
+        )
+        .unwrap();
+        assert_eq!(second.merged_content, first.merged_content);
+        assert_eq!(second.preserved_local, first.preserved_local);
+        assert_eq!(second.adopted_upstream, first.adopted_upstream);
+        assert!((second.confidence - 0.92).abs() < 0.01);
+    }
+
+    #[test]
+    fn extract_project_fingerprint_and_recommend_tokens() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut ctx = test_ctx(tmp.path());
+        let proj = tmp.path().join("sample-app");
+        std::fs::create_dir_all(&proj).unwrap();
+        std::fs::write(
+            proj.join("Cargo.toml"),
+            "[package]\nname = \"demo\"\n[dependencies]\ntokio = \"1\"\nserde = \"1\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            proj.join("package.json"),
+            r#"{"dependencies":{"vue":"^3.5.0","pinia":"^2.0.0"}}"#,
+        )
+        .unwrap();
+
+        let (stack, fp) = extract_project_fingerprint(&proj);
+        assert!(stack.iter().any(|s| s == "Rust"));
+        assert!(fp.contains("tokio"));
+        assert!(fp.contains("vue"));
+
+        let install_mock = MockAiProvider::with_responses([
+            r#"{"suggested_slug":"rust-helper","display_name":"Rust Helper","description":"Rust tips","summary":"s","warnings":[],"files":[{"rel_path":"SKILL.md","content":"---\nname: rust-helper\ndescription: Rust tips\n---\n# Rust Helper\nUse Result and avoid unwrap in production code.","rationale":"main"}]}"#,
+        ]);
+        let cancel = AtomicBool::new(false);
+        let plan = install_plan_with_provider(&install_mock, "rust", None, &cancel, None).unwrap();
+        install_apply(&mut ctx, &plan, false).unwrap();
+
+        let rec_mock = MockAiProvider::with_responses([
+            r#"{"recommendations":[{"slug":"rust-helper","title":"Rust Helper","source":"library","reason":"Matches Cargo.toml","matched_signals":["Rust","tokio"],"create_prompt":null}]}"#,
+        ]);
+        let rep = recommend_project_with_provider(
+            &ctx,
+            &rec_mock,
+            proj.to_str().unwrap(),
+            &cancel,
+            None,
+        )
+        .unwrap();
+        assert_eq!(rep.recommendations.len(), 1);
+        assert!(rep.total_added_tokens > 0);
+    }
+
+    #[test]
+    fn adopt_merged_applies_staged_patches_and_passes_through_summary() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut ctx = test_ctx(tmp.path());
+
+        let src_dir = tmp.path().join("agent-src").join("my-skill");
+        std::fs::create_dir_all(&src_dir).unwrap();
+        let orig_md = "---\nname: my-skill\ndescription: orig\n---\n# Orig\nBody";
+        std::fs::write(src_dir.join("SKILL.md"), orig_md).unwrap();
+        std::fs::write(src_dir.join("helper.txt"), "companion").unwrap();
+
+        let orig_hash = blake3::hash(orig_md.as_bytes()).to_hex().to_string();
+        let cached = DiscoverAiSummary {
+            detected_id: src_dir.to_string_lossy().to_string(),
+            slug: "my-skill".into(),
+            summary: "Cached Chinese summary".into(),
+            tags: vec!["workflow".into()],
+            adopt_recommendation: "replace".into(),
+            model_used: "mock".into(),
+        };
+        ctx.db
+            .write(|tx| {
+                ai_repo::upsert_discover_cache(
+                    tx.conn(),
+                    &AiDiscoverCacheRow {
+                        content_hash: orig_hash,
+                        task_kind: "summary".into(),
+                        prompt_version: DISCOVER_PROMPT_VERSION.into(),
+                        provider_model: "mock".into(),
+                        payload_json: serde_json::to_string(&cached).unwrap(),
+                        created_at: String::new(),
+                    },
+                )
+            })
+            .unwrap();
+
+        let patch = StagedPatch {
+            rel_path: "SKILL.md".into(),
+            original_content: orig_md.into(),
+            patched_content: "---\nname: my-skill\ndescription: patched\n---\n# Patched\nClean".into(),
+            note: "Fixed frontmatter".into(),
+        };
+        let out = adopt_merged(
+            &mut ctx,
+            "my-skill",
+            orig_md,
+            &[src_dir.to_string_lossy().to_string()],
+            &[patch],
+        )
+        .unwrap();
+        assert_eq!(out.slug, "my-skill");
+        assert_eq!(out.sources_replaced, 1);
+        assert!(ctx.skill_path("my-skill").join("helper.txt").is_file());
+        let hub_md = std::fs::read_to_string(ctx.skill_path("my-skill").join("SKILL.md")).unwrap();
+        assert!(hub_md.contains("# Patched"));
+
+        let meta = ai_repo::get_skill_meta(ctx.db.conn(), "my-skill")
+            .unwrap()
+            .unwrap();
+        assert_eq!(meta.summary_zh, "Cached Chinese summary");
+        assert!(meta.ai_tags.iter().any(|t| t == "workflow"));
+    }
+
+    #[test]
+    fn doctor_conflicts_groups_by_target_id() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut ctx = test_ctx(tmp.path());
+        let cancel = AtomicBool::new(false);
+
+        for slug in ["skill-a", "skill-b"] {
+            let mock = MockAiProvider::with_responses([format!(
+                r#"{{"suggested_slug":"{slug}","display_name":"{slug}","description":"desc","summary":"s","warnings":[],"files":[{{"rel_path":"SKILL.md","content":"---\nname: {slug}\ndescription: desc\n---\n# {slug}","rationale":"m"}}]}}"#
+            )]);
+            let plan = install_plan_with_provider(&mock, slug, None, &cancel, None).unwrap();
+            install_apply(&mut ctx, &plan, false).unwrap();
+        }
+
+        let targets = target::list(ctx.db.conn()).unwrap();
+        let first_target = targets.first().unwrap().id.clone();
+        ctx.db
+            .write(|tx| {
+                for slug in ["skill-a", "skill-b"] {
+                    projection::insert(
+                        tx,
+                        &ProjectionRow {
+                            slug: slug.to_owned(),
+                            target_id: first_target.clone(),
+                            link_name: format!("{slug}@test"),
+                            path: tmp.path().join(slug).to_string_lossy().to_string(),
+                            mode: "symlink".to_owned(),
+                            ..Default::default()
+                        },
+                    )?;
+                }
+                Ok(())
+            })
+            .unwrap();
+
+        let conflict_mock = MockAiProvider::with_responses([
+            r#"{"conflicts":[{"kind":"trigger_overlap","severity":"warn","slugs":["skill-a","skill-b"],"title":"Overlap","detail":"Same trigger","suggestion":"Merge them"}]}"#,
+        ]);
+        let conflicts = doctor_conflicts_with_provider(&ctx, &conflict_mock, &cancel, None).unwrap();
+        assert_eq!(conflicts.len(), 1);
+        assert_eq!(conflicts[0].target_id.as_deref(), Some(first_target.as_str()));
     }
 }

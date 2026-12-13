@@ -34,6 +34,9 @@ pub struct AiSkillConflict {
     pub title: String,
     pub detail: String,
     pub suggestion: String,
+    /// Target client id where these conflicting skills are co-enabled (design §3.5).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_id: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]

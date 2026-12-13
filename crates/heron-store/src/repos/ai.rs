@@ -33,7 +33,7 @@ pub struct AiAuditCacheRow {
     pub audited_at: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AiConflictSuggestionRow {
     pub slug: String,
     pub file_path: String,
@@ -43,6 +43,9 @@ pub struct AiConflictSuggestionRow {
     pub merged_content: String,
     pub explanation: String,
     pub unresolved_json: String,
+    pub preserved_local_json: String,
+    pub adopted_upstream_json: String,
+    pub confidence: f32,
     pub model_used: String,
     pub created_at: String,
 }
@@ -206,7 +209,7 @@ pub fn get_conflict_suggestion(
 ) -> Result<Option<AiConflictSuggestionRow>> {
     conn.query_row(
         "SELECT slug, file_path, base_hash, ours_hash, theirs_hash, merged_content, explanation,
-                unresolved_json, model_used, created_at
+                unresolved_json, preserved_local_json, adopted_upstream_json, confidence, model_used, created_at
          FROM ai_conflict_suggestion
          WHERE slug = ?1 AND file_path = ?2 AND base_hash = ?3 AND ours_hash = ?4 AND theirs_hash = ?5",
         params![slug, file_path, base_hash, ours_hash, theirs_hash],
@@ -220,8 +223,11 @@ pub fn get_conflict_suggestion(
                 merged_content: r.get(5)?,
                 explanation: r.get(6)?,
                 unresolved_json: r.get(7)?,
-                model_used: r.get(8)?,
-                created_at: r.get(9)?,
+                preserved_local_json: r.get(8)?,
+                adopted_upstream_json: r.get(9)?,
+                confidence: r.get::<_, f64>(10)? as f32,
+                model_used: r.get(11)?,
+                created_at: r.get(12)?,
             })
         },
     )
@@ -238,12 +244,15 @@ pub fn upsert_conflict_suggestion(conn: &Connection, row: &AiConflictSuggestionR
     conn.execute(
         "INSERT INTO ai_conflict_suggestion
             (slug, file_path, base_hash, ours_hash, theirs_hash, merged_content, explanation,
-             unresolved_json, model_used, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+             unresolved_json, preserved_local_json, adopted_upstream_json, confidence, model_used, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
          ON CONFLICT(slug, file_path, base_hash, ours_hash, theirs_hash) DO UPDATE SET
             merged_content = excluded.merged_content,
             explanation = excluded.explanation,
             unresolved_json = excluded.unresolved_json,
+            preserved_local_json = excluded.preserved_local_json,
+            adopted_upstream_json = excluded.adopted_upstream_json,
+            confidence = excluded.confidence,
             model_used = excluded.model_used,
             created_at = excluded.created_at",
         params![
@@ -255,6 +264,9 @@ pub fn upsert_conflict_suggestion(conn: &Connection, row: &AiConflictSuggestionR
             row.merged_content,
             row.explanation,
             row.unresolved_json,
+            row.preserved_local_json,
+            row.adopted_upstream_json,
+            f64::from(row.confidence),
             row.model_used,
             ts,
         ],
@@ -328,7 +340,7 @@ mod tests {
             content_hash: "abc123".into(),
             rules_version: "v1.2".into(),
             provider_model: "mock".into(),
-            risk_level: "low".into(),
+            risk_level: "safe".into(),
             findings_json: "[]".into(),
             summary: "ok".into(),
             audited_at: String::new(),
@@ -337,20 +349,22 @@ mod tests {
         let got = get_audit_cache(db.conn(), "abc123", "v1.2")
             .unwrap()
             .unwrap();
-        assert_eq!(got.risk_level, "low");
+        assert_eq!(got.risk_level, "safe");
 
-        let disc = AiDiscoverCacheRow {
-            content_hash: "def456".into(),
-            task_kind: "summary".into(),
-            prompt_version: "v1".into(),
-            provider_model: "mock".into(),
-            payload_json: r#"{"summary_zh":"测试"}"#.into(),
-            created_at: String::new(),
-        };
-        upsert_discover_cache(db.conn(), &disc).unwrap();
-        let got_disc = get_discover_cache(db.conn(), "def456", "summary", "v1")
-            .unwrap()
-            .unwrap();
-        assert_eq!(got_disc.payload_json, disc.payload_json);
+        for kind in ["summary", "client_adapt"] {
+            let disc = AiDiscoverCacheRow {
+                content_hash: format!("hash-{kind}"),
+                task_kind: kind.into(),
+                prompt_version: "v1".into(),
+                provider_model: "mock".into(),
+                payload_json: r#"{"summary_zh":"测试"}"#.into(),
+                created_at: String::new(),
+            };
+            upsert_discover_cache(db.conn(), &disc).unwrap();
+            let got_disc = get_discover_cache(db.conn(), &disc.content_hash, kind, "v1")
+                .unwrap()
+                .unwrap();
+            assert_eq!(got_disc.payload_json, disc.payload_json);
+        }
     }
 }

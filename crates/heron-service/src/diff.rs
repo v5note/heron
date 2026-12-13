@@ -9,6 +9,9 @@ use crate::Ctx;
 #[derive(Debug, Clone, Serialize)]
 pub struct FileDiff {
     pub path: String,
+    /// Common ancestor content when available (three-way merge base).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<String>,
     /// Content at the comparison point (baseline or a version tag).
     pub before: Option<String>,
     /// Content as it exists now.
@@ -51,6 +54,7 @@ pub fn diff_skill(ctx: &Ctx, slug: &str, against: Option<&str>) -> Result<DiffRe
     let mut files = Vec::new();
     for path in repo.changed_since_baseline()? {
         files.push(FileDiff {
+            base: None,
             before: repo.read_file_at(&base_rev, &path).ok(),
             after: std::fs::read_to_string(dir.join(&path)).ok(),
             path,
@@ -71,10 +75,10 @@ pub struct ConflictPayload {
     pub files: Vec<FileDiff>,
 }
 
-/// Everything the UI needs to show a conflict: ours and theirs for each file.
+/// Everything the UI needs to show a conflict: base, ours, and theirs for each file.
 ///
-/// This never touches the working tree: it asks git which files would conflict, then reads both
-/// sides out of the object database.
+/// This never touches the working tree: it asks git which files would conflict, then reads all
+/// three sides out of the object database.
 pub fn conflict_payload(ctx: &Ctx, slug: &str) -> Result<ConflictPayload> {
     let dir = ctx.content_path_of(slug);
     let repo = heron_vcs::SkillRepo::open(&dir);
@@ -114,20 +118,37 @@ pub fn conflict_payload(ctx: &Ctx, slug: &str) -> Result<ConflictPayload> {
         }
     };
 
-    // "ours" lives in the skill repository; "theirs" only exists in the cache.
+    // "ours" lives in the skill repository; "base" and "theirs" come from the baseline/cache.
+    let subpath = source.subpath.as_deref().filter(|s| !s.is_empty());
     let files = paths
         .into_iter()
-        .map(|path| FileDiff {
-            before: repo.read_file_at(&ours, &path).ok(),
-            after: cached
-                .read_blob(
-                    &upstream,
-                    &format!("{}/{}", source.subpath.clone().unwrap_or_default(), path),
-                )
+        .map(|path| {
+            let scoped = match subpath {
+                Some(sub) => format!("{sub}/{path}"),
+                None => path.clone(),
+            };
+            let base = cached
+                .read_blob(&meta.baseline.commit, &scoped)
+                .ok()
+                .or_else(|| cached.read_blob(&meta.baseline.commit, &path).ok())
+                .or_else(|| repo.read_file_at(&meta.baseline.commit, &path).ok())
+                .or_else(|| {
+                    meta.baseline
+                        .local_commit
+                        .as_deref()
+                        .and_then(|c| repo.read_file_at(c, &path).ok())
+                });
+            let after = cached
+                .read_blob(&upstream, &scoped)
                 .ok()
                 .or_else(|| cached.read_blob(&upstream, &path).ok())
-                .or_else(|| repo.read_file_at(&upstream, &path).ok()),
-            path,
+                .or_else(|| repo.read_file_at(&upstream, &path).ok());
+            FileDiff {
+                base,
+                before: repo.read_file_at(&ours, &path).ok(),
+                after,
+                path,
+            }
         })
         .collect();
 
@@ -167,11 +188,13 @@ mod tests {
     fn file_diff_serialises_both_sides() {
         let diff = FileDiff {
             path: "SKILL.md".into(),
+            base: Some("orig".into()),
             before: Some("a".into()),
             after: None,
         };
         let json = serde_json::to_value(&diff).unwrap();
         assert_eq!(json["path"], "SKILL.md");
+        assert_eq!(json["base"], "orig");
         assert_eq!(json["before"], "a");
         assert!(json["after"].is_null());
     }

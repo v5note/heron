@@ -9,7 +9,7 @@ import { useAppStore } from "../stores/app";
 import AppIcon from "./AppIcon.vue";
 import AppOverlay from "./AppOverlay.vue";
 
-const props = defineProps<{ slug: string }>();
+const props = defineProps<{ slug: string; autoAi?: boolean }>();
 const emit = defineEmits<{ (e: "done"): void; (e: "cancel"): void }>();
 const store = useAppStore();
 const router = useRouter();
@@ -27,6 +27,9 @@ void (async () => {
   try {
     payload.value = await api.conflict(props.slug);
     for (const file of payload.value.files) choices.value[file.path] = "theirs";
+    if (props.autoAi && payload.value.files.length > 0) {
+      void runAiMerge();
+    }
   } catch (e) {
     store.fail(e);
     emit("cancel");
@@ -50,7 +53,7 @@ async function runAiMerge() {
     const res = await api.aiMergeConflict(
       props.slug,
       file.path,
-      "",
+      file.base ?? "",
       file.before ?? "",
       file.after ?? "",
     );

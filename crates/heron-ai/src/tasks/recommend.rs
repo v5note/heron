@@ -28,6 +28,9 @@ pub struct AiProjectRecommendReport {
     pub project_path: String,
     pub detected_stack: Vec<String>,
     pub recommendations: Vec<AiProjectRecommendation>,
+    /// Estimated total prompt body tokens added by recommended library skills (design §3.6).
+    #[serde(default)]
+    pub total_added_tokens: u32,
     pub model_used: String,
 }
 
@@ -37,10 +40,12 @@ struct RawRecommendOutput {
     recommendations: Vec<AiProjectRecommendation>,
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn plan_project_recommendations(
     provider: &dyn AiProvider,
     project_path: &str,
     detected_stack: Vec<String>,
+    fingerprint_summary: &str,
     attached_slugs: &[String],
     library: &[SkillCatalogEntry],
     cancel: &AtomicBool,
@@ -51,11 +56,16 @@ pub fn plan_project_recommendations(
     }
 
     let library_json = serde_json::to_string(library).unwrap_or_else(|_| "[]".to_owned());
+    let fp_block = if fingerprint_summary.trim().is_empty() {
+        String::new()
+    } else {
+        format!("\nProject manifest fingerprint (<= 1.5 KB):\n{fingerprint_summary}")
+    };
     let req = CompletionRequest {
         tier: ModelTier::Fast,
         system_prompt: SYSTEM_PROJECT_RECOMMEND.to_owned(),
         user_prompt: format!(
-            "Project path: {project_path}\nDetected tech stack signals: {}\nAlready attached slugs: {}\n\nAvailable Hub library:\n{library_json}\n\nReturn JSON:\n{{\"recommendations\":[{{\"slug\":\"...\",\"title\":\"...\",\"source\":\"library|suggested\",\"reason\":\"...\",\"matched_signals\":[\"rust\"],\"create_prompt\":null}}]}}",
+            "Project path: {project_path}\nDetected tech stack signals: {}{fp_block}\nAlready attached slugs: {}\n\nAvailable Hub library:\n{library_json}\n\nReturn JSON:\n{{\"recommendations\":[{{\"slug\":\"...\",\"title\":\"...\",\"source\":\"library|suggested\",\"reason\":\"...\",\"matched_signals\":[\"rust\"],\"create_prompt\":null}}]}}",
             detected_stack.join(", "),
             attached_slugs.join(", ")
         ),
@@ -74,6 +84,7 @@ pub fn plan_project_recommendations(
         project_path: project_path.to_owned(),
         detected_stack,
         recommendations: raw.recommendations,
+        total_added_tokens: 0,
         model_used,
     })
 }

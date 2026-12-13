@@ -47,13 +47,25 @@ const results = ref<Record<string, ResultGroup>>({});
 // Distribute sheet state (install -> select Agents -> project immediately).
 const distOpen = ref(false);
 const aiInstallOpen = ref(false);
+const sourceTab = ref<"market" | "ai">("market");
+const aiInlineInput = ref("");
+const aiExamplePrompts = [
+  "https://github.com/vercel-labs/agent-skills",
+  "https://docs.anthropic.com/en/docs/claude-code/best-practices",
+  "创建一个审查 Rust 异步代码和数据库事务的 Skill",
+];
 
-function openAiInstall() {
+function openAiInstall(seed?: string) {
   if (!store.aiEnabled) {
     store.toast("warn", t("ai.disabledHint"), {
       action: { label: t("ai.goSettings"), to: "/settings?section=ai" },
     });
     return;
+  }
+  if (typeof seed === "string") {
+    aiInlineInput.value = seed;
+  } else if (!aiInlineInput.value.trim() && paste.value.trim()) {
+    aiInlineInput.value = paste.value.trim();
   }
   aiInstallOpen.value = true;
 }
@@ -248,8 +260,57 @@ watch(() => route.query.q, () => void applyRouteSearchSeed());
 
 <template>
   <div class="store-wrap">
+    <div class="store-mode-bar">
+      <div class="seg-control">
+        <button type="button" :class="{ active: sourceTab === 'market' }" @click="sourceTab = 'market'">
+          {{ t("ai.sourcesTabMarket") }}
+        </button>
+        <button type="button" :class="{ active: sourceTab === 'ai' }" @click="sourceTab = 'ai'">
+          {{ t("ai.universalInstallBtn") }}
+        </button>
+      </div>
+    </div>
+
+    <!-- Inline AI Universal Install Panel -->
+    <div v-if="sourceTab === 'ai'" class="ai-universal-panel">
+      <div class="ai-universal-head">
+        <div>
+          <h2>{{ t("ai.universalInstallTitle") }}</h2>
+          <p class="muted">{{ t("ai.universalInstallLead") }}</p>
+        </div>
+        <span class="chip ai plain">{{ t("ai.universalInstallBadge") }}</span>
+      </div>
+      <div class="ai-universal-input-row">
+        <input
+          v-model="aiInlineInput"
+          class="mono"
+          :placeholder="t('ai.universalInstallPlaceholder')"
+          @keyup.enter="openAiInstall(aiInlineInput)"
+        />
+        <button
+          type="button"
+          class="btn ai-solid"
+          @click="openAiInstall(aiInlineInput)"
+        >
+          {{ t("ai.universalInstallLaunch") }}
+        </button>
+      </div>
+      <div class="ai-universal-examples">
+        <span class="faint">{{ t("ai.universalInstallExamples") }}</span>
+        <button
+          v-for="ex in aiExamplePrompts"
+          :key="ex"
+          type="button"
+          class="cat-pill"
+          @click="openAiInstall(ex)"
+        >
+          {{ ex }}
+        </button>
+      </div>
+    </div>
+
     <!-- Hero Split: Featured + Direct Git/Local Install -->
-    <div class="hero-split">
+    <div v-if="sourceTab === 'market'" class="hero-split">
       <div class="featured-card">
         <span class="chip plain accent">{{ t("sourcesExtra.featuredBadge") }}</span>
         <h2>{{ t("sourcesExtra.featuredTitle") }}</h2>
@@ -264,7 +325,7 @@ watch(() => route.query.q, () => void applyRouteSearchSeed());
             <span v-else-if="paste.trim() && pasteParsed.kind === 'repo'" class="chip plain good">
               {{ pasteParsed.owner }}/{{ pasteParsed.repo }}
             </span>
-            <button type="button" class="btn sm ai" @click="openAiInstall">
+            <button type="button" class="btn sm ai" @click="openAiInstall()">
               {{ t("ai.universalInstallBtn") }}
             </button>
           </div>
@@ -415,9 +476,9 @@ watch(() => route.query.q, () => void applyRouteSearchSeed());
     <AiInstallModal
       :open="aiInstallOpen"
       mode="install"
-      :initial-input="paste"
+      :initial-input="aiInlineInput || paste"
       @close="aiInstallOpen = false"
-      @installed="paste = ''"
+      @installed="paste = ''; aiInlineInput = ''"
     />
   </div>
 </template>
@@ -430,6 +491,33 @@ watch(() => route.query.q, () => void applyRouteSearchSeed());
   flex-direction: column;
   gap: 16px;
 }
+.store-mode-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.ai-universal-panel {
+  padding: 18px 20px;
+  border-radius: var(--radius);
+  background: linear-gradient(135deg, color-mix(in srgb, var(--ai-tint) 85%, var(--group-bg)), var(--group-bg));
+  border: 1px solid color-mix(in srgb, var(--ai) 35%, var(--line));
+  box-shadow: var(--lift);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.ai-universal-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.ai-universal-head h2 { font-size: 16px; font-weight: 700; margin-bottom: 4px; }
+.ai-universal-head p { font-size: 12.5px; line-height: 1.5; margin: 0; }
+.ai-universal-input-row { display: flex; gap: 8px; }
+.ai-universal-input-row input { flex: 1; min-width: 0; }
+.ai-universal-examples { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .hero-split {
   display: grid;
   grid-template-columns: 1.25fr 1fr;

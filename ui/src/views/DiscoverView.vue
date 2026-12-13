@@ -16,6 +16,7 @@ import { api } from "../api";
 import type {
   AdoptPlan, DetectedMeta, DetectedRow, DiscoverActionPlan, DiscoverAiSummary,
   DiscoverCompatAudit, DiscoverDedupReport, DiscoverMergePlan, DiscoverPlanAction,
+  StagedPatch,
 } from "../api/types";
 import { useAppStore, type ProjectionMode } from "../stores/app";
 
@@ -664,22 +665,47 @@ async function adopt() {
     (placement.value === "auto" && hasForeignInBatch ? "replace" : placement.value);
   adopting.value = true;
   try {
-    const result = await store.adopt(paths, effectivePlacement);
-    // "It did nothing" is usually one of these: every path failed (e.g. no permission on the
-    // original) or the rows were gone before the command ran. Say which, don't fail silently.
-    if (result.errors.length) {
-      store.toast("error", t("discover.adoptFailed", { n: result.errors.length, detail: result.errors.join(" · ") }));
-    } else if (!result.adopted.length) {
-      store.toast("warn", t("discover.adoptedNothing", { n: paths.length }));
+    const patchedPaths = paths.filter((p) => Boolean(stagedPatches.value[p]));
+    const normalPaths = paths.filter((p) => !stagedPatches.value[p]);
+    const adopted: string[] = [];
+    const errors: string[] = [];
+
+    for (const p of patchedPaths) {
+      const patch = stagedPatches.value[p];
+      if (!patch) continue;
+      const row = rows.value.find((r) => r.path === p);
+      const slug = compatMap.value[p]?.slug || (row ? slugKeyOf(row) : baseOf(p));
+      try {
+        const out = await api.adoptMerged(slug, patch.patched_content, [p], [patch]);
+        adopted.push(out.slug);
+        delete stagedPatches.value[p];
+      } catch (e) {
+        errors.push(`${p}: ${String((e as { message?: string })?.message ?? e)}`);
+      }
     }
-    // Adopted rows disappear from the list on refresh. Keep only the ones that failed, so they
-    // stay ticked and can be retried without hunting for them again.
+
+    if (normalPaths.length) {
+      const result = await store.adopt(normalPaths, effectivePlacement);
+      adopted.push(...result.adopted);
+      errors.push(...result.errors);
+    } else if (adopted.length) {
+      await store.refreshAll();
+    }
+
+    if (errors.length) {
+      store.toast("error", t("discover.adoptFailed", { n: errors.length, detail: errors.join(" · ") }));
+    } else if (!adopted.length) {
+      store.toast("warn", t("discover.adoptedNothing", { n: paths.length }));
+    } else if (patchedPaths.length && !normalPaths.length) {
+      store.toast("ok", t("common.done", { n: adopted.length }));
+    }
+
     if (previewTargetPaths.value) {
       selected.value = selected.value.filter(
-        (p) => !paths.includes(p) || result.errors.some((e) => e.startsWith(p)),
+        (p) => !paths.includes(p) || errors.some((e) => e.startsWith(p)),
       );
     } else {
-      selected.value = paths.filter((path) => result.errors.some((e) => e.startsWith(path)));
+      selected.value = paths.filter((path) => errors.some((e) => e.startsWith(path)));
     }
     preview.value = null;
     previewTargetPaths.value = null;
@@ -723,6 +749,16 @@ const mergedDraft = ref("");
 const applyingMerged = ref(false);
 const summaryMap = ref<Record<string, DiscoverAiSummary>>({});
 const compatMap = ref<Record<string, DiscoverCompatAudit>>({});
+const stagedPatches = ref<Record<string, StagedPatch>>({});
+
+function mergePathsForPlanSlug(slug: string): string[] {
+  const key = slug.trim().toLowerCase();
+  const fromPlan = editablePlanRows.value
+    .filter((r) => r.action === "merge" && r.slug.trim().toLowerCase() === key)
+    .map((r) => r.detected_id);
+  if (fromPlan.length >= 2) return fromPlan;
+  return duplicateSlugMap.value[key] ?? [];
+}
 
 function ensureAiEnabled(): boolean {
   if (store.aiEnabled) return true;
@@ -1001,6 +1037,18 @@ async function runAiMergeVariants() {
   await runAiMergeForGroup(group.slug, group.paths);
 }
 
+function stageCompatPatch() {
+  const compat = aiCompat.value;
+  const targetPath = aiTargetPath.value;
+  if (!compat?.staged_patch || !targetPath) return;
+  stagedPatches.value[targetPath] = compat.staged_patch;
+  if (!selected.value.includes(targetPath)) {
+    selected.value = [...selected.value, targetPath];
+  }
+  store.toast("ok", t("ai.discoverPatchStaged", { slug: compat.slug }));
+  aiModalKind.value = null;
+}
+
 async function applyCompatPatch() {
   const compat = aiCompat.value;
   const targetPath = aiTargetPath.value;
@@ -1013,6 +1061,7 @@ async function applyCompatPatch() {
       [targetPath],
       [compat.staged_patch],
     );
+    delete stagedPatches.value[targetPath];
     store.toast("ok", t("ai.discoverPatchAdopted", { slug: out.slug }));
     aiModalKind.value = null;
     await store.refreshAll();
@@ -1070,6 +1119,14 @@ async function applyMergedVariant() {
               : t("discover.rows", { n: rows.length })
           }}
         </span>
+        <button
+          type="button"
+          class="btn ai-solid"
+          :disabled="aiLoading || aiBatchBusy"
+          @click="runAiDiscoverPlan"
+        >
+          {{ t("ai.discoverPlanBtn") }}
+        </button>
         <div ref="aiMenuBox" class="ai-menu-wrap" @keydown.esc="aiMenuOpen = false">
           <button
             type="button"
@@ -1296,13 +1353,22 @@ async function applyMergedVariant() {
         <p class="card-desc" :class="{ none: !summaryMap[row.path]?.summary && !descriptionOf(row) }" :title="summaryMap[row.path]?.summary || descriptionOf(row) || undefined">
           {{ summaryMap[row.path]?.summary || descriptionOf(row) || t("discover.noDescription") }}
         </p>
-        <div v-if="summaryMap[row.path] || compatMap[row.path]" class="card-ai-meta">
+        <div v-if="summaryMap[row.path] || compatMap[row.path] || stagedPatches[row.path]" class="card-ai-meta">
           <span v-for="tag in (summaryMap[row.path]?.tags ?? []).slice(0, 3)" :key="tag" class="chip ai plain">
             #{{ tag }}
           </span>
           <span v-if="summaryMap[row.path]?.adopt_recommendation" class="chip neutral plain">
             {{ summaryMap[row.path].adopt_recommendation }}
           </span>
+          <button
+            v-if="stagedPatches[row.path]"
+            type="button"
+            class="chip ai plain"
+            @click.stop.prevent="runAiCompatAudit(row)"
+            @keydown.stop
+          >
+            {{ t("ai.discoverStagedChip") }}
+          </button>
           <button
             v-if="compatMap[row.path]"
             type="button"
@@ -1452,6 +1518,12 @@ async function applyMergedVariant() {
             <span v-if="row.frontmatter_ok === false" class="chip warn list-chip">{{ t("discover.needsAttention") }}</span>
             <span v-for="tag in (summaryMap[row.path]?.tags ?? []).slice(0, 2)" :key="tag" class="chip ai plain list-chip">
               #{{ tag }}
+            </span>
+            <span
+              v-if="stagedPatches[row.path]"
+              class="chip ai plain list-chip"
+            >
+              {{ t("ai.discoverStagedChip") }}
             </span>
             <span
               v-if="compatMap[row.path]"
@@ -1847,6 +1919,15 @@ async function applyMergedVariant() {
                 <input v-model="item.checked" type="checkbox" :disabled="applyingPlan" />
                 <strong class="mono">{{ item.slug }}</strong>
                 <span v-if="item.client_id" class="chip neutral plain">{{ clientLabel(item.client_id) }}</span>
+                <button
+                  v-if="item.action === 'merge' && mergePathsForPlanSlug(item.slug).length >= 2"
+                  type="button"
+                  class="btn sm ai"
+                  :disabled="applyingPlan"
+                  @click="runAiMergeForGroup(item.slug, mergePathsForPlanSlug(item.slug))"
+                >
+                  {{ t("ai.discoverPlanCompareMerge") }}
+                </button>
                 <select v-model="item.action" class="ai-plan-select" :disabled="applyingPlan">
                   <option v-for="act in PLAN_ACTIONS" :key="act" :value="act">
                     {{ planActionLabel(act) }}
@@ -1967,6 +2048,15 @@ async function applyMergedVariant() {
             @click="applyDiscoverPlan"
           >
             {{ applyingPlan ? t("ai.applying") : t("ai.discoverPlanExecuteBtn", { n: checkedExecutablePlanRows.length }) }}
+          </button>
+          <button
+            v-if="aiModalKind === 'compat' && aiCompat?.staged_patch && aiTargetPath"
+            type="button"
+            class="btn ai"
+            :disabled="applyingMerged"
+            @click="stageCompatPatch"
+          >
+            {{ t("ai.discoverStagePatchBtn") }}
           </button>
           <button
             v-if="aiModalKind === 'compat' && aiCompat?.staged_patch && aiTargetPath"

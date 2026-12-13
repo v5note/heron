@@ -29,11 +29,28 @@ const { t } = useI18n();
 const route = useRoute();
 const selected = ref<string[]>([]);
 const editing = ref<string | null>(null);
+const editingAutoAi = ref(false);
 const filter = ref<FilterKind>("all");
 const query = ref("");
 // Shown before an overwrite upgrade (设置 → 通用 → 更新时保留本地改动 off), which discards local edits.
 const confirmOverwrite = ref(false);
 const pendingSlugs = ref<string[]>([]);
+
+function openConflictEditor(slug: string, autoAi: boolean) {
+  if (autoAi && !store.aiEnabled) {
+    store.toast("warn", t("ai.disabledHint"), {
+      action: { label: t("ai.goSettings"), to: "/settings?section=ai" },
+    });
+    return;
+  }
+  editingAutoAi.value = autoAi;
+  editing.value = slug;
+}
+
+function closeConflictEditor() {
+  editing.value = null;
+  editingAutoAi.value = false;
+}
 
 function applyRouteSearchSeed() {
   const seeded = routeSearchSeed(route);
@@ -438,22 +455,37 @@ async function openSource(url: string) {
               >
                 {{ t("upgrades.upgradeOne") }}
               </button>
-              <button
-                v-else-if="candidate.state === 'diverged'"
-                type="button"
-                class="btn sm"
-                :disabled="store.busy"
-                @click="editing = candidate.slug"
-              >
-                {{ t("upgrades.merge") }}
-              </button>
+              <div v-else-if="candidate.state === 'diverged'" class="upg-conflict-acts">
+                <button
+                  type="button"
+                  class="btn sm ai"
+                  :disabled="store.busy"
+                  @click="openConflictEditor(candidate.slug, true)"
+                >
+                  {{ t("ai.mergeBtn") }}
+                </button>
+                <button
+                  type="button"
+                  class="btn sm"
+                  :disabled="store.busy"
+                  @click="openConflictEditor(candidate.slug, false)"
+                >
+                  {{ t("upgrades.merge") }}
+                </button>
+              </div>
             </td>
           </tr>
         </tbody>
       </table>
     </div>
 
-    <ConflictEditor v-if="editing" :slug="editing" @done="retryAfterResolve" @cancel="editing = null" />
+    <ConflictEditor
+      v-if="editing"
+      :slug="editing"
+      :auto-ai="editingAutoAi"
+      @done="retryAfterResolve"
+      @cancel="closeConflictEditor"
+    />
 
     <AppOverlay :open="confirmOverwrite" variant="dialog" @close="confirmOverwrite = false">
       <header class="overlay-head">
@@ -642,7 +674,8 @@ async function openSource(url: string) {
 .c-state { width: 150px; overflow: hidden; white-space: nowrap; }
 .c-ver { width: 120px; }
 .c-sha { width: 84px; }
-.c-act { width: 116px; text-align: right; overflow: hidden; }
+.c-act { width: 196px; text-align: right; overflow: hidden; }
+.upg-conflict-acts { display: inline-flex; align-items: center; gap: 6px; justify-content: flex-end; }
 .c-slug, .c-ver, .c-sha { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .sha-changed { color: var(--accent); font-weight: 600; }

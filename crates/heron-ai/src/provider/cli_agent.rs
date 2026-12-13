@@ -37,10 +37,20 @@ impl CliAgentProvider {
         let mut args = match self.config.provider {
             AiProviderKind::CliClaude => vec![
                 "-p".to_owned(),
+                "--tools".to_owned(),
+                String::new(),
+                "--no-session-persistence".to_owned(),
                 "--output-format".to_owned(),
                 "text".to_owned(),
             ],
-            AiProviderKind::CliCodex => vec!["exec".to_owned(), "--color".to_owned(), "never".to_owned()],
+            AiProviderKind::CliCodex => vec![
+                "exec".to_owned(),
+                "--sandbox".to_owned(),
+                "read-only".to_owned(),
+                "--skip-git-repo-check".to_owned(),
+                "--color".to_owned(),
+                "never".to_owned(),
+            ],
             AiProviderKind::CliOpencode => vec!["run".to_owned()],
             _ => vec!["-p".to_owned()],
         };
@@ -171,8 +181,17 @@ impl AiProvider for CliAgentProvider {
         );
         let (args, use_stdin) = self.build_args(&combined_prompt);
 
+        // Run the CLI inside an isolated empty temporary directory so it cannot inspect
+        // repository files, dotfiles, or `.git` in the user's workspace (design §2.3 / §6.3).
+        let sandbox_dir = tempfile::tempdir().map_err(|e| {
+            ErrorCode::Internal
+                .msg()
+                .with("detail", format!("create cli sandbox dir: {e}"))
+        })?;
+
         let mut cmd = Command::new(&bin_path);
-        cmd.args(&args)
+        cmd.current_dir(sandbox_dir.path())
+            .args(&args)
             .stdin(if use_stdin {
                 Stdio::piped()
             } else {
@@ -286,14 +305,14 @@ pub fn detect_cli_providers() -> Vec<CliProviderStatus> {
             AiProviderKind::CliClaude,
             "Claude Code CLI",
             "claude",
-            "claude -p --output-format text",
+            "claude -p --tools \"\" --no-session-persistence --output-format text",
         ),
         (
             "cli_codex",
             AiProviderKind::CliCodex,
             "Codex CLI",
             "codex",
-            "codex exec --color never",
+            "codex exec --sandbox read-only --skip-git-repo-check --color never",
         ),
         (
             "cli_opencode",

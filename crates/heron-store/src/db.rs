@@ -34,6 +34,7 @@ const MIGRATIONS: &[(&str, &str)] = &[
         include_str!("migrations/0007_custom_clients.sql"),
     ),
     ("0008_ai", include_str!("migrations/0008_ai.sql")),
+    ("0009_ai_fixes", include_str!("migrations/0009_ai_fixes.sql")),
 ];
 
 pub const SCHEMA_VERSION: i64 = MIGRATIONS.len() as i64;
