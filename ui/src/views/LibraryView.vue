@@ -4,6 +4,9 @@ import { useI18n } from "vue-i18n";
 import { useRoute, useRouter } from "vue-router";
 import AppIcon from "../components/AppIcon.vue";
 import AppOverlay from "../components/AppOverlay.vue";
+import AiAuditModal from "../components/AiAuditModal.vue";
+import AiInstallModal from "../components/AiInstallModal.vue";
+import AiOptimizeModal from "../components/AiOptimizeModal.vue";
 import { api } from "../api";
 import type { RemovePlan, SkillRow, TargetRow } from "../api/types";
 import { useAppStore } from "../stores/app";
@@ -25,6 +28,9 @@ const togglingKeys = reactive<Record<string, boolean>>({});
 
 const removeDialog = ref(false);
 const removePlan = ref<RemovePlan | null>(null);
+const aiCreateOpen = ref(false);
+const aiAuditSlug = ref<string | null>(null);
+const aiOptimizeSlug = ref<string | null>(null);
 
 const descExpanded = ref(false);
 const descOverflow = ref(false);
@@ -236,6 +242,13 @@ watch(() => route.query.q, applyRouteSearchSeed);
           </div>
           <button
             type="button"
+            class="btn sm ai"
+            @click="aiCreateOpen = true"
+          >
+            <span>{{ t("ai.createSkillBtn") }}</span>
+          </button>
+          <button
+            type="button"
             class="btn sm"
             :title="t('libraryExtra.marketInstallHint')"
             @click="router.push('/sources')"
@@ -343,6 +356,12 @@ watch(() => route.query.q, applyRouteSearchSeed);
       </div>
 
       <div class="insp-actions">
+        <button type="button" class="btn sm ai" @click="aiAuditSlug = selectedSkill.slug">
+          {{ t("ai.auditBtn") }}
+        </button>
+        <button type="button" class="btn sm ai" @click="aiOptimizeSlug = selectedSkill.slug">
+          {{ t("ai.optimizeBtn") }}
+        </button>
         <button type="button" class="btn sm tint" @click="openInGraph(selectedSkill.slug)">
           {{ t("libraryExtra.manageInGraph") }}
         </button>
@@ -408,6 +427,24 @@ watch(() => route.query.q, applyRouteSearchSeed);
         </div>
       </div>
     </AppOverlay>
+
+    <AiInstallModal
+      :open="aiCreateOpen"
+      mode="create"
+      @close="aiCreateOpen = false"
+      @installed="(slug) => { selectedSlug = slug; }"
+    />
+    <AiAuditModal
+      :open="aiAuditSlug !== null"
+      :slug="aiAuditSlug ?? ''"
+      @close="aiAuditSlug = null"
+    />
+    <AiOptimizeModal
+      :open="aiOptimizeSlug !== null"
+      :slug="aiOptimizeSlug ?? ''"
+      @close="aiOptimizeSlug = null"
+      @applied="store.loadSkills()"
+    />
   </div>
 </template>
 

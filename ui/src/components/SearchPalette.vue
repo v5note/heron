@@ -13,7 +13,7 @@ import { useRouter } from "vue-router";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import AppIcon, { type IconName } from "./AppIcon.vue";
 import { api } from "../api";
-import type { MarketInfo, MarketItem } from "../api/types";
+import type { AiSemanticHit, MarketInfo, MarketItem } from "../api/types";
 import { useAppStore } from "../stores/app";
 
 const props = defineProps<{ open: boolean }>();
@@ -43,11 +43,12 @@ interface Item {
   /** 市场行的"直接安装"动作，复用 SourcesView 的 market_plan + install_skill 流程。 */
   install?: { marketId: string; itemKey: string; url: string; slug: string };
 }
-type ItemGroup = "nav" | "skill" | "detected" | "favorite" | "upgrade" | "client" | "market";
+type ItemGroup = "nav" | "skill" | "ai" | "detected" | "favorite" | "upgrade" | "client" | "market";
 
 const GROUP_LABEL: Record<ItemGroup, string> = {
   nav: "palette.groupNav",
   skill: "palette.groupSkill",
+  ai: "ai.semanticGroup",
   detected: "palette.groupDetected",
   favorite: "palette.groupFavorite",
   upgrade: "palette.groupUpgrade",
@@ -57,6 +58,7 @@ const GROUP_LABEL: Record<ItemGroup, string> = {
 const GROUP_ICON: Record<ItemGroup, IconName> = {
   nav: "chevron",
   skill: "sparkles",
+  ai: "sparkles",
   detected: "discover",
   favorite: "star",
   upgrade: "upgrades",
@@ -132,7 +134,40 @@ async function runMarketSearch(q: string) {
   marketLoading.value = false;
 }
 
+const aiHitsRaw = ref<AiSemanticHit[]>([]);
+const aiLoading = ref(false);
+const aiSearched = ref(false);
+
+async function runAiSemanticSearch() {
+  const q = term.value.trim();
+  if (!q || aiLoading.value) return;
+  aiLoading.value = true;
+  aiSearched.value = false;
+  try {
+    aiHitsRaw.value = await api.aiSemanticSearch(q, 8);
+    aiSearched.value = true;
+  } catch (e) {
+    store.fail(e);
+  } finally {
+    aiLoading.value = false;
+  }
+}
+
+const aiHits = computed<Item[]>(() =>
+  aiHitsRaw.value.map((h) => ({
+    key: `ai:${h.slug}`,
+    group: "ai" as ItemGroup,
+    icon: GROUP_ICON.ai,
+    title: h.slug,
+    subtitle: `${Math.round(h.score * 100)}% · ${h.reason}`,
+    to: "/library",
+    query: { q: h.slug },
+  })),
+);
+
 watch(needle, (q) => {
+  aiHitsRaw.value = [];
+  aiSearched.value = false;
   clearTimeout(marketTimer);
   marketTimer = window.setTimeout(() => void runMarketSearch(q), 350);
 });
@@ -310,12 +345,13 @@ const navHits = computed<Item[]>(() => {
   return out;
 });
 
-const ORDER: ItemGroup[] = ["nav", "skill", "detected", "favorite", "upgrade", "client", "market"];
+const ORDER: ItemGroup[] = ["nav", "skill", "ai", "detected", "favorite", "upgrade", "client", "market"];
 
 const groups = computed(() => {
   const byGroup: Record<ItemGroup, Item[]> = {
     nav: navHits.value,
     skill: skillHits.value,
+    ai: aiHits.value,
     detected: detectedHits.value,
     favorite: favoriteHits.value,
     upgrade: upgradeHits.value,
@@ -377,6 +413,9 @@ watch(
       term.value = "";
       marketItems.value = [];
       marketLoading.value = false;
+      aiHitsRaw.value = [];
+      aiLoading.value = false;
+      aiSearched.value = false;
       active.value = 0;
       nextTick(() => input.value?.focus());
     } else {
@@ -407,6 +446,18 @@ const noResult = computed(() => hasTerm.value && flat.value.length === 0 && !mar
           @keydown="onKey"
         />
         <span v-if="marketLoading" class="p-spinner" aria-hidden="true" />
+      </div>
+
+      <div v-if="hasTerm" class="p-ai-bar">
+        <button
+          type="button"
+          class="btn sm ai"
+          :disabled="aiLoading"
+          @click="runAiSemanticSearch"
+        >
+          {{ aiLoading ? t("ai.semanticSearching") : t("ai.semanticSearchBtn", { q: term.trim() }) }}
+        </button>
+        <span v-if="aiSearched && !aiHitsRaw.length" class="p-ai-empty">{{ t("ai.semanticEmpty") }}</span>
       </div>
 
       <div ref="listEl" class="palette-list">
@@ -485,6 +536,8 @@ const noResult = computed(() => hasTerm.value && flat.value.length === 0 && !mar
 }
 @keyframes p-spin { to { transform: rotate(360deg); } }
 
+.p-ai-bar { display: flex; align-items: center; gap: 10px; padding: 8px 16px; border-bottom: 1px solid var(--line); background: var(--fill-quaternary); }
+.p-ai-empty { font-size: 11.5px; color: var(--dim); }
 .palette-list { flex: 1; min-height: 0; overflow: auto; padding: 6px 0; }
 .p-hint { margin: 0; padding: 20px 16px; color: var(--dim); font-size: 12.5px; line-height: 1.5; }
 .p-group { padding: 4px 0; }

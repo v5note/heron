@@ -635,3 +635,107 @@ a { color: var(--accent); }
 /* Windows modal alignment */
 :root[data-platform="windows"] .dialog { border-radius: 8px; }
 :root[data-platform="windows"] .overlay-foot .right { flex-direction: row-reverse; }
+
+/* ---------- Heron AI visual tokens & primitives ---------- */
+:root[data-color-mode="light"] {
+  --ai: #6d28d9;
+  --ai-soft: rgba(109, 40, 217, 0.10);
+  --ai-border: rgba(109, 40, 217, 0.24);
+  --ai-text: #5b21b6;
+}
+:root[data-color-mode="dark"] {
+  --ai: #a78bfa;
+  --ai-soft: rgba(167, 139, 250, 0.16);
+  --ai-border: rgba(167, 139, 250, 0.30);
+  --ai-text: #c4b5fd;
+}
+
+.btn.ai {
+  background: var(--ai-soft);
+  border-color: var(--ai-border);
+  color: var(--ai-text);
+}
+.btn.ai:hover {
+  background: color-mix(in srgb, var(--ai) 18%, transparent);
+  border-color: var(--ai);
+}
+.btn.ai-solid {
+  background: var(--ai);
+  border-color: var(--ai);
+  color: #ffffff;
+}
+.btn.ai-solid:hover {
+  opacity: 0.9;
+  background: var(--ai);
+}
+.chip.ai {
+  color: var(--ai-text);
+  background: var(--ai-soft);
+  border-color: var(--ai-border);
+}
+.ai-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: var(--radius);
+  background: var(--ai-soft);
+  border: 1px solid var(--ai-border);
+  color: var(--ai-text);
+  font-size: 12.5px;
+}
+.ai-risk-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+.ai-risk-badge.safe, .ai-risk-badge.low {
+  color: var(--good);
+  background: color-mix(in srgb, var(--good) 14%, transparent);
+}
+.ai-risk-badge.medium {
+  color: var(--warn);
+  background: color-mix(in srgb, var(--warn) 14%, transparent);
+}
+.ai-risk-badge.high, .ai-risk-badge.critical {
+  color: var(--bad);
+  background: color-mix(in srgb, var(--bad) 14%, transparent);
+}
+.ai-textarea {
+  width: 100%;
+  min-height: 96px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line-strong);
+  background: var(--raised);
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  line-height: 1.5;
+  resize: vertical;
+  outline: none;
+}
+.ai-textarea:focus {
+  border-color: var(--ai);
+}
+.ai-code-editor {
+  width: 100%;
+  min-height: 220px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line-strong);
+  background: var(--raised);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.6;
+  resize: vertical;
+  outline: none;
+}
+.ai-code-editor:focus {
+  border-color: var(--ai);
+}

@@ -1,0 +1,45 @@
+//! `heron-ai`: Read-only AI capability layer for Heron.
+//!
+//! Architectural invariant: this crate NEVER writes to `~/.heron/skills/`, client skill
+//! directories, or SQLite. It only reads bounded inputs, invokes pluggable AI providers
+//! (Local Coding Agent CLI / HTTP LLM / Mock), and returns structured virtual plans/reports.
+
+pub mod config;
+pub mod fetch;
+pub mod prompts;
+pub mod provider;
+pub mod redact;
+pub mod schema;
+pub mod tasks;
+
+pub use config::{
+    resolve_api_key, store_api_key, AiConfig, AiProviderKind, CliProviderStatus, ModelTier,
+    ProviderHealth,
+};
+pub use fetch::{collect_source, validate_generated_rel_path, CollectedSource, SourceKind};
+pub use provider::{
+    build_provider, build_provider_for_probe, detect_cli_providers, AiProvider, CliAgentProvider,
+    CompletionRequest, CompletionResponse, HttpLlmProvider, MockAiProvider, ProgressSink,
+};
+pub use redact::redact_secrets;
+pub use tasks::audit::{
+    compute_content_hash, run_audit_with_provider, run_static_audit, AuditFileInput, AuditFinding,
+    AuditReport, FindingSeverity, RiskLevel, AUDIT_RULES_VERSION,
+};
+pub use tasks::discover::{
+    plan_discover_action_plan, plan_discover_audit, plan_discover_dedup, plan_discover_merge,
+    plan_discover_summarize, DiscoverActionPlan, DiscoverAiSummary, DiscoverCompatAudit,
+    DiscoverCompatIssue, DiscoverDedupGroup, DiscoverDedupReport, DiscoverMergePlan,
+    DiscoverPlanItem, DiscoveredSkillSnapshot, StagedPatch,
+};
+pub use tasks::install::{
+    plan_create_skill, plan_universal_install, sanitize_slug, AiInstallPlan, GeneratedFile,
+};
+pub use tasks::merge::{plan_conflict_merge, AiMergeSuggestion};
+pub use tasks::optimize::{plan_optimize_skill, AiOptimizePlan};
+pub use tasks::recommend::{
+    plan_project_recommendations, AiProjectRecommendReport, AiProjectRecommendation,
+};
+pub use tasks::semantics::{
+    plan_detect_conflicts, plan_semantic_search, AiSemanticHit, AiSkillConflict, SkillCatalogEntry,
+};

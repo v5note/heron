@@ -14,6 +14,10 @@ import type {
   RemoveOutcome, RemovePlan,
   ScanReport, SkillRow, StarPrompt, TargetRow, TrashEntry, TrashPreview, UnknownAgentCandidate,
   UpgradeCandidate, UpgradeOutcome, VisibilityReport,
+  AdoptMergedOutcome, AiConfig, AiInstallApplyOutcome, AiInstallPlan, AiMergeSuggestion,
+  AiOptimizeApplyOutcome, AiOptimizePlan, AiProjectRecommendReport, AiSemanticHit, AiSkillConflict,
+  AuditReport, CliProviderStatus, DiscoverActionPlan, DiscoverAiSummary, DiscoverCompatAudit,
+  DiscoverDedupReport, DiscoverMergePlan, ProviderHealth,
 } from "./types";
 
 export interface AppError {
@@ -236,6 +240,45 @@ export const api = {
     call<BackupRetentionPolicy>("backups_policy_set", { policy }),
   /** (Re)build the tray icon's menu. Calling it again with new labels replaces the menu in place. */
   trayInstall: (items: TrayItem[]) => call<null>("tray_install", { items }),
+
+  // ---- Heron AI commands ----
+  aiGetConfig: () => call<AiConfig>("ai_get_config"),
+  aiSetConfig: (config: AiConfig, apiKey?: string | null) =>
+    call<AiConfig>("ai_set_config", { config, apiKey: apiKey ?? null }),
+  aiTestConnection: (config?: AiConfig | null) =>
+    call<ProviderHealth>("ai_test_connection", { config: config ?? null }),
+  aiDetectCliProviders: () => call<CliProviderStatus[]>("ai_detect_cli_providers"),
+  aiCancelTask: () => call<boolean>("ai_cancel_task"),
+  aiInstallPlan: (input: string, preferredSlug?: string | null) =>
+    call<AiInstallPlan>("ai_install_plan", { input, preferredSlug: preferredSlug ?? null }),
+  aiCreatePlan: (requirement: string, preferredSlug?: string | null) =>
+    call<AiInstallPlan>("ai_create_plan", { requirement, preferredSlug: preferredSlug ?? null }),
+  aiInstallApply: (plan: AiInstallPlan, forceOverrideCritical = false) =>
+    call<AiInstallApplyOutcome>("ai_install_apply", { plan, forceOverrideCritical }),
+  aiAuditSkill: (slug: string, useAi = true, forceRefresh = false) =>
+    call<AuditReport>("ai_audit_skill", { slug, useAi, forceRefresh }),
+  aiAuditAll: (useAi = true) => call<AuditReport[]>("ai_audit_all", { useAi }),
+  aiMergeConflict: (slug: string, relPath: string, base: string, local: string, upstream: string) =>
+    call<AiMergeSuggestion>("ai_merge_conflict", { slug, relPath, base, local, upstream }),
+  aiOptimizePlan: (slug: string, targetTokens?: number | null) =>
+    call<AiOptimizePlan>("ai_optimize_plan", { slug, targetTokens: targetTokens ?? null }),
+  aiOptimizeApply: (plan: AiOptimizePlan) =>
+    call<AiOptimizeApplyOutcome>("ai_optimize_apply", { plan }),
+  aiSemanticSearch: (query: string, limit = 10) =>
+    call<AiSemanticHit[]>("ai_semantic_search", { query, limit }),
+  aiDoctorConflicts: () => call<AiSkillConflict[]>("ai_doctor_conflicts"),
+  aiRecommendProject: (projectPath: string) =>
+    call<AiProjectRecommendReport>("ai_recommend_project", { projectPath }),
+  aiDiscoverSummarize: (detectedPath: string) =>
+    call<DiscoverAiSummary>("ai_discover_summarize", { detectedPath }),
+  aiDiscoverAudit: (detectedPath: string) =>
+    call<DiscoverCompatAudit>("ai_discover_audit", { detectedPath }),
+  aiDiscoverMergePlan: (slug: string, detectedPaths: string[]) =>
+    call<DiscoverMergePlan>("ai_discover_merge_plan", { slug, detectedPaths }),
+  aiDiscoverDedup: () => call<DiscoverDedupReport>("ai_discover_dedup"),
+  aiDiscoverPlan: () => call<DiscoverActionPlan>("ai_discover_plan"),
+  adoptMerged: (slug: string, mergedContent: string, sourcePaths: string[]) =>
+    call<AdoptMergedOutcome>("adopt_merged", { slug, mergedContent, sourcePaths }),
 };
 
 /**

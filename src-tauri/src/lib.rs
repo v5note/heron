@@ -4,6 +4,7 @@
 //! event streaming (`tasks`), system tray (`tray`), and thin IPC handlers (`commands`).
 
 mod commands;
+mod commands_ai;
 mod single_instance;
 mod state;
 mod tasks;
@@ -18,6 +19,7 @@ use heron_service::Ctx;
 use tauri::Manager;
 
 use commands::*;
+use commands_ai::*;
 use state::{AppState, TaskFlags};
 use tasks::checks::{
     doctor_cancel, doctor_start, upgrades_check_cancel, upgrades_check_start, verify_cancel,
@@ -80,6 +82,7 @@ pub fn run() {
             verify: TaskFlags::default(),
             doctor: TaskFlags::default(),
             upgrades: TaskFlags::default(),
+            ai: TaskFlags::default(),
             tray: Mutex::new(None),
             tray_up: Arc::new(AtomicBool::new(false)),
         })
@@ -158,6 +161,28 @@ pub fn run() {
             backups_policy_get,
             backups_policy_set,
             tray_install,
+            ai_get_config,
+            ai_set_config,
+            ai_test_connection,
+            ai_detect_cli_providers,
+            ai_cancel_task,
+            ai_install_plan,
+            ai_create_plan,
+            ai_install_apply,
+            ai_audit_skill,
+            ai_audit_all,
+            ai_merge_conflict,
+            ai_optimize_plan,
+            ai_optimize_apply,
+            ai_semantic_search,
+            ai_doctor_conflicts,
+            ai_recommend_project,
+            ai_discover_summarize,
+            ai_discover_audit,
+            ai_discover_merge_plan,
+            ai_discover_dedup,
+            ai_discover_plan,
+            adopt_merged,
         ])
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {

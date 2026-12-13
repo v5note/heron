@@ -113,6 +113,15 @@ pub enum ErrorCode {
     UpstreamGone,
     Pinned,
     DirtyWorktree,
+    // ai
+    AiNotConfigured,
+    AiProviderUnavailable,
+    AiAuthFailed,
+    AiRateLimited,
+    AiTimeout,
+    AiSchemaInvalid,
+    AiSourceFetchFailed,
+    AiSafetyBlocked,
     // system
     DbCorrupt,
     Cancelled,
@@ -149,6 +158,14 @@ impl ErrorCode {
         ErrorCode::UpstreamGone,
         ErrorCode::Pinned,
         ErrorCode::DirtyWorktree,
+        ErrorCode::AiNotConfigured,
+        ErrorCode::AiProviderUnavailable,
+        ErrorCode::AiAuthFailed,
+        ErrorCode::AiRateLimited,
+        ErrorCode::AiTimeout,
+        ErrorCode::AiSchemaInvalid,
+        ErrorCode::AiSourceFetchFailed,
+        ErrorCode::AiSafetyBlocked,
         ErrorCode::DbCorrupt,
         ErrorCode::Cancelled,
         ErrorCode::Internal,
@@ -185,6 +202,14 @@ impl ErrorCode {
             ErrorCode::UpstreamGone => "E_UPSTREAM_GONE",
             ErrorCode::Pinned => "E_PINNED",
             ErrorCode::DirtyWorktree => "E_DIRTY_WORKTREE",
+            ErrorCode::AiNotConfigured => "E_AI_NOT_CONFIGURED",
+            ErrorCode::AiProviderUnavailable => "E_AI_PROVIDER_UNAVAILABLE",
+            ErrorCode::AiAuthFailed => "E_AI_AUTH_FAILED",
+            ErrorCode::AiRateLimited => "E_AI_RATE_LIMITED",
+            ErrorCode::AiTimeout => "E_AI_TIMEOUT",
+            ErrorCode::AiSchemaInvalid => "E_AI_SCHEMA_INVALID",
+            ErrorCode::AiSourceFetchFailed => "E_AI_SOURCE_FETCH_FAILED",
+            ErrorCode::AiSafetyBlocked => "E_AI_SAFETY_BLOCKED",
             ErrorCode::DbCorrupt => "E_DB_CORRUPT",
             ErrorCode::Cancelled => "E_CANCELLED",
             ErrorCode::Internal => "E_INTERNAL",
@@ -200,6 +225,11 @@ impl ErrorCode {
                 | ErrorCode::MarketUnavailable
                 | ErrorCode::Cancelled
                 | ErrorCode::Permission
+                | ErrorCode::AiProviderUnavailable
+                | ErrorCode::AiRateLimited
+                | ErrorCode::AiTimeout
+                | ErrorCode::AiSchemaInvalid
+                | ErrorCode::AiSourceFetchFailed
         )
     }
 
@@ -224,7 +254,16 @@ fn severity_of(code: &str) -> Severity {
 fn is_retryable(code: &str) -> bool {
     matches!(
         code,
-        "E_NETWORK" | "E_CLONE_TIMEOUT" | "E_MARKET_UNAVAILABLE" | "E_CANCELLED" | "E_PERMISSION"
+        "E_NETWORK"
+            | "E_CLONE_TIMEOUT"
+            | "E_MARKET_UNAVAILABLE"
+            | "E_CANCELLED"
+            | "E_PERMISSION"
+            | "E_AI_PROVIDER_UNAVAILABLE"
+            | "E_AI_RATE_LIMITED"
+            | "E_AI_TIMEOUT"
+            | "E_AI_SCHEMA_INVALID"
+            | "E_AI_SOURCE_FETCH_FAILED"
     ) || severity_of(code) != Severity::Error
 }
 

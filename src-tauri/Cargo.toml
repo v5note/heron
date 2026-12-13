@@ -21,6 +21,7 @@ heron-scan = { path = "../crates/heron-scan" }
 heron-vcs = { path = "../crates/heron-vcs" }
 heron-source = { path = "../crates/heron-source" }
 heron-projection = { path = "../crates/heron-projection" }
+heron-ai = { path = "../crates/heron-ai" }
 heron-service = { path = "../crates/heron-service" }
 # `tray-icon` is what makes `tauri::tray` exist at all — it is not in tauri's default set — and
 # `image-png` decodes the tray assets embedded with `include_bytes!`.

@@ -3,6 +3,8 @@
 // them over nor writes anything for them: this page reads the disk and shows what is there.
 import { computed, onMounted, reactive, ref } from "vue";
 import { useI18n } from "vue-i18n";
+import AiInstallModal from "../components/AiInstallModal.vue";
+import AiRecommendModal from "../components/AiRecommendModal.vue";
 import AppIcon from "../components/AppIcon.vue";
 import { api } from "../api";
 import type { DiscoveredProject, ProjectSkill } from "../api/types";
@@ -162,6 +164,18 @@ const filteredSkills = computed(() => {
   });
 });
 
+const recommendOpen = ref(false);
+const createModalOpen = ref(false);
+const createInitialSlug = ref("");
+const createInitialPrompt = ref("");
+
+function onCreateRecommended(payload: { slug: string; prompt: string }) {
+  recommendOpen.value = false;
+  createInitialSlug.value = payload.slug;
+  createInitialPrompt.value = payload.prompt;
+  createModalOpen.value = true;
+}
+
 onMounted(discover);
 </script>
 
@@ -274,10 +288,15 @@ onMounted(discover);
                   {{ displayPath(active, store.home) }}
                 </div>
               </div>
-              <button type="button" class="btn sm" @click="openFolder(active)">
-                <AppIcon name="external" :size="12" />
-                <span>{{ t("projects.openFolder") }}</span>
-              </button>
+              <div class="proj-summary-actions">
+                <button type="button" class="btn sm ai" @click="recommendOpen = true">
+                  {{ t("ai.recommendBtn") }}
+                </button>
+                <button type="button" class="btn sm" @click="openFolder(active)">
+                  <AppIcon name="external" :size="12" />
+                  <span>{{ t("projects.openFolder") }}</span>
+                </button>
+              </div>
             </div>
 
             <div v-if="skills.length > 0" class="proj-filter-bar">
@@ -373,6 +392,20 @@ onMounted(discover);
         </template>
       </div>
     </div>
+
+    <AiRecommendModal
+      :open="recommendOpen && Boolean(active)"
+      :project-path="active || ''"
+      @close="recommendOpen = false"
+      @create-skill="onCreateRecommended"
+    />
+    <AiInstallModal
+      :open="createModalOpen"
+      mode="create"
+      :initial-slug="createInitialSlug"
+      :initial-input="createInitialPrompt"
+      @close="createModalOpen = false"
+    />
   </section>
 </template>
 
@@ -578,6 +611,12 @@ onMounted(discover);
   align-items: center;
   gap: 12px;
   min-width: 0;
+}
+.proj-summary-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
 }
 .proj-summary-ic {
   width: 36px;

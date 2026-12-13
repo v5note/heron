@@ -533,3 +533,233 @@ export interface BackupRetentionPolicy {
   maxCount: number | null;
   keepPerSlug: number | null;
 }
+
+// ---------- Heron AI DTOs ----------
+
+export type AiProviderKind =
+  | "cli_claude"
+  | "cli_codex"
+  | "cli_opencode"
+  | "http_openai"
+  | "http_anthropic"
+  | "http_ollama";
+
+export type RiskLevel = "safe" | "low" | "medium" | "high" | "critical";
+export type FindingSeverity = "info" | "low" | "medium" | "high" | "critical";
+
+export interface AiConfig {
+  enabled: boolean;
+  provider: AiProviderKind;
+  cli_binary_override: string | null;
+  cli_extra_args: string[];
+  http_base_url: string;
+  http_model_fast: string;
+  http_model_strong: string;
+  auto_audit_on_install: boolean;
+  block_critical: boolean;
+  ai_adapt_on_project: boolean;
+  api_key_configured: boolean;
+}
+
+export interface ProviderHealth {
+  ok: boolean;
+  provider_id: string;
+  detail: string;
+  latency_ms: number;
+  model_fast: string | null;
+  model_strong: string | null;
+}
+
+export interface CliProviderStatus {
+  id: string;
+  provider: AiProviderKind;
+  name: string;
+  binary: string;
+  command_preview: string;
+  installed: boolean;
+  version: string | null;
+  path: string | null;
+}
+
+export interface AuditFinding {
+  severity: FindingSeverity;
+  category: string;
+  file: string;
+  line_hint: number | null;
+  title: string;
+  detail: string;
+  recommendation: string;
+  source: string;
+}
+
+export interface AuditReport {
+  slug: string;
+  content_hash: string;
+  rules_version: string;
+  score: number;
+  risk_level: RiskLevel;
+  summary: string;
+  findings: AuditFinding[];
+  ai_enhanced: boolean;
+  model_used: string | null;
+}
+
+export interface GeneratedFile {
+  rel_path: string;
+  content: string;
+  rationale: string;
+}
+
+export interface AiInstallPlan {
+  suggested_slug: string;
+  display_name: string;
+  description: string;
+  origin_format: string;
+  origin_url: string | null;
+  converted_by_ai: boolean;
+  files: GeneratedFile[];
+  summary: string;
+  warnings: string[];
+  audit_preview: AuditReport;
+  model_used: string;
+}
+
+export interface AiInstallApplyOutcome {
+  slug: string;
+  path: string;
+  files_written: number;
+  body_tokens: number;
+}
+
+export interface AiMergeSuggestion {
+  merged_content: string;
+  summary: string;
+  preserved_local: string[];
+  adopted_upstream: string[];
+  confidence: number;
+  model_used: string;
+}
+
+export interface AiOptimizePlan {
+  slug: string;
+  before_tokens: number;
+  after_tokens: number;
+  saved_tokens: number;
+  optimized_skill_md: string;
+  extracted_references: GeneratedFile[];
+  changes: string[];
+  model_used: string;
+}
+
+export interface AiOptimizeApplyOutcome {
+  slug: string;
+  backup_path: string;
+  before_tokens: number;
+  after_tokens: number;
+  references_written: number;
+}
+
+export interface AiSemanticHit {
+  slug: string;
+  score: number;
+  reason: string;
+}
+
+export interface AiSkillConflict {
+  kind: string;
+  severity: string;
+  slugs: string[];
+  title: string;
+  detail: string;
+  suggestion: string;
+}
+
+export interface AiProjectRecommendation {
+  slug: string;
+  title: string;
+  source: string;
+  reason: string;
+  matched_signals: string[];
+  create_prompt: string | null;
+}
+
+export interface AiProjectRecommendReport {
+  project_path: string;
+  detected_stack: string[];
+  recommendations: AiProjectRecommendation[];
+  model_used: string;
+}
+
+export interface DiscoverAiSummary {
+  detected_id: string;
+  slug: string;
+  summary: string;
+  tags: string[];
+  adopt_recommendation: string;
+  model_used: string;
+}
+
+export interface StagedPatch {
+  rel_path: string;
+  original_content: string;
+  patched_content: string;
+  note: string;
+}
+
+export interface DiscoverCompatIssue {
+  severity: string;
+  kind: string;
+  detail: string;
+  suggestion: string;
+}
+
+export interface DiscoverCompatAudit {
+  detected_id: string;
+  slug: string;
+  compatible: boolean;
+  issues: DiscoverCompatIssue[];
+  staged_patch: StagedPatch | null;
+  model_used: string;
+}
+
+export interface DiscoverMergePlan {
+  slug: string;
+  variant_ids: string[];
+  merged_content: string;
+  summary: string;
+  highlights: string[];
+  model_used: string;
+}
+
+export interface DiscoverDedupGroup {
+  group_title: string;
+  detected_ids: string[];
+  existing_hub_slug: string | null;
+  recommendation: string;
+  reason: string;
+}
+
+export interface DiscoverDedupReport {
+  groups: DiscoverDedupGroup[];
+  model_used: string;
+}
+
+export interface DiscoverPlanItem {
+  detected_id: string;
+  slug: string;
+  action: "adopt" | "merge" | "skip" | string;
+  reason: string;
+}
+
+export interface DiscoverActionPlan {
+  summary: string;
+  items: DiscoverPlanItem[];
+  model_used: string;
+}
+
+export interface AdoptMergedOutcome {
+  slug: string;
+  path: string;
+  sources_marked: number;
+  body_tokens: number;
+}

@@ -4,6 +4,7 @@ import { useI18n } from "vue-i18n";
 import { useRoute, useRouter } from "vue-router";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import AppIcon from "../components/AppIcon.vue";
+import AiInstallModal from "../components/AiInstallModal.vue";
 import DistributeModal from "../components/DistributeModal.vue";
 import { api } from "../api";
 import type { InstallPlan, InstallPreview, MarketInfo, MarketItem } from "../api/types";
@@ -45,6 +46,7 @@ const results = ref<Record<string, ResultGroup>>({});
 
 // Distribute sheet state (install -> select Agents -> project immediately).
 const distOpen = ref(false);
+const aiInstallOpen = ref(false);
 const distProps = reactive<{
   inputUrl: string;
   subpath: string | null;
@@ -247,10 +249,15 @@ watch(() => route.query.q, () => void applyRouteSearchSeed());
       <div class="direct-card">
         <div class="direct-head">
           <strong>{{ t("sourcesExtra.installBtn") }}</strong>
-          <span v-if="paste.trim() && pasteParsed.kind === 'bad'" class="chip plain bad">{{ t("sources.pasteBad") }}</span>
-          <span v-else-if="paste.trim() && pasteParsed.kind === 'repo'" class="chip plain good">
-            {{ pasteParsed.owner }}/{{ pasteParsed.repo }}
-          </span>
+          <div style="display: flex; align-items: center; gap: 6px;">
+            <span v-if="paste.trim() && pasteParsed.kind === 'bad'" class="chip plain bad">{{ t("sources.pasteBad") }}</span>
+            <span v-else-if="paste.trim() && pasteParsed.kind === 'repo'" class="chip plain good">
+              {{ pasteParsed.owner }}/{{ pasteParsed.repo }}
+            </span>
+            <button type="button" class="btn sm ai" @click="aiInstallOpen = true">
+              {{ t("ai.universalInstallBtn") }}
+            </button>
+          </div>
         </div>
         <div class="direct-input-row">
           <input
@@ -394,6 +401,13 @@ watch(() => route.query.q, () => void applyRouteSearchSeed());
       :already-installed-slug="distProps.alreadyInstalledSlug"
       @close="distOpen = false"
       @done="paste = ''"
+    />
+    <AiInstallModal
+      :open="aiInstallOpen"
+      mode="install"
+      :initial-input="paste"
+      @close="aiInstallOpen = false"
+      @installed="paste = ''"
     />
   </div>
 </template>

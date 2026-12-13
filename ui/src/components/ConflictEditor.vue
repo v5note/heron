@@ -1,7 +1,5 @@
 <script setup lang="ts">
-// Side-by-side conflict resolution (design §8.3): every file is decided explicitly, and the
-// component never guesses. "Save & retry" sends the chosen contents back to Rust, which commits
-// them and re-runs the upgrade.
+// Side-by-side conflict resolution (design §8.3) with optional AI three-way merge.
 import { computed, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { api } from "../api";
@@ -17,7 +15,10 @@ const { t } = useI18n();
 
 const payload = ref<ConflictPayload | null>(null);
 const index = ref(0);
-const choices = ref<Record<string, "ours" | "theirs">>({});
+const choices = ref<Record<string, "ours" | "theirs" | "ai">>({});
+const aiMerged = ref<Record<string, string>>({});
+const aiNotes = ref<Record<string, string[]>>({});
+const aiMerging = ref(false);
 const busy = ref(false);
 
 void (async () => {
@@ -33,14 +34,43 @@ void (async () => {
 const current = computed(() => payload.value?.files[index.value]);
 const decided = computed(() => Object.keys(choices.value).length);
 
+async function runAiMerge() {
+  const file = current.value;
+  if (!file) return;
+  aiMerging.value = true;
+  try {
+    const res = await api.aiMergeConflict(
+      props.slug,
+      file.path,
+      "",
+      file.before ?? "",
+      file.after ?? "",
+    );
+    aiMerged.value[file.path] = res.merged_content;
+    aiNotes.value[file.path] = [res.summary, ...res.preserved_local, ...res.adopted_upstream].filter(Boolean);
+    choices.value[file.path] = "ai";
+    store.toast("ok", t("ai.mergeApplied", { summary: res.summary }));
+  } catch (e) {
+    store.fail(e);
+  } finally {
+    aiMerging.value = false;
+  }
+}
+
 async function save() {
   if (!payload.value) return;
   busy.value = true;
   try {
-    const resolutions: [string, string][] = payload.value.files.map((file) => [
-      file.path,
-      choices.value[file.path] === "ours" ? file.before ?? "" : file.after ?? "",
-    ]);
+    const resolutions: [string, string][] = payload.value.files.map((file) => {
+      const mode = choices.value[file.path];
+      const content =
+        mode === "ai"
+          ? aiMerged.value[file.path] ?? file.after ?? ""
+          : mode === "ours"
+            ? file.before ?? ""
+            : file.after ?? "";
+      return [file.path, content];
+    });
     await api.resolve(props.slug, resolutions);
     store.toast("ok", t("conflict.resolved"));
     emit("done");
@@ -62,11 +92,30 @@ async function save() {
       <button class="icon-btn" @click="emit('cancel')"><AppIcon name="close" :size="15" /></button>
     </div>
     <div class="overlay-body">
-      <div class="tabs">
-        <button v-for="(file, i) in payload?.files ?? []" :key="file.path" class="tab" :class="{ on: i === index }" @click="index = i">
-          {{ file.path }}
+      <div class="tabs-bar">
+        <div class="tabs">
+          <button v-for="(file, i) in payload?.files ?? []" :key="file.path" class="tab" :class="{ on: i === index }" @click="index = i">
+            {{ file.path }}
+            <span v-if="choices[file.path] === 'ai'" class="chip ai">AI</span>
+          </button>
+        </div>
+        <button v-if="current" class="btn sm ai" :disabled="aiMerging || busy" @click="runAiMerge">
+          {{ aiMerging ? t("ai.merging") : t("ai.mergeBtn") }}
         </button>
       </div>
+
+      <div v-if="current && choices[current.path] === 'ai'" class="ai-merge-pane">
+        <div v-if="aiNotes[current.path]?.length" class="ai-banner">
+          <strong>{{ t("ai.mergeNotes") }}:</strong>
+          <span>{{ aiNotes[current.path].join(" · ") }}</span>
+        </div>
+        <textarea
+          v-model="aiMerged[current.path]"
+          class="ai-code-editor"
+          rows="12"
+        />
+      </div>
+
       <div v-if="current" class="split">
         <div>
           <div class="pane-head">
@@ -99,9 +148,11 @@ async function save() {
 </template>
 
 <style scoped>
+.tabs-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 .tabs { display: flex; gap: 6px; flex-wrap: wrap; }
-.tab { height: 28px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); font-size: 12px; color: var(--dim); }
+.tab { height: 28px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); font-size: 12px; color: var(--dim); display: inline-flex; align-items: center; gap: 6px; }
 .tab.on { background: var(--text); border-color: var(--text); color: var(--bg); font-weight: 600; }
 .pane-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; color: var(--dim); font-size: 12px; }
-.pane { min-height: 220px; }
+.pane { min-height: 200px; }
+.ai-merge-pane { display: flex; flex-direction: column; gap: 8px; }
 </style>

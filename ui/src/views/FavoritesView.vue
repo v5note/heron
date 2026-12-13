@@ -5,6 +5,7 @@ import { useRoute } from "vue-router";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import AppIcon from "../components/AppIcon.vue";
 import AppOverlay from "../components/AppOverlay.vue";
+import AiInstallModal from "../components/AiInstallModal.vue";
 import DistributeModal from "../components/DistributeModal.vue";
 import { api } from "../api";
 import type { FavoriteRow, InstallCandidate, InstallPreview } from "../api/types";
@@ -43,6 +44,14 @@ const formMarket = ref<string | null>(null);
 
 // Distribute modal for one-click install + sync to agents.
 const distOpen = ref(false);
+const aiFavOpen = ref(false);
+const aiFavInput = ref("");
+const aiFavSlug = ref("");
+function openAiFavInstall(fav: FavoriteRow) {
+  aiFavInput.value = fav.url;
+  aiFavSlug.value = fav.name;
+  aiFavOpen.value = true;
+}
 const distProps = reactive({
   inputUrl: "",
   subpath: null as string | null,
@@ -341,7 +350,8 @@ watch(
         <p class="app-desc-2">{{ row.fav.description || row.fav.url }}</p>
 
         <div class="app-card-foot">
-          <div style="display: flex; gap: 4px">
+          <div style="display: flex; gap: 4px; flex-wrap: wrap;">
+            <button type="button" class="btn sm ai" @click="openAiFavInstall(row.fav)">{{ t("ai.favSmartInstall") }}</button>
             <button type="button" class="btn sm ghost" @click="openEditDrawer(row.fav)">{{ t("menu.edit") }}</button>
             <button type="button" class="btn sm ghost" @click="removeFavorite(row.fav)">
               <AppIcon name="trash" :size="13" />
@@ -453,6 +463,13 @@ watch(
       :suggested-slug="distProps.suggestedSlug"
       :already-installed-slug="distProps.alreadyInstalledSlug"
       @close="distOpen = false"
+    />
+    <AiInstallModal
+      :open="aiFavOpen"
+      mode="install"
+      :initial-input="aiFavInput"
+      :initial-slug="aiFavSlug"
+      @close="aiFavOpen = false"
     />
   </div>
 </template>

@@ -1,5 +1,6 @@
 //! Repositories. Each module is a thin, testable layer over SQL — no business rules.
 
+pub mod ai;
 pub mod binding;
 pub mod client;
 pub mod detected;

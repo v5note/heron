@@ -7,8 +7,9 @@ import AppOverlay from "../components/AppOverlay.vue";
 import MarkdownView from "../components/MarkdownView.vue";
 import { api } from "../api";
 import type {
-  AppPaths, BackupEntry, BackupPreview, BackupRetentionPolicy, BackupsSummary,
-  ProxyConfig, PruneReport, PruneRequest, TrashEntry, TrashPreview,
+  AiConfig, AiProviderKind, AppPaths, BackupEntry, BackupPreview, BackupRetentionPolicy,
+  BackupsSummary, CliProviderStatus, ProviderHealth, ProxyConfig, PruneReport, PruneRequest,
+  TrashEntry, TrashPreview,
 } from "../api/types";
 import { checkForUpdate, formatUpdaterError, installUpdate, type UpdateInfo } from "../api/updater";
 import { setLocale } from "../i18n";
@@ -20,9 +21,9 @@ import {
 } from "../utils/shortcuts";
 import pkg from "../../package.json";
 
-type SettingsSection = "appearance" | "general" | "shortcuts" | "dataPaths" | "backups" | "system";
+type SettingsSection = "appearance" | "general" | "ai" | "shortcuts" | "dataPaths" | "backups" | "system";
 
-const VALID_SECTIONS: SettingsSection[] = ["appearance", "general", "shortcuts", "dataPaths", "backups", "system"];
+const VALID_SECTIONS: SettingsSection[] = ["appearance", "general", "ai", "shortcuts", "dataPaths", "backups", "system"];
 const route = useRoute();
 const store = useAppStore();
 const { t, locale } = useI18n();
@@ -31,6 +32,7 @@ const activeSection = ref<SettingsSection>("appearance");
 const navItems: { id: SettingsSection; icon: IconName; color: string; labelKey: string }[] = [
   { id: "appearance", icon: "sparkles", color: "#5856d6", labelKey: "settings.appearance" },
   { id: "general", icon: "settings", color: "#8e8e93", labelKey: "settings.general" },
+  { id: "ai", icon: "sparkles", color: "#7c3aed", labelKey: "ai.tabTitle" },
   { id: "shortcuts", icon: "bolt", color: "#af52de", labelKey: "settings.shortcuts" },
   { id: "dataPaths", icon: "projects", color: "#ff9500", labelKey: "settings.dataPaths" },
   { id: "backups", icon: "archive", color: "#007aff", labelKey: "settings.backups" },
@@ -40,12 +42,122 @@ const navItems: { id: SettingsSection; icon: IconName; color: string; labelKey: 
 function selectSection(id: SettingsSection) {
   stopRecording();
   activeSection.value = id;
-  if (id === "dataPaths") {
+  if (id === "ai") {
+    void loadAiConfig();
+    void detectCliProviders();
+  } else if (id === "dataPaths") {
     void loadTrash();
     void loadBackups();
   } else if (id === "backups") {
     void loadBackups();
     void loadBackupPolicy();
+  }
+}
+
+/* ---------- AI 引擎配置 ---------- */
+const aiConfig = ref<AiConfig>({
+  enabled: false,
+  provider: "cli_claude",
+  cli_binary_override: null,
+  cli_extra_args: [],
+  http_base_url: "https://api.openai.com/v1",
+  http_model_fast: "gpt-4o-mini",
+  http_model_strong: "gpt-4o",
+  auto_audit_on_install: true,
+  block_critical: true,
+  ai_adapt_on_project: true,
+  api_key_configured: false,
+});
+const aiApiKey = ref("");
+const aiSaving = ref(false);
+const aiTesting = ref(false);
+const aiHealth = ref<ProviderHealth | null>(null);
+const cliProviders = ref<CliProviderStatus[]>([]);
+const cliDetecting = ref(false);
+
+const aiProviderMode = computed<"cli" | "http">({
+  get: () => (aiConfig.value.provider.startsWith("cli_") ? "cli" : "http"),
+  set: (mode) => {
+    if (mode === "cli" && !aiConfig.value.provider.startsWith("cli_")) {
+      aiConfig.value.provider = "cli_claude";
+    } else if (mode === "http" && aiConfig.value.provider.startsWith("cli_")) {
+      aiConfig.value.provider = "http_openai";
+    }
+  },
+});
+
+const httpFormatOptions: { value: AiProviderKind; label: string; defaultUrl: string }[] = [
+  { value: "http_openai", label: "OpenAI Compatible", defaultUrl: "https://api.openai.com/v1" },
+  { value: "http_anthropic", label: "Anthropic Claude", defaultUrl: "https://api.anthropic.com" },
+  { value: "http_ollama", label: "Ollama (Local)", defaultUrl: "http://127.0.0.1:11434" },
+];
+
+function onHttpFormatChange(next: AiProviderKind) {
+  aiConfig.value.provider = next;
+  const preset = httpFormatOptions.find((o) => o.value === next);
+  if (preset && !aiConfig.value.http_base_url.trim()) {
+    aiConfig.value.http_base_url = preset.defaultUrl;
+  }
+}
+
+async function loadAiConfig() {
+  try {
+    aiConfig.value = await api.aiGetConfig();
+  } catch {
+    // Silent fallback in browser preview.
+  }
+}
+
+async function detectCliProviders() {
+  if (cliDetecting.value) return;
+  cliDetecting.value = true;
+  try {
+    cliProviders.value = await api.aiDetectCliProviders();
+  } catch {
+    cliProviders.value = [];
+  } finally {
+    cliDetecting.value = false;
+  }
+}
+
+function selectCliProvider(item: CliProviderStatus) {
+  aiConfig.value.provider = item.provider;
+  if (item.path) {
+    aiConfig.value.cli_binary_override = null;
+  }
+}
+
+async function saveAiConfig() {
+  if (aiSaving.value) return;
+  aiSaving.value = true;
+  try {
+    const keyArg = aiApiKey.value.trim() ? aiApiKey.value.trim() : null;
+    aiConfig.value = await api.aiSetConfig(aiConfig.value, keyArg);
+    aiApiKey.value = "";
+    store.toast("ok", t("ai.savedToast"));
+  } catch (e) {
+    store.fail(e);
+  } finally {
+    aiSaving.value = false;
+  }
+}
+
+async function testAiConnection() {
+  if (aiTesting.value) return;
+  aiTesting.value = true;
+  aiHealth.value = null;
+  try {
+    const res = await api.aiTestConnection(aiConfig.value);
+    aiHealth.value = res;
+    if (res.ok) {
+      store.toast("ok", t("ai.testOk", { provider: res.provider_id, ms: res.latency_ms }));
+    } else {
+      store.toast("warn", t("ai.testFail", { detail: res.detail }));
+    }
+  } catch (e) {
+    store.fail(e);
+  } finally {
+    aiTesting.value = false;
   }
 }
 
@@ -1122,6 +1234,238 @@ onBeforeUnmount(stopRecording);
                 />
               </div>
             </div>
+          </div>
+        </template>
+
+        <!-- 2.5 AI Engine -->
+        <template v-else-if="activeSection === 'ai'">
+          <div class="set-group">
+            <div class="insp-group-label">
+              <span>{{ t("ai.tabTitle") }}</span>
+              <span class="chip ai">{{ t("ai.badge") }}</span>
+            </div>
+            <div class="trash-callout">{{ t("ai.tabLead") }}</div>
+            <div class="inset-group">
+              <div class="inset-row">
+                <div class="row-info">
+                  <div class="row-name">{{ t("ai.enableLabel") }}</div>
+                  <div class="row-meta">{{ t("ai.enableHint") }}</div>
+                </div>
+                <button
+                  type="button"
+                  class="native-switch"
+                  :class="{ on: aiConfig.enabled }"
+                  role="switch"
+                  :aria-checked="aiConfig.enabled"
+                  @click="aiConfig.enabled = !aiConfig.enabled"
+                />
+              </div>
+            </div>
+          </div>
+
+          <div class="set-group">
+            <div class="insp-group-label">
+              <span>{{ t("ai.providerGroup") }}</span>
+            </div>
+            <div class="inset-group">
+              <div class="inset-row">
+                <div class="row-info">
+                  <div class="row-name">{{ t("ai.providerGroup") }}</div>
+                </div>
+                <div class="seg-control" role="group">
+                  <button
+                    type="button"
+                    :class="{ active: aiProviderMode === 'cli' }"
+                    @click="aiProviderMode = 'cli'"
+                  >
+                    {{ t("ai.providerCli") }}
+                  </button>
+                  <button
+                    type="button"
+                    :class="{ active: aiProviderMode === 'http' }"
+                    @click="aiProviderMode = 'http'"
+                  >
+                    {{ t("ai.providerHttp") }}
+                  </button>
+                </div>
+              </div>
+
+              <template v-if="aiProviderMode === 'cli'">
+                <div class="inset-row block">
+                  <div class="ai-cli-head">
+                    <div class="row-name">{{ t("ai.cliDetectTitle") }}</div>
+                    <button type="button" class="btn sm ghost" :disabled="cliDetecting" @click="detectCliProviders">
+                      <AppIcon name="refresh" :size="12" :class="{ spin: cliDetecting }" />
+                      <span>{{ t("ai.cliDetectBtn") }}</span>
+                    </button>
+                  </div>
+                  <div class="ai-cli-grid">
+                    <button
+                      v-for="item in cliProviders"
+                      :key="item.id"
+                      type="button"
+                      class="ai-cli-card"
+                      :class="{ on: aiConfig.provider === item.provider, missing: !item.installed }"
+                      @click="selectCliProvider(item)"
+                    >
+                      <div class="ai-cli-top">
+                        <strong>{{ item.name }}</strong>
+                        <span class="chip" :class="item.installed ? 'good' : 'neutral'">
+                          {{ item.installed ? t("ai.cliAvailable") : t("ai.cliMissing") }}
+                        </span>
+                      </div>
+                      <div class="row-meta mono">{{ item.version || item.command_preview }}</div>
+                      <div v-if="item.path" class="row-meta mono ai-cli-path" :title="item.path">{{ item.path }}</div>
+                    </button>
+                  </div>
+                </div>
+
+                <div class="inset-row">
+                  <div class="row-info">
+                    <div class="row-name">{{ t("ai.cliKindLabel") }}</div>
+                  </div>
+                  <div class="row-ctrl">
+                    <select v-model="aiConfig.provider" class="backup-select">
+                      <option value="cli_claude">Claude Code (claude)</option>
+                      <option value="cli_codex">Codex CLI (codex)</option>
+                      <option value="cli_opencode">OpenCode (opencode)</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div class="inset-row block">
+                  <div class="row-info">
+                    <div class="row-name">{{ t("ai.cliModelLabel") }}</div>
+                  </div>
+                  <input
+                    v-model="aiConfig.cli_binary_override"
+                    type="text"
+                    class="ai-field-input mono"
+                    :placeholder="t('ai.cliModelPh')"
+                  />
+                </div>
+              </template>
+
+              <template v-else>
+                <div class="inset-row">
+                  <div class="row-info">
+                    <div class="row-name">{{ t("ai.httpFormatLabel") }}</div>
+                  </div>
+                  <div class="row-ctrl">
+                    <select
+                      class="backup-select"
+                      :value="aiConfig.provider"
+                      @change="onHttpFormatChange(($event.target as HTMLSelectElement).value as AiProviderKind)"
+                    >
+                      <option v-for="opt in httpFormatOptions" :key="opt.value" :value="opt.value">
+                        {{ opt.label }}
+                      </option>
+                    </select>
+                  </div>
+                </div>
+
+                <div class="inset-row block">
+                  <div class="row-info">
+                    <div class="row-name">{{ t("ai.httpBaseUrlLabel") }}</div>
+                  </div>
+                  <input v-model="aiConfig.http_base_url" type="text" class="ai-field-input mono" />
+                </div>
+
+                <div class="inset-row block">
+                  <div class="row-info">
+                    <div class="row-name">{{ t("ai.httpFastModelLabel") }}</div>
+                  </div>
+                  <input v-model="aiConfig.http_model_fast" type="text" class="ai-field-input mono" />
+                </div>
+
+                <div class="inset-row block">
+                  <div class="row-info">
+                    <div class="row-name">{{ t("ai.httpStrongModelLabel") }}</div>
+                  </div>
+                  <input v-model="aiConfig.http_model_strong" type="text" class="ai-field-input mono" />
+                </div>
+
+                <div class="inset-row block">
+                  <div class="row-info">
+                    <div class="row-name">
+                      {{ t("ai.httpApiKeyLabel") }}
+                      <span v-if="aiConfig.api_key_configured" class="chip good">Keychain ✓</span>
+                    </div>
+                  </div>
+                  <input
+                    v-model="aiApiKey"
+                    type="password"
+                    autocomplete="off"
+                    class="ai-field-input mono"
+                    :placeholder="t('ai.httpApiKeyPh')"
+                  />
+                </div>
+              </template>
+            </div>
+          </div>
+
+          <div class="set-group">
+            <div class="insp-group-label">
+              <span>{{ t("ai.safetyGroup") }}</span>
+            </div>
+            <div class="inset-group">
+              <div class="inset-row">
+                <div class="row-info">
+                  <div class="row-name">{{ t("ai.autoAuditLabel") }}</div>
+                  <div class="row-meta">{{ t("ai.autoAuditHint") }}</div>
+                </div>
+                <button
+                  type="button"
+                  class="native-switch"
+                  :class="{ on: aiConfig.auto_audit_on_install }"
+                  role="switch"
+                  :aria-checked="aiConfig.auto_audit_on_install"
+                  @click="aiConfig.auto_audit_on_install = !aiConfig.auto_audit_on_install"
+                />
+              </div>
+
+              <div class="inset-row">
+                <div class="row-info">
+                  <div class="row-name">{{ t("ai.blockCriticalLabel") }}</div>
+                  <div class="row-meta">{{ t("ai.blockCriticalHint") }}</div>
+                </div>
+                <button
+                  type="button"
+                  class="native-switch"
+                  :class="{ on: aiConfig.block_critical }"
+                  role="switch"
+                  :aria-checked="aiConfig.block_critical"
+                  @click="aiConfig.block_critical = !aiConfig.block_critical"
+                />
+              </div>
+
+              <div class="inset-row">
+                <div class="row-info">
+                  <div class="row-name">{{ t("ai.adaptProjectLabel") }}</div>
+                  <div class="row-meta">{{ t("ai.adaptProjectHint") }}</div>
+                </div>
+                <button
+                  type="button"
+                  class="native-switch"
+                  :class="{ on: aiConfig.ai_adapt_on_project }"
+                  role="switch"
+                  :aria-checked="aiConfig.ai_adapt_on_project"
+                  @click="aiConfig.ai_adapt_on_project = !aiConfig.ai_adapt_on_project"
+                />
+              </div>
+            </div>
+          </div>
+
+          <div class="ai-actions-bar">
+            <button type="button" class="btn ai" :disabled="aiTesting" @click="testAiConnection">
+              {{ aiTesting ? t("ai.testing") : t("ai.testBtn") }}
+            </button>
+            <button type="button" class="btn ai-solid" :disabled="aiSaving" @click="saveAiConfig">
+              {{ t("ai.saveBtn") }}
+            </button>
+            <span v-if="aiHealth" class="row-meta">
+              {{ aiHealth.ok ? t("ai.testOk", { provider: aiHealth.provider_id, ms: aiHealth.latency_ms }) : t("ai.testFail", { detail: aiHealth.detail }) }}
+            </span>
           </div>
         </template>
 
@@ -2710,6 +3054,57 @@ onBeforeUnmount(stopRecording);
 .rn-overlay-body {
   max-height: 62vh;
   overflow-y: auto;
+}
+
+/* AI Engine Settings */
+.ai-cli-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.ai-cli-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 8px;
+}
+.ai-cli-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px;
+  text-align: left;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  transition: border-color 120ms var(--ease), background-color 120ms var(--ease);
+}
+.ai-cli-card:hover { border-color: var(--ai-border); }
+.ai-cli-card.on { border-color: var(--ai); background: var(--ai-soft); }
+.ai-cli-card.missing { opacity: 0.65; }
+.ai-cli-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 12.5px;
+}
+.ai-cli-path {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ai-field-input {
+  width: 100%;
+  height: 30px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+.ai-actions-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
 }
 
 @media (max-width: 820px) {

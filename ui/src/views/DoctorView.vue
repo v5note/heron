@@ -6,11 +6,12 @@ import { computed, onMounted, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRouter } from "vue-router";
 import ActionPill from "../components/ActionPill.vue";
+import AiAuditModal from "../components/AiAuditModal.vue";
 import AppIcon from "../components/AppIcon.vue";
 import AppOverlay from "../components/AppOverlay.vue";
 import PageHeader from "../components/PageHeader.vue";
 import { api } from "../api";
-import type { Issue, RemoveOutcome, RemovePlan } from "../api/types";
+import type { AiSkillConflict, AuditReport, Issue, RemoveOutcome, RemovePlan } from "../api/types";
 import { displayPath } from "../utils/paths";
 import { useAppStore } from "../stores/app";
 
@@ -252,6 +253,31 @@ async function runPurge() {
   await store.refreshAll();
   void store.runDoctor();
 }
+
+/* ---------- AI 深度体检（安全审计汇总 + 跨 Skill 触发冲突） ---------- */
+const aiDeepRunning = ref(false);
+const aiDeepChecked = ref(false);
+const aiAudits = ref<AuditReport[]>([]);
+const aiConflicts = ref<AiSkillConflict[]>([]);
+const auditModalSlug = ref("");
+
+async function runAiDeepDoctor() {
+  if (aiDeepRunning.value) return;
+  aiDeepRunning.value = true;
+  try {
+    const [audits, conflicts] = await Promise.all([
+      api.aiAuditAll(true),
+      api.aiDoctorConflicts(),
+    ]);
+    aiAudits.value = audits;
+    aiConflicts.value = conflicts;
+    aiDeepChecked.value = true;
+  } catch (e) {
+    store.fail(e);
+  } finally {
+    aiDeepRunning.value = false;
+  }
+}
 </script>
 
 <template>
@@ -278,6 +304,14 @@ async function runPurge() {
           @run="store.runDoctor()"
           @cancel="store.cancelDoctor()"
         />
+        <button
+          type="button"
+          class="btn ai"
+          :disabled="aiDeepRunning"
+          @click="runAiDeepDoctor"
+        >
+          {{ aiDeepRunning ? t("ai.doctorDeepRunning") : t("ai.doctorDeepBtn") }}
+        </button>
         <!-- 批量修复坏链 -->
         <template v-if="brokenLinkIssues.length && !run.running">
           <button
@@ -379,6 +413,51 @@ async function runPurge() {
       </div>
     </div>
 
+    <!-- AI 深度体检结果 -->
+    <div v-if="aiDeepChecked" class="ai-deep-sections">
+      <div class="card ai-deep-card">
+        <div class="ai-deep-head">
+          <strong>{{ t("ai.doctorAuditSection", { n: aiAudits.length }) }}</strong>
+          <span class="muted">{{ t("ai.auditDisclaimer") }}</span>
+        </div>
+        <div v-if="aiAudits.length" class="ai-deep-list">
+          <button
+            v-for="rep in aiAudits"
+            :key="rep.slug"
+            type="button"
+            class="ai-deep-row"
+            @click="auditModalSlug = rep.slug"
+          >
+            <span class="mono ai-deep-slug">{{ rep.slug }}</span>
+            <span class="ai-risk-badge" :class="rep.risk_level">{{ t(`ai.risk.${rep.risk_level}`) }}</span>
+            <span class="mono muted">{{ rep.score }}/100</span>
+            <span class="ai-deep-summary muted">{{ rep.summary }}</span>
+          </button>
+        </div>
+        <p v-else class="muted">{{ t("common.empty") }}</p>
+      </div>
+
+      <div class="card ai-deep-card">
+        <div class="ai-deep-head">
+          <strong>{{ t("ai.doctorConflictSection", { n: aiConflicts.length }) }}</strong>
+        </div>
+        <div v-if="aiConflicts.length" class="ai-deep-list">
+          <div v-for="(c, idx) in aiConflicts" :key="idx" class="ai-conflict-row">
+            <div class="ai-conflict-top">
+              <span class="ai-risk-badge" :class="c.severity">{{ c.severity }}</span>
+              <strong>{{ c.title }}</strong>
+              <span v-for="s in c.slugs" :key="s" class="chip mono">{{ s }}</span>
+            </div>
+            <p class="ai-conflict-detail">{{ c.detail }}</p>
+            <p v-if="c.suggestion" class="muted ai-conflict-detail">{{ c.suggestion }}</p>
+          </div>
+        </div>
+        <p v-else class="muted">{{ t("ai.doctorNoConflicts") }}</p>
+      </div>
+    </div>
+
+    <AiAuditModal :open="Boolean(auditModalSlug)" :slug="auditModalSlug" @close="auditModalSlug = ''" />
+
     <!-- 危险操作：先摆出每个 slug 会收回哪些链接，再要一次显式勾选。计划取回来之前不给确认。 -->
     <AppOverlay :open="purgeOpen" wide @close="closePurge">
       <header class="overlay-head">
@@ -478,4 +557,20 @@ async function runPurge() {
 .purge-links .path { display: inline-block; vertical-align: bottom; }
 .purge-ack { display: flex; align-items: flex-start; gap: 8px; font-size: 12.5px; line-height: 1.6; cursor: pointer; }
 .purge-ack input { margin-top: 2px; accent-color: var(--bad); }
+
+.ai-deep-sections { display: flex; flex-direction: column; gap: 14px; margin-top: 16px; }
+.ai-deep-card { padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
+.ai-deep-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; font-size: 13px; }
+.ai-deep-list { display: flex; flex-direction: column; gap: 6px; }
+.ai-deep-row {
+  display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 10px;
+  border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--fill-quaternary);
+  text-align: left; cursor: pointer;
+}
+.ai-deep-row:hover { border-color: var(--ai-border); background: var(--ai-soft); }
+.ai-deep-slug { font-weight: 600; flex: none; }
+.ai-deep-summary { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 12px; }
+.ai-conflict-row { padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--fill-quaternary); display: flex; flex-direction: column; gap: 4px; }
+.ai-conflict-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12.5px; }
+.ai-conflict-detail { margin: 0; font-size: 12px; line-height: 1.5; }
 </style>

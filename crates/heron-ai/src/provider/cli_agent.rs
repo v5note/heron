@@ -1,0 +1,374 @@
+//! Local coding agent CLI provider (`claude`, `codex`, `opencode`).
+//!
+//! Invokes the user's installed coding agent CLI in non-interactive, zero-tool text mode so
+//! users do not need a separate API key. Never passes write permissions to the subprocess.
+
+use std::io::Write;
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+use heron_core::{ErrorCode, Result};
+
+use crate::config::{AiConfig, AiProviderKind, CliProviderStatus, ProviderHealth};
+use crate::provider::{AiProvider, CompletionRequest, CompletionResponse, ProgressSink};
+
+pub struct CliAgentProvider {
+    config: AiConfig,
+}
+
+impl CliAgentProvider {
+    pub fn new(config: AiConfig) -> Self {
+        Self { config }
+    }
+
+    fn binary_name(&self) -> String {
+        if let Some(ref custom) = self.config.cli_binary_override {
+            let trimmed = custom.trim();
+            if !trimmed.is_empty() {
+                return trimmed.to_owned();
+            }
+        }
+        default_binary_for(self.config.provider).to_owned()
+    }
+
+    fn build_args(&self, prompt: &str) -> (Vec<String>, bool) {
+        let mut args = match self.config.provider {
+            AiProviderKind::CliClaude => vec![
+                "-p".to_owned(),
+                "--output-format".to_owned(),
+                "text".to_owned(),
+            ],
+            AiProviderKind::CliCodex => vec!["exec".to_owned(), "--color".to_owned(), "never".to_owned()],
+            AiProviderKind::CliOpencode => vec!["run".to_owned()],
+            _ => vec!["-p".to_owned()],
+        };
+        for extra in &self.config.cli_extra_args {
+            let t = extra.trim();
+            if !t.is_empty() {
+                args.push(t.to_owned());
+            }
+        }
+        // Pass prompt via stdin for claude/codex, or trailing arg for opencode
+        match self.config.provider {
+            AiProviderKind::CliOpencode => {
+                args.push(prompt.to_owned());
+                (args, false)
+            }
+            _ => (args, true),
+        }
+    }
+}
+
+impl AiProvider for CliAgentProvider {
+    fn id(&self) -> &'static str {
+        self.config.provider.as_str()
+    }
+
+    fn is_local(&self) -> bool {
+        false
+    }
+
+    fn health_check(&self) -> Result<ProviderHealth> {
+        let start = Instant::now();
+        let bin = self.binary_name();
+        let resolved = find_in_path(&bin);
+        let Some(path) = resolved else {
+            return Ok(ProviderHealth {
+                ok: false,
+                provider_id: self.id().to_owned(),
+                detail: format!("binary_not_found:{bin}"),
+                latency_ms: start.elapsed().as_millis() as u64,
+                model_fast: None,
+                model_strong: None,
+            });
+        };
+
+        let out = Command::new(&path).arg("--version").output();
+        let latency_ms = start.elapsed().as_millis() as u64;
+        match out {
+            Ok(o) if o.status.success() => {
+                let ver = String::from_utf8_lossy(&o.stdout)
+                    .lines()
+                    .next()
+                    .unwrap_or("ok")
+                    .trim()
+                    .to_owned();
+                Ok(ProviderHealth {
+                    ok: true,
+                    provider_id: self.id().to_owned(),
+                    detail: ver,
+                    latency_ms,
+                    model_fast: Some(bin.clone()),
+                    model_strong: Some(bin),
+                })
+            }
+            Ok(o) => {
+                let err = String::from_utf8_lossy(&o.stderr).trim().to_owned();
+                Ok(ProviderHealth {
+                    ok: false,
+                    provider_id: self.id().to_owned(),
+                    detail: if err.is_empty() {
+                        format!("exit_code:{}", o.status.code().unwrap_or(-1))
+                    } else {
+                        err
+                    },
+                    latency_ms,
+                    model_fast: None,
+                    model_strong: None,
+                })
+            }
+            Err(e) => Ok(ProviderHealth {
+                ok: false,
+                provider_id: self.id().to_owned(),
+                detail: e.to_string(),
+                latency_ms,
+                model_fast: None,
+                model_strong: None,
+            }),
+        }
+    }
+
+    fn complete(
+        &self,
+        req: &CompletionRequest,
+        cancel: &AtomicBool,
+        sink: Option<&dyn ProgressSink>,
+    ) -> Result<CompletionResponse> {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(ErrorCode::Cancelled.msg().into());
+        }
+        let bin = self.binary_name();
+        let Some(bin_path) = find_in_path(&bin) else {
+            return Err(ErrorCode::AiProviderUnavailable
+                .msg()
+                .with("provider", self.id())
+                .with("detail", format!("binary not found: {bin}"))
+                .into());
+        };
+
+        if let Some(s) = sink {
+            s.on_stage("calling_provider", Some(self.id()));
+        }
+
+        let combined_prompt = format!(
+            "{}\n\n---\n\n{}",
+            req.system_prompt.trim(),
+            req.user_prompt.trim()
+        );
+        let (args, use_stdin) = self.build_args(&combined_prompt);
+
+        let mut cmd = Command::new(&bin_path);
+        cmd.args(&args)
+            .stdin(if use_stdin {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            })
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+
+        let mut child = cmd.spawn().map_err(|e| {
+            ErrorCode::AiProviderUnavailable
+                .msg()
+                .with("provider", self.id())
+                .with("detail", e.to_string())
+        })?;
+
+        if use_stdin {
+            if let Some(mut stdin) = child.stdin.take() {
+                let _ = stdin.write_all(combined_prompt.as_bytes());
+            }
+        }
+
+        let deadline = Instant::now() + Duration::from_secs(req.timeout_secs.max(15));
+        loop {
+            if cancel.load(Ordering::Relaxed) {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(ErrorCode::Cancelled.msg().into());
+            }
+            if Instant::now() >= deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(ErrorCode::AiTimeout
+                    .msg()
+                    .with("provider", self.id())
+                    .with("timeout_secs", req.timeout_secs)
+                    .into());
+            }
+            match child.try_wait() {
+                Ok(Some(_)) => break,
+                Ok(None) => std::thread::sleep(Duration::from_millis(80)),
+                Err(e) => {
+                    return Err(ErrorCode::AiProviderUnavailable
+                        .msg()
+                        .with("provider", self.id())
+                        .with("detail", e.to_string())
+                        .into());
+                }
+            }
+        }
+
+        let output = child.wait_with_output().map_err(|e| {
+            ErrorCode::AiProviderUnavailable
+                .msg()
+                .with("provider", self.id())
+                .with("detail", e.to_string())
+        })?;
+
+        let stdout = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+
+        if !output.status.success() {
+            let lower = stderr.to_ascii_lowercase();
+            let code = if lower.contains("auth")
+                || lower.contains("login")
+                || lower.contains("unauthorized")
+                || lower.contains("api key")
+            {
+                ErrorCode::AiAuthFailed
+            } else if lower.contains("rate limit") || lower.contains("429") {
+                ErrorCode::AiRateLimited
+            } else {
+                ErrorCode::AiProviderUnavailable
+            };
+            return Err(code
+                .msg()
+                .with("provider", self.id())
+                .with("detail", if stderr.is_empty() { stdout } else { stderr })
+                .into());
+        }
+
+        if stdout.is_empty() {
+            return Err(ErrorCode::AiSchemaInvalid
+                .msg()
+                .with("detail", "empty output from cli provider")
+                .into());
+        }
+
+        Ok(CompletionResponse {
+            raw_text: stdout,
+            model_used: format!("{} ({})", self.id(), bin),
+            input_tokens: None,
+            output_tokens: None,
+        })
+    }
+}
+
+fn default_binary_for(provider: AiProviderKind) -> &'static str {
+    match provider {
+        AiProviderKind::CliClaude => "claude",
+        AiProviderKind::CliCodex => "codex",
+        AiProviderKind::CliOpencode => "opencode",
+        _ => "claude",
+    }
+}
+
+/// Detect installed local coding agent CLIs (`claude`, `codex`, `opencode`).
+pub fn detect_cli_providers() -> Vec<CliProviderStatus> {
+    let specs = [
+        (
+            "cli_claude",
+            AiProviderKind::CliClaude,
+            "Claude Code CLI",
+            "claude",
+            "claude -p --output-format text",
+        ),
+        (
+            "cli_codex",
+            AiProviderKind::CliCodex,
+            "Codex CLI",
+            "codex",
+            "codex exec --color never",
+        ),
+        (
+            "cli_opencode",
+            AiProviderKind::CliOpencode,
+            "OpenCode CLI",
+            "opencode",
+            "opencode run",
+        ),
+    ];
+
+    specs
+        .into_iter()
+        .map(|(id, provider, name, bin, preview)| {
+            if let Some(path) = find_in_path(bin) {
+                let version = Command::new(&path)
+                    .arg("--version")
+                    .output()
+                    .ok()
+                    .filter(|o| o.status.success())
+                    .and_then(|o| {
+                        String::from_utf8_lossy(&o.stdout)
+                            .lines()
+                            .next()
+                            .map(|s| s.trim().to_owned())
+                    })
+                    .filter(|s| !s.is_empty());
+                CliProviderStatus {
+                    id: id.to_owned(),
+                    provider,
+                    name: name.to_owned(),
+                    binary: bin.to_owned(),
+                    command_preview: preview.to_owned(),
+                    installed: true,
+                    version,
+                    path: Some(path.display().to_string()),
+                }
+            } else {
+                CliProviderStatus {
+                    id: id.to_owned(),
+                    provider,
+                    name: name.to_owned(),
+                    binary: bin.to_owned(),
+                    command_preview: preview.to_owned(),
+                    installed: false,
+                    version: None,
+                    path: None,
+                }
+            }
+        })
+        .collect()
+}
+
+/// Locate an executable by absolute path or by scanning `PATH` (plus common Homebrew / local bins
+/// on macOS where GUI apps may inherit a minimal `PATH`).
+pub fn find_in_path(binary: &str) -> Option<PathBuf> {
+    let direct = PathBuf::from(binary);
+    if direct.is_absolute() && direct.is_file() {
+        return Some(direct);
+    }
+
+    let mut search_dirs: Vec<PathBuf> = std::env::var_os("PATH")
+        .map(|p| std::env::split_paths(&p).collect())
+        .unwrap_or_default();
+
+    #[cfg(target_os = "macos")]
+    {
+        for extra in ["/opt/homebrew/bin", "/usr/local/bin"] {
+            let p = PathBuf::from(extra);
+            if !search_dirs.contains(&p) {
+                search_dirs.push(p);
+            }
+        }
+        if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
+            for rel in [".local/bin", ".npm-global/bin", ".cargo/bin", ".bun/bin"] {
+                let p = home.join(rel);
+                if !search_dirs.contains(&p) {
+                    search_dirs.push(p);
+                }
+            }
+        }
+    }
+
+    for dir in search_dirs {
+        let candidate = dir.join(binary);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    None
+}

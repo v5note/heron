@@ -9,6 +9,7 @@ members = [
     "crates/heron-git",
     "crates/heron-source",
     "crates/heron-projection",
+    "crates/heron-ai",
     "crates/heron-service",
     "crates/heron-cli",
     "src-tauri",
