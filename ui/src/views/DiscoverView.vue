@@ -3,7 +3,7 @@
 // preview live together so the user sees exactly what will move before anything moves.
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import { useRoute } from "vue-router";
+import { useRoute, useRouter } from "vue-router";
 import AppIcon from "../components/AppIcon.vue";
 import AppOverlay from "../components/AppOverlay.vue";
 import DetectedPreviewModal from "../components/DetectedPreviewModal.vue";
@@ -15,13 +15,14 @@ import { routeSearchSeed } from "../utils/routeQuery";
 import { api } from "../api";
 import type {
   AdoptPlan, DetectedMeta, DetectedRow, DiscoverActionPlan, DiscoverAiSummary,
-  DiscoverCompatAudit, DiscoverDedupReport, DiscoverMergePlan,
+  DiscoverCompatAudit, DiscoverDedupReport, DiscoverMergePlan, DiscoverPlanAction,
 } from "../api/types";
 import { useAppStore, type ProjectionMode } from "../stores/app";
 
 const store = useAppStore();
 const { t, te } = useI18n();
 const route = useRoute();
+const router = useRouter();
 const selected = ref<string[]>([]);
 /**
  * Where the content will live. `auto` follows each entry's plan, which is what protects a link the
@@ -150,6 +151,7 @@ watch(() => route.query.q, applyRouteSearchSeed);
 
 function closeFilterOnOutside(event: MouseEvent) {
   if (filterBox.value && !filterBox.value.contains(event.target as Node)) filterOpen.value = false;
+  if (aiMenuBox.value && !aiMenuBox.value.contains(event.target as Node)) aiMenuOpen.value = false;
 }
 
 function joinSkillMd(dir: string): string {
@@ -690,16 +692,71 @@ async function adopt() {
 
 /* ---------- AI 辅助收拢（方案、去重、摘要、兼容审计、多端变体合并） ---------- */
 type AiDiscoverModalKind = "plan" | "dedup" | "summary" | "compat" | "merge" | null;
+const PLAN_ACTIONS: DiscoverPlanAction[] = ["merge", "replace", "liveBind", "remove", "hold"];
+
+interface EditablePlanRow {
+  detected_id: string;
+  slug: string;
+  client_id: string | null;
+  action: DiscoverPlanAction;
+  reason: string;
+  checked: boolean;
+}
+
+const aiMenuOpen = ref(false);
+const aiMenuBox = ref<HTMLElement | null>(null);
 const aiModalKind = ref<AiDiscoverModalKind>(null);
 const aiLoading = ref(false);
+const aiBatchBusy = ref(false);
 const aiTargetName = ref("");
+const aiTargetPath = ref<string | null>(null);
 const aiPlan = ref<DiscoverActionPlan | null>(null);
+const editablePlanRows = ref<EditablePlanRow[]>([]);
+const applyingPlan = ref(false);
 const aiDedup = ref<DiscoverDedupReport | null>(null);
+const dedupBannerCollapsed = ref(false);
+const dedupBannerDismissed = ref(false);
 const aiSummary = ref<DiscoverAiSummary | null>(null);
 const aiCompat = ref<DiscoverCompatAudit | null>(null);
 const aiMerge = ref<DiscoverMergePlan | null>(null);
 const mergedDraft = ref("");
 const applyingMerged = ref(false);
+const summaryMap = ref<Record<string, DiscoverAiSummary>>({});
+const compatMap = ref<Record<string, DiscoverCompatAudit>>({});
+
+function ensureAiEnabled(): boolean {
+  if (store.aiEnabled) return true;
+  store.toast("warn", t("ai.disabledHint"), {
+    action: { label: t("ai.goSettings"), to: "/settings?section=ai" },
+  });
+  return false;
+}
+
+function slugKeyOf(row: DetectedRow): string {
+  return (row.observed_slug || baseOf(row.path)).toLowerCase();
+}
+
+/** 同名多端变体自动聚类（用于卡片高亮与一键对比合并）。 */
+const duplicateSlugMap = computed<Record<string, string[]>>(() => {
+  const bySlug = new Map<string, string[]>();
+  for (const r of rows.value) {
+    if (isBroken(r)) continue;
+    const key = slugKeyOf(r);
+    const list = bySlug.get(key) ?? [];
+    list.push(r.path);
+    bySlug.set(key, list);
+  }
+  const out: Record<string, string[]> = {};
+  for (const [slug, paths] of bySlug.entries()) {
+    if (paths.length >= 2) out[slug] = paths;
+  }
+  return out;
+});
+
+function duplicatePathsOf(row: DetectedRow): string[] | null {
+  if (isBroken(row)) return null;
+  return duplicateSlugMap.value[slugKeyOf(row)] ?? null;
+}
 
 const mergeableSelection = computed<{ slug: string; paths: string[] } | null>(() => {
   if (selected.value.length < 2) return null;
@@ -707,7 +764,7 @@ const mergeableSelection = computed<{ slug: string; paths: string[] } | null>(()
   if (picked.length < 2) return null;
   const bySlug = new Map<string, string[]>();
   for (const r of picked) {
-    const slug = (r.observed_slug || baseOf(r.path)).toLowerCase();
+    const slug = slugKeyOf(r);
     const list = bySlug.get(slug) ?? [];
     list.push(r.path);
     bySlug.set(slug, list);
@@ -718,17 +775,62 @@ const mergeableSelection = computed<{ slug: string; paths: string[] } | null>(()
   return null;
 });
 
+function normalizePlanAction(raw: string): DiscoverPlanAction {
+  const lower = raw.trim().toLowerCase();
+  if (lower === "merge") return "merge";
+  if (lower === "replace") return "replace";
+  if (lower === "livebind" || lower === "live_bind" || lower === "live-bind") return "liveBind";
+  if (lower === "remove" || lower === "delete" || lower === "trash") return "remove";
+  return "hold";
+}
+
+function planActionLabel(action: DiscoverPlanAction): string {
+  const key = `ai.discoverPlanActions.${action}`;
+  return te(key) ? t(key) : action;
+}
+
+const groupedPlanRows = computed(() =>
+  PLAN_ACTIONS.map((action) => ({
+    action,
+    rows: editablePlanRows.value.filter((r) => r.action === action),
+  })).filter((g) => g.rows.length > 0),
+);
+
+const checkedExecutablePlanRows = computed(() =>
+  editablePlanRows.value.filter((r) => r.checked && r.action !== "hold"),
+);
+
+const mergeCompanionFiles = computed(() => {
+  const list = aiMerge.value?.variants?.flatMap((v) => v.extra_files ?? []) ?? [];
+  return [...new Set(list)];
+});
+
 function closeAiModal() {
-  if (applyingMerged.value) return;
+  if (applyingMerged.value || applyingPlan.value) return;
   aiModalKind.value = null;
 }
 
 async function runAiDiscoverPlan() {
+  aiMenuOpen.value = false;
+  if (!ensureAiEnabled()) return;
   aiModalKind.value = "plan";
   aiPlan.value = null;
+  editablePlanRows.value = [];
   aiLoading.value = true;
   try {
-    aiPlan.value = await api.aiDiscoverPlan();
+    const plan = await api.aiDiscoverPlan();
+    aiPlan.value = plan;
+    editablePlanRows.value = plan.items.map((item) => {
+      const action = normalizePlanAction(item.action);
+      return {
+        detected_id: item.detected_id,
+        slug: item.slug,
+        client_id: item.client_id ?? null,
+        action,
+        reason: item.reason,
+        checked: action !== "hold",
+      };
+    });
   } catch (e) {
     store.fail(e);
     aiModalKind.value = null;
@@ -737,9 +839,40 @@ async function runAiDiscoverPlan() {
   }
 }
 
+async function applyDiscoverPlan() {
+  const items = checkedExecutablePlanRows.value;
+  if (!items.length || applyingPlan.value) return;
+  applyingPlan.value = true;
+  try {
+    const out = await api.aiDiscoverApplyPlan(
+      items.map((i) => ({ detected_id: i.detected_id, slug: i.slug, action: i.action })),
+    );
+    const ok =
+      out.merged.length + out.replaced.length + out.live_bound.length + out.removed.length;
+    store.toast(
+      out.errors.length ? "warn" : "ok",
+      t("ai.discoverPlanApplied", {
+        ok,
+        held: out.held.length,
+        failed: out.errors.length,
+      }),
+    );
+    aiModalKind.value = null;
+    await store.refreshAll();
+  } catch (e) {
+    store.fail(e);
+  } finally {
+    applyingPlan.value = false;
+  }
+}
+
 async function runAiDiscoverDedup() {
+  aiMenuOpen.value = false;
+  if (!ensureAiEnabled()) return;
   aiModalKind.value = "dedup";
   aiDedup.value = null;
+  dedupBannerDismissed.value = false;
+  dedupBannerCollapsed.value = false;
   aiLoading.value = true;
   try {
     aiDedup.value = await api.aiDiscoverDedup();
@@ -751,13 +884,70 @@ async function runAiDiscoverDedup() {
   }
 }
 
+async function runBatchAiSummary() {
+  aiMenuOpen.value = false;
+  if (!ensureAiEnabled() || aiBatchBusy.value) return;
+  const targets = (
+    selected.value.length
+      ? rows.value.filter((r) => selected.value.includes(r.path) && !isBroken(r))
+      : selectableVisible.value
+  ).slice(0, 12);
+  if (!targets.length) return;
+  aiBatchBusy.value = true;
+  try {
+    let ok = 0;
+    for (const row of targets) {
+      try {
+        summaryMap.value[row.path] = await api.aiDiscoverSummarize(row.path);
+        ok++;
+      } catch {
+        // Continue remaining items in batch.
+      }
+    }
+    if (ok > 0) store.toast("ok", t("ai.discoverBatchSummaryDone", { n: ok }));
+  } finally {
+    aiBatchBusy.value = false;
+  }
+}
+
+async function runBatchAiCompat() {
+  aiMenuOpen.value = false;
+  if (!ensureAiEnabled() || aiBatchBusy.value) return;
+  const targets = (
+    selected.value.length
+      ? rows.value.filter((r) => selected.value.includes(r.path) && !isBroken(r))
+      : selectableVisible.value
+  ).slice(0, 12);
+  if (!targets.length) return;
+  aiBatchBusy.value = true;
+  try {
+    let ok = 0;
+    for (const row of targets) {
+      try {
+        compatMap.value[row.path] = await api.aiDiscoverAudit(row.path);
+        ok++;
+      } catch {
+        // Continue remaining items in batch.
+      }
+    }
+    if (ok > 0) store.toast("ok", t("ai.discoverBatchCompatDone", { n: ok }));
+  } finally {
+    aiBatchBusy.value = false;
+  }
+}
+
 async function runAiSummary(row: DetectedRow) {
+  if (!ensureAiEnabled()) return;
   aiTargetName.value = nameOf(row);
+  aiTargetPath.value = row.path;
   aiModalKind.value = "summary";
-  aiSummary.value = null;
+  aiSummary.value = summaryMap.value[row.path] ?? null;
+  if (aiSummary.value) return;
   aiLoading.value = true;
   try {
-    aiSummary.value = await api.aiDiscoverSummarize(row.path);
+    const res = await api.aiDiscoverSummarize(row.path);
+    summaryMap.value[row.path] = res;
+    aiSummary.value = res;
   } catch (e) {
     store.fail(e);
     aiModalKind.value = null;
@@ -767,12 +957,36 @@ async function runAiSummary(row: DetectedRow) {
 }
 
 async function runAiCompatAudit(row: DetectedRow) {
+  if (!ensureAiEnabled()) return;
   aiTargetName.value = nameOf(row);
+  aiTargetPath.value = row.path;
   aiModalKind.value = "compat";
-  aiCompat.value = null;
+  aiCompat.value = compatMap.value[row.path] ?? null;
+  if (aiCompat.value) return;
   aiLoading.value = true;
   try {
-    aiCompat.value = await api.aiDiscoverAudit(row.path);
+    const res = await api.aiDiscoverAudit(row.path);
+    compatMap.value[row.path] = res;
+    aiCompat.value = res;
+  } catch (e) {
+    store.fail(e);
+    aiModalKind.value = null;
+  } finally {
+    aiLoading.value = false;
+  }
+}
+
+async function runAiMergeForGroup(slug: string, paths: string[]) {
+  if (!ensureAiEnabled() || paths.length < 2) return;
+  aiTargetName.value = slug;
+  aiModalKind.value = "merge";
+  aiMerge.value = null;
+  mergedDraft.value = "";
+  aiLoading.value = true;
+  try {
+    const plan = await api.aiDiscoverMergePlan(slug, paths);
+    aiMerge.value = plan;
+    mergedDraft.value = plan.merged_content;
   } catch (e) {
     store.fail(e);
     aiModalKind.value = null;
@@ -784,20 +998,28 @@ async function runAiCompatAudit(row: DetectedRow) {
 async function runAiMergeVariants() {
   const group = mergeableSelection.value;
   if (!group) return;
-  aiTargetName.value = group.slug;
-  aiModalKind.value = "merge";
-  aiMerge.value = null;
-  mergedDraft.value = "";
-  aiLoading.value = true;
+  await runAiMergeForGroup(group.slug, group.paths);
+}
+
+async function applyCompatPatch() {
+  const compat = aiCompat.value;
+  const targetPath = aiTargetPath.value;
+  if (!compat?.staged_patch || !targetPath || applyingMerged.value) return;
+  applyingMerged.value = true;
   try {
-    const plan = await api.aiDiscoverMergePlan(group.slug, group.paths);
-    aiMerge.value = plan;
-    mergedDraft.value = plan.merged_content;
+    const out = await api.adoptMerged(
+      compat.slug,
+      compat.staged_patch.patched_content,
+      [targetPath],
+      [compat.staged_patch],
+    );
+    store.toast("ok", t("ai.discoverPatchAdopted", { slug: out.slug }));
+    aiModalKind.value = null;
+    await store.refreshAll();
   } catch (e) {
     store.fail(e);
-    aiModalKind.value = null;
   } finally {
-    aiLoading.value = false;
+    applyingMerged.value = false;
   }
 }
 
@@ -848,12 +1070,32 @@ async function applyMergedVariant() {
               : t("discover.rows", { n: rows.length })
           }}
         </span>
-        <button type="button" class="btn ai" :disabled="aiLoading" @click="runAiDiscoverPlan">
-          {{ t("ai.discoverPlanBtn") }}
-        </button>
-        <button type="button" class="btn ai" :disabled="aiLoading" @click="runAiDiscoverDedup">
-          {{ t("ai.discoverDedupBtn") }}
-        </button>
+        <div ref="aiMenuBox" class="ai-menu-wrap" @keydown.esc="aiMenuOpen = false">
+          <button
+            type="button"
+            class="btn ai"
+            :disabled="aiLoading || aiBatchBusy"
+            :aria-expanded="aiMenuOpen"
+            @click="aiMenuOpen = !aiMenuOpen"
+          >
+            {{ aiBatchBusy ? t("ai.working") : t("ai.discoverAssistMenu") }}
+            <AppIcon name="chevron" :size="11" class="ai-menu-caret" />
+          </button>
+          <div v-if="aiMenuOpen" class="ai-dropdown" role="menu">
+            <button type="button" class="ai-dropdown-item" role="menuitem" @click="runAiDiscoverPlan">
+              {{ t("ai.discoverPlanBtn") }}
+            </button>
+            <button type="button" class="ai-dropdown-item" role="menuitem" @click="runAiDiscoverDedup">
+              {{ t("ai.discoverDedupBtn") }}
+            </button>
+            <button type="button" class="ai-dropdown-item" role="menuitem" @click="runBatchAiSummary">
+              {{ t("ai.discoverBatchSummary") }}
+            </button>
+            <button type="button" class="ai-dropdown-item" role="menuitem" @click="runBatchAiCompat">
+              {{ t("ai.discoverBatchCompat") }}
+            </button>
+          </div>
+        </div>
         <button
           v-if="mergeableSelection"
           type="button"
@@ -976,6 +1218,41 @@ async function applyMergedVariant() {
       </div>
     </div>
 
+    <div v-if="aiDedup && aiDedup.groups.length && !dedupBannerDismissed" class="ai-dedup-banner">
+      <div class="ai-dedup-head">
+        <span class="ai-dedup-title">
+          {{ t("ai.discoverDedupBannerTitle", { n: aiDedup.groups.length }) }}
+        </span>
+        <div class="ai-dedup-actions">
+          <button type="button" class="btn sm ghost" @click="dedupBannerCollapsed = !dedupBannerCollapsed">
+            {{ dedupBannerCollapsed ? t("common.expand") : t("common.collapse") }}
+          </button>
+          <button type="button" class="icon-btn" :title="t('common.close')" @click="dedupBannerDismissed = true">
+            <AppIcon name="close" :size="13" />
+          </button>
+        </div>
+      </div>
+      <div v-if="!dedupBannerCollapsed" class="ai-dedup-groups">
+        <div v-for="(g, i) in aiDedup.groups" :key="i" class="ai-dedup-row">
+          <div class="ai-dedup-info">
+            <strong>{{ g.group_title }}</strong>
+            <span class="chip ai">{{ g.recommendation }}</span>
+            <span v-if="g.existing_hub_slug" class="chip mono">Hub: {{ g.existing_hub_slug }}</span>
+            <span class="muted">{{ g.reason }}</span>
+          </div>
+          <button
+            v-if="g.detected_ids.length >= 2"
+            type="button"
+            class="btn sm ai-solid"
+            :disabled="aiLoading"
+            @click="runAiMergeForGroup(g.group_title, g.detected_ids)"
+          >
+            {{ t("ai.discoverMergeBtn") }}
+          </button>
+        </div>
+      </div>
+    </div>
+
     <div v-if="visible.length && view === 'grid'" class="grid">
       <article
         v-for="row in visible"
@@ -1016,9 +1293,27 @@ async function applyMergedVariant() {
           </div>
           <span v-if="!isBroken(row)" class="tick" :class="{ on: selected.includes(row.path) }" aria-hidden="true" />
         </header>
-        <p class="card-desc" :class="{ none: !descriptionOf(row) }" :title="descriptionOf(row) || undefined">
-          {{ descriptionOf(row) || t("discover.noDescription") }}
+        <p class="card-desc" :class="{ none: !summaryMap[row.path]?.summary && !descriptionOf(row) }" :title="summaryMap[row.path]?.summary || descriptionOf(row) || undefined">
+          {{ summaryMap[row.path]?.summary || descriptionOf(row) || t("discover.noDescription") }}
         </p>
+        <div v-if="summaryMap[row.path] || compatMap[row.path]" class="card-ai-meta">
+          <span v-for="tag in (summaryMap[row.path]?.tags ?? []).slice(0, 3)" :key="tag" class="chip ai plain">
+            #{{ tag }}
+          </span>
+          <span v-if="summaryMap[row.path]?.adopt_recommendation" class="chip neutral plain">
+            {{ summaryMap[row.path].adopt_recommendation }}
+          </span>
+          <button
+            v-if="compatMap[row.path]"
+            type="button"
+            class="chip plain"
+            :class="compatMap[row.path].compatible ? 'good' : 'warn'"
+            @click.stop.prevent="runAiCompatAudit(row)"
+            @keydown.stop
+          >
+            {{ compatMap[row.path].compatible ? t("ai.compatOk") : t("ai.discoverCompatRiskCount", { n: compatMap[row.path].issues.length }) }}
+          </button>
+        </div>
         <footer class="card-foot">
           <div class="card-addr-row">
             <span class="path card-addr" :title="row.path">{{ addressOf(row) }}</span>
@@ -1047,7 +1342,17 @@ async function applyMergedVariant() {
           </div>
           <div class="card-actions">
             <button
-              v-if="isForeignLink(row)"
+              v-if="duplicatePathsOf(row)"
+              type="button"
+              class="btn sm ai-solid card-project-btn"
+              :disabled="aiLoading"
+              @click.stop.prevent="runAiMergeForGroup(slugKeyOf(row), duplicatePathsOf(row)!)"
+              @keydown.stop
+            >
+              {{ t("ai.discoverMergeBtn") }}
+            </button>
+            <button
+              v-else-if="isForeignLink(row)"
               type="button"
               class="btn sm tint card-project-btn"
               :disabled="busy"
@@ -1145,6 +1450,16 @@ async function applyMergedVariant() {
             >{{ entryKindLabel(entryKindOf(row)) }}</span>
             <span v-if="row.kind !== 'skill'" class="chip neutral plain list-chip">{{ t(`discover.kinds.${row.kind}`) }}</span>
             <span v-if="row.frontmatter_ok === false" class="chip warn list-chip">{{ t("discover.needsAttention") }}</span>
+            <span v-for="tag in (summaryMap[row.path]?.tags ?? []).slice(0, 2)" :key="tag" class="chip ai plain list-chip">
+              #{{ tag }}
+            </span>
+            <span
+              v-if="compatMap[row.path]"
+              class="chip plain list-chip"
+              :class="compatMap[row.path].compatible ? 'good' : 'warn'"
+            >
+              {{ compatMap[row.path].compatible ? t("ai.compatOk") : t("ai.discoverCompatRiskCount", { n: compatMap[row.path].issues.length }) }}
+            </span>
           </div>
           <div class="list-meta">
             <span v-if="row.client_id" class="list-client">{{ clientLabel(row.client_id) }}</span>
@@ -1154,13 +1469,25 @@ async function applyMergedVariant() {
               <span class="list-sep">→</span>
               <span class="mono list-path" :title="linkTargetOf(row) ?? undefined">{{ displayPath(linkTargetOf(row)!, store.home) }}</span>
             </template>
-            <template v-else-if="descriptionOf(row)">
+            <template v-else-if="summaryMap[row.path]?.summary || descriptionOf(row)">
               <span class="list-sep">·</span>
-              <span class="list-desc" :title="descriptionOf(row)">{{ descriptionOf(row) }}</span>
+              <span class="list-desc" :title="summaryMap[row.path]?.summary || descriptionOf(row)">
+                {{ summaryMap[row.path]?.summary || descriptionOf(row) }}
+              </span>
             </template>
           </div>
         </div>
         <div class="list-actions">
+          <button
+            v-if="duplicatePathsOf(row)"
+            type="button"
+            class="btn sm ai-solid"
+            :disabled="aiLoading"
+            @click.stop.prevent="runAiMergeForGroup(slugKeyOf(row), duplicatePathsOf(row)!)"
+            @keydown.stop
+          >
+            {{ t("ai.discoverMergeBtn") }}
+          </button>
           <button
             v-if="isForeignLink(row) && linkTargetOf(row)"
             type="button"
@@ -1499,21 +1826,35 @@ async function applyMergedVariant() {
             {{ aiModalKind === "plan" ? t("ai.discoverPlanTitle") : aiModalKind === "dedup" ? t("ai.discoverDedupTitle") : aiModalKind === "summary" ? `${t("ai.discoverSummaryTitle")} · ${aiTargetName}` : aiModalKind === "compat" ? `${t("ai.discoverCompatTitle")} · ${aiTargetName}` : `${t("ai.discoverMergeTitle")} · ${aiTargetName}` }}
           </h3>
         </div>
-        <button type="button" class="icon-btn" :disabled="applyingMerged" @click="closeAiModal">
+        <button type="button" class="icon-btn" :disabled="applyingMerged || applyingPlan" @click="closeAiModal">
           <AppIcon name="close" :size="15" />
         </button>
       </div>
       <div class="overlay-body ai-disc-body">
-        <div v-if="aiLoading" class="ai-banner">{{ t("ai.working") }}</div>
+        <div v-if="aiLoading" class="ai-banner">
+          {{ store.aiProgress?.detail || store.aiProgress?.stage || t("ai.working") }}
+        </div>
 
         <template v-else-if="aiModalKind === 'plan' && aiPlan">
           <p class="ai-disc-summary">{{ aiPlan.summary }}</p>
-          <div v-for="item in aiPlan.items" :key="item.detected_id" class="ai-disc-item">
-            <div class="ai-disc-row">
-              <strong class="mono">{{ item.slug }}</strong>
-              <span class="chip ai">{{ item.action }}</span>
+          <div v-for="group in groupedPlanRows" :key="group.action" class="ai-plan-group">
+            <div class="ai-plan-group-head">
+              <strong>{{ planActionLabel(group.action) }}</strong>
+              <span class="chip neutral plain">{{ group.rows.length }}</span>
             </div>
-            <p class="muted ai-disc-note">{{ item.reason }}</p>
+            <div v-for="item in group.rows" :key="item.detected_id" class="ai-disc-item">
+              <div class="ai-disc-row">
+                <input v-model="item.checked" type="checkbox" :disabled="applyingPlan" />
+                <strong class="mono">{{ item.slug }}</strong>
+                <span v-if="item.client_id" class="chip neutral plain">{{ clientLabel(item.client_id) }}</span>
+                <select v-model="item.action" class="ai-plan-select" :disabled="applyingPlan">
+                  <option v-for="act in PLAN_ACTIONS" :key="act" :value="act">
+                    {{ planActionLabel(act) }}
+                  </option>
+                </select>
+              </div>
+              <p class="muted ai-disc-note">{{ item.reason }}</p>
+            </div>
           </div>
         </template>
 
@@ -1524,6 +1865,15 @@ async function applyMergedVariant() {
               <strong>{{ g.group_title }}</strong>
               <span class="chip ai">{{ g.recommendation }}</span>
               <span v-if="g.existing_hub_slug" class="chip mono">Hub: {{ g.existing_hub_slug }}</span>
+              <span class="spacer" />
+              <button
+                v-if="g.detected_ids.length >= 2"
+                type="button"
+                class="btn sm ai-solid"
+                @click="runAiMergeForGroup(g.group_title, g.detected_ids)"
+              >
+                {{ t("ai.discoverMergeBtn") }}
+              </button>
             </div>
             <p class="muted ai-disc-note">{{ g.reason }}</p>
             <div class="mono ai-disc-paths">{{ g.detected_ids.join(" · ") }}</div>
@@ -1533,7 +1883,7 @@ async function applyMergedVariant() {
         <template v-else-if="aiModalKind === 'summary' && aiSummary">
           <p class="ai-disc-summary">{{ aiSummary.summary }}</p>
           <div class="ai-disc-row">
-            <span v-for="tag in aiSummary.tags" :key="tag" class="chip ai">{{ tag }}</span>
+            <span v-for="tag in aiSummary.tags" :key="tag" class="chip ai">#{{ tag }}</span>
             <span class="chip">{{ aiSummary.adopt_recommendation }}</span>
           </div>
         </template>
@@ -1541,7 +1891,7 @@ async function applyMergedVariant() {
         <template v-else-if="aiModalKind === 'compat' && aiCompat">
           <div class="ai-disc-row">
             <span class="chip" :class="aiCompat.compatible ? 'good' : 'warn'">
-              {{ aiCompat.compatible ? "Compatible" : "Needs Patch" }}
+              {{ aiCompat.compatible ? t("ai.compatOk") : t("ai.compatNeedsFix") }}
             </span>
           </div>
           <div v-for="(iss, i) in aiCompat.issues" :key="i" class="ai-disc-item">
@@ -1567,13 +1917,65 @@ async function applyMergedVariant() {
           <ul v-if="aiMerge.highlights.length" class="ai-disc-highlights">
             <li v-for="(h, i) in aiMerge.highlights" :key="i">{{ h }}</li>
           </ul>
-          <textarea v-model="mergedDraft" class="ai-code-editor" rows="14" :disabled="applyingMerged" />
+          <div v-if="mergeCompanionFiles.length" class="ai-disc-companion">
+            {{ t("ai.discoverCompanionFiles", { files: mergeCompanionFiles.join(", ") }) }}
+          </div>
+          <div class="ai-merge-grid" :class="{ 'has-variants': (aiMerge.variants?.length ?? 0) > 0 }">
+            <div v-for="(v, idx) in (aiMerge.variants ?? []).slice(0, 2)" :key="v.detected_id" class="ai-merge-pane">
+              <div class="ai-merge-pane-head">
+                <span class="mono ai-merge-pane-title" :title="v.path">
+                  {{ v.client_id ? clientLabel(v.client_id) : `Variant ${idx === 0 ? 'A' : 'B'}` }}
+                </span>
+                <button
+                  type="button"
+                  class="btn sm"
+                  :disabled="applyingMerged"
+                  @click="mergedDraft = v.content"
+                >
+                  {{ t("ai.discoverKeepVariant", { label: idx === 0 ? "A" : "B" }) }}
+                </button>
+              </div>
+              <pre class="pre ai-merge-pre">{{ v.content }}</pre>
+            </div>
+            <div class="ai-merge-pane ai-merge-pane-merged">
+              <div class="ai-merge-pane-head">
+                <strong class="ai-merge-pane-title">{{ t("ai.discoverUseMerged") }}</strong>
+                <button
+                  type="button"
+                  class="btn sm ai"
+                  :disabled="applyingMerged"
+                  @click="mergedDraft = aiMerge.merged_content"
+                >
+                  {{ t("ai.discoverUseMerged") }}
+                </button>
+              </div>
+              <textarea v-model="mergedDraft" class="ai-code-editor" rows="15" :disabled="applyingMerged" />
+            </div>
+          </div>
         </template>
       </div>
       <div class="overlay-foot">
         <div class="right">
-          <button type="button" class="btn" :disabled="applyingMerged" @click="closeAiModal">
+          <button type="button" class="btn" :disabled="applyingMerged || applyingPlan" @click="closeAiModal">
             {{ t("common.close") }}
+          </button>
+          <button
+            v-if="aiModalKind === 'plan' && aiPlan"
+            type="button"
+            class="btn ai-solid"
+            :disabled="applyingPlan || !checkedExecutablePlanRows.length"
+            @click="applyDiscoverPlan"
+          >
+            {{ applyingPlan ? t("ai.applying") : t("ai.discoverPlanExecuteBtn", { n: checkedExecutablePlanRows.length }) }}
+          </button>
+          <button
+            v-if="aiModalKind === 'compat' && aiCompat?.staged_patch && aiTargetPath"
+            type="button"
+            class="btn ai-solid"
+            :disabled="applyingMerged"
+            @click="applyCompatPatch"
+          >
+            {{ applyingMerged ? t("ai.applying") : t("ai.discoverApplyPatchBtn") }}
           </button>
           <button
             v-if="aiModalKind === 'merge' && aiMerge"
@@ -1904,8 +2306,44 @@ async function applyMergedVariant() {
 .proj-agent-name { font-weight: 600; font-size: 13px; flex: none; }
 .proj-agent-path { flex: 1; font-size: 11px; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
+.ai-menu-wrap { position: relative; }
+.ai-menu-caret { transform: rotate(90deg); opacity: 0.75; }
+.ai-dropdown {
+  position: absolute; z-index: 35; top: calc(100% + 4px); right: 0; min-width: 190px;
+  display: flex; flex-direction: column; gap: 2px; padding: 4px;
+  border: 1px solid var(--line-strong); border-radius: var(--radius-sm);
+  background: var(--panel); box-shadow: var(--popover-shadow);
+}
+.ai-dropdown-item {
+  display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 10px;
+  border-radius: 5px; font-size: 12px; color: var(--text); text-align: left; white-space: nowrap;
+}
+.ai-dropdown-item:hover { background: var(--ai-tint); color: var(--ai); }
+.ai-dedup-banner {
+  margin-bottom: 12px; padding: 10px 12px; border-radius: var(--radius);
+  border: 1px solid color-mix(in srgb, var(--ai) 32%, var(--line));
+  background: color-mix(in srgb, var(--ai-tint) 70%, var(--group-bg));
+  display: flex; flex-direction: column; gap: 8px;
+}
+.ai-dedup-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.ai-dedup-title { font-size: 12.5px; font-weight: 600; color: var(--text); }
+.ai-dedup-actions { display: flex; align-items: center; gap: 6px; }
+.ai-dedup-groups { display: flex; flex-direction: column; gap: 6px; }
+.ai-dedup-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  padding: 7px 10px; border-radius: var(--radius-sm); background: var(--panel); border: 0.5px solid var(--line);
+}
+.ai-dedup-info { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; min-width: 0; flex: 1; }
+.card-ai-meta { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+.card-ai-meta .chip { height: 19px; padding: 0 7px; font-size: 10.5px; }
 .ai-disc-body { display: flex; flex-direction: column; gap: 10px; }
 .ai-disc-summary { margin: 0; font-size: 13px; line-height: 1.55; }
+.ai-plan-group { display: flex; flex-direction: column; gap: 6px; }
+.ai-plan-group-head { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--dim); }
+.ai-plan-select {
+  margin-left: auto; font: inherit; font-size: 11.5px; color: var(--text);
+  background: var(--panel); border: 1px solid var(--line-strong); border-radius: 5px; padding: 2px 6px;
+}
 .ai-disc-item { padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--fill-quaternary); display: flex; flex-direction: column; gap: 4px; }
 .ai-disc-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .ai-disc-note { margin: 0; font-size: 12px; line-height: 1.5; }
@@ -1913,4 +2351,15 @@ async function applyMergedVariant() {
 .ai-disc-patch { display: flex; flex-direction: column; gap: 6px; padding-top: 6px; border-top: 1px solid var(--line); }
 .ai-disc-pre { max-height: 280px; overflow: auto; }
 .ai-disc-highlights { margin: 0; padding-left: 18px; font-size: 12px; color: var(--dim); line-height: 1.5; }
+.ai-disc-companion { font-size: 11.5px; color: var(--dim); padding: 6px 10px; border-radius: var(--radius-sm); background: var(--fill-quaternary); border: 0.5px solid var(--line); }
+.ai-merge-grid { display: grid; grid-template-columns: 1fr; gap: 10px; }
+.ai-merge-grid.has-variants { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+@media (max-width: 900px) {
+  .ai-merge-grid.has-variants { grid-template-columns: 1fr; }
+}
+.ai-merge-pane { display: flex; flex-direction: column; gap: 6px; min-width: 0; border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 8px; background: var(--fill-quaternary); }
+.ai-merge-pane-merged { border-color: color-mix(in srgb, var(--ai) 45%, var(--line)); }
+.ai-merge-pane-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.ai-merge-pane-title { font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ai-merge-pre { margin: 0; max-height: 310px; overflow: auto; font-size: 11px; }
 </style>

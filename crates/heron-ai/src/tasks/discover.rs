@@ -64,9 +64,21 @@ pub struct DiscoverCompatAudit {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DiscoverMergeVariant {
+    pub detected_id: String,
+    pub client_id: String,
+    pub path: String,
+    pub content: String,
+    #[serde(default)]
+    pub extra_files: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DiscoverMergePlan {
     pub slug: String,
     pub variant_ids: Vec<String>,
+    #[serde(default)]
+    pub variants: Vec<DiscoverMergeVariant>,
     pub merged_content: String,
     pub summary: String,
     pub highlights: Vec<String>,
@@ -92,7 +104,9 @@ pub struct DiscoverDedupReport {
 pub struct DiscoverPlanItem {
     pub detected_id: String,
     pub slug: String,
-    /// `"adopt"` | `"merge"` | `"skip"`
+    #[serde(default)]
+    pub client_id: Option<String>,
+    /// `"merge"` | `"replace"` | `"liveBind"` | `"remove"` | `"hold"`
     pub action: String,
     pub reason: String,
 }
@@ -279,9 +293,44 @@ pub fn plan_discover_merge(
 
     let (raw, model_used): (RawDiscoverMerge, String) =
         complete_json(provider, &req, cancel, sink)?;
+    let variant_details: Vec<DiscoverMergeVariant> = variants
+        .iter()
+        .map(|v| {
+            let mut extra_files = Vec::new();
+            let p = std::path::Path::new(&v.path);
+            let dir = if p
+                .file_name()
+                .is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case("SKILL.md"))
+            {
+                p.parent().unwrap_or(p)
+            } else {
+                p
+            };
+            if let Ok(entries) = std::fs::read_dir(dir) {
+                for e in entries.flatten() {
+                    let name = e.file_name().to_string_lossy().to_string();
+                    if !name.eq_ignore_ascii_case("SKILL.md")
+                        && name != ".git"
+                        && name != ".DS_Store"
+                    {
+                        extra_files.push(name);
+                    }
+                }
+            }
+            extra_files.sort();
+            DiscoverMergeVariant {
+                detected_id: v.detected_id.clone(),
+                client_id: v.client_id.clone(),
+                path: v.path.clone(),
+                content: v.content.clone(),
+                extra_files,
+            }
+        })
+        .collect();
     Ok(DiscoverMergePlan {
         slug: slug.to_owned(),
         variant_ids: ids,
+        variants: variant_details,
         merged_content: raw.merged_content,
         summary: raw.summary.trim().to_owned(),
         highlights: raw.highlights,
@@ -363,11 +412,11 @@ pub fn plan_discover_action_plan(
         tier: ModelTier::Fast,
         system_prompt: SYSTEM_DISCOVER_PLAN.to_owned(),
         user_prompt: format!(
-            "Existing Hub slugs: {:?}\nDiscovered skills:\n{disc_json}\n\nReturn JSON: {{\"summary\":\"...\",\"items\":[{{\"detected_id\":\"...\",\"slug\":\"...\",\"action\":\"adopt|merge|skip\",\"reason\":\"...\"}}]}}",
+            "Existing Hub slugs: {:?}\nDiscovered skills:\n{disc_json}\n\nReturn JSON: {{\"summary\":\"...\",\"items\":[{{\"detected_id\":\"...\",\"slug\":\"...\",\"action\":\"merge|replace|liveBind|remove|hold\",\"reason\":\"...\"}}]}}",
             hub_slugs
         ),
         json_schema_hint: Some(
-            r#"{"summary":"string","items":[{"detected_id":"string","slug":"string","action":"adopt|merge|skip","reason":"string"}]}"#,
+            r#"{"summary":"string","items":[{"detected_id":"string","slug":"string","action":"merge|replace|liveBind|remove|hold","reason":"string"}]}"#,
         ),
         max_tokens: 2048,
         temperature: 0.1,
@@ -376,9 +425,37 @@ pub fn plan_discover_action_plan(
 
     let (raw, model_used): (RawDiscoverPlan, String) =
         complete_json(provider, &req, cancel, sink)?;
+    let client_lookup: std::collections::HashMap<&str, &str> = discovered
+        .iter()
+        .map(|d| (d.detected_id.as_str(), d.client_id.as_str()))
+        .collect();
+    let items = raw
+        .items
+        .into_iter()
+        .map(|mut item| {
+            item.action = normalize_plan_action(&item.action).to_owned();
+            if item.client_id.is_none() {
+                item.client_id = client_lookup
+                    .get(item.detected_id.as_str())
+                    .map(|c| (*c).to_owned());
+            }
+            item
+        })
+        .collect();
     Ok(DiscoverActionPlan {
         summary: raw.summary.trim().to_owned(),
-        items: raw.items,
+        items,
         model_used,
     })
+}
+
+fn normalize_plan_action(raw: &str) -> &'static str {
+    match raw.trim() {
+        "merge" => "merge",
+        "replace" | "adopt" => "replace",
+        "liveBind" | "live_bind" | "livebind" => "liveBind",
+        "remove" | "delete" => "remove",
+        "hold" | "skip" | "ignore" => "hold",
+        _ => "hold",
+    }
 }

@@ -3,6 +3,7 @@
 // them over nor writes anything for them: this page reads the disk and shows what is there.
 import { computed, onMounted, reactive, ref } from "vue";
 import { useI18n } from "vue-i18n";
+import { useRouter } from "vue-router";
 import AiInstallModal from "../components/AiInstallModal.vue";
 import AiRecommendModal from "../components/AiRecommendModal.vue";
 import AppIcon from "../components/AppIcon.vue";
@@ -13,6 +14,7 @@ import { clientColor } from "../utils/clients";
 import { displayPath } from "../utils/paths";
 
 const store = useAppStore();
+const router = useRouter();
 const { t, te } = useI18n();
 
 const projects = ref<DiscoveredProject[]>([]);
@@ -169,6 +171,16 @@ const createModalOpen = ref(false);
 const createInitialSlug = ref("");
 const createInitialPrompt = ref("");
 
+function openRecommendModal() {
+  if (!store.aiEnabled) {
+    store.toast("warn", t("ai.disabledHint"), {
+      action: { label: t("ai.goSettings"), to: "/settings?section=ai" },
+    });
+    return;
+  }
+  recommendOpen.value = true;
+}
+
 function onCreateRecommended(payload: { slug: string; prompt: string }) {
   recommendOpen.value = false;
   createInitialSlug.value = payload.slug;
@@ -289,7 +301,7 @@ onMounted(discover);
                 </div>
               </div>
               <div class="proj-summary-actions">
-                <button type="button" class="btn sm ai" @click="recommendOpen = true">
+                <button type="button" class="btn sm ai" @click="openRecommendModal">
                   {{ t("ai.recommendBtn") }}
                 </button>
                 <button type="button" class="btn sm" @click="openFolder(active)">

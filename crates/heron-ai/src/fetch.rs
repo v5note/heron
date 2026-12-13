@@ -175,14 +175,44 @@ fn collect_web_page(url: &str) -> Result<CollectedSource> {
 
     let mut buf = Vec::new();
     use std::io::Read;
+    let is_zip = url.to_ascii_lowercase().ends_with(".zip")
+        || resp
+            .header("content-type")
+            .is_some_and(|ct| ct.to_ascii_lowercase().contains("zip"));
+    let limit = if is_zip {
+        (MAX_ZIP_BYTES + 1) as u64
+    } else {
+        (MAX_WEB_BYTES + 1) as u64
+    };
     resp.into_reader()
-        .take((MAX_WEB_BYTES + 1) as u64)
+        .take(limit)
         .read_to_end(&mut buf)
         .map_err(|e| {
             ErrorCode::AiSourceFetchFailed
                 .msg()
                 .with("detail", format!("read body failed: {e}"))
         })?;
+
+    if is_zip {
+        if buf.len() as u64 > MAX_ZIP_BYTES {
+            return Err(ErrorCode::AiSourceFetchFailed
+                .msg()
+                .with("detail", "remote zip exceeds 16 MB limit")
+                .into());
+        }
+        let tmp = tempfile::tempdir().map_err(|e| {
+            ErrorCode::AiSourceFetchFailed
+                .msg()
+                .with("detail", format!("tempdir: {e}"))
+        })?;
+        let zip_file = tmp.path().join("download.zip");
+        std::fs::write(&zip_file, &buf).map_err(|e| {
+            ErrorCode::AiSourceFetchFailed
+                .msg()
+                .with("detail", format!("write zip: {e}"))
+        })?;
+        return collect_zip_archive(&zip_file, Some(url.to_owned()));
+    }
 
     let raw_text = String::from_utf8_lossy(&buf);
     let cleaned = if raw_text.contains("<html") || raw_text.contains("<body") {
@@ -202,6 +232,14 @@ fn collect_web_page(url: &str) -> Result<CollectedSource> {
 
 fn collect_local_path(path: &Path) -> Result<CollectedSource> {
     if path.is_file() {
+        let fname = path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        if fname.ends_with(".zip") {
+            return collect_zip_archive(path, Some(path.display().to_string()));
+        }
         let meta = std::fs::metadata(path).map_err(|e| {
             ErrorCode::AiSourceFetchFailed
                 .msg()
@@ -218,11 +256,6 @@ fn collect_local_path(path: &Path) -> Result<CollectedSource> {
                 .msg()
                 .with("detail", e.to_string())
         })?;
-        let fname = path
-            .file_name()
-            .and_then(|s| s.to_str())
-            .unwrap_or_default()
-            .to_ascii_lowercase();
         let origin_format = if fname == "skill.md" {
             "skill-md"
         } else if fname.contains("cursorrules") {
@@ -244,6 +277,152 @@ fn collect_local_path(path: &Path) -> Result<CollectedSource> {
     let mut col = collect_local_dir(path)?;
     col.origin_url = Some(path.display().to_string());
     Ok(col)
+}
+
+const MAX_ZIP_BYTES: u64 = 16 * 1024 * 1024;
+const MAX_ZIP_ENTRIES: usize = 500;
+
+/// Safely inspect and extract a `.zip` archive into a temporary directory with strict
+/// zip-slip protection before collecting bounded text files.
+pub fn collect_zip_archive(zip_path: &Path, origin_url: Option<String>) -> Result<CollectedSource> {
+    let meta = std::fs::metadata(zip_path).map_err(|e| {
+        ErrorCode::AiSourceFetchFailed
+            .msg()
+            .with("detail", format!("zip stat failed: {e}"))
+    })?;
+    if meta.len() > MAX_ZIP_BYTES {
+        return Err(ErrorCode::AiSourceFetchFailed
+            .msg()
+            .with("detail", "zip archive exceeds 16 MB limit")
+            .into());
+    }
+
+    let list_out = Command::new("unzip")
+        .args(["-Z1"])
+        .arg(zip_path)
+        .output()
+        .map_err(|e| {
+            ErrorCode::AiSourceFetchFailed
+                .msg()
+                .with("detail", format!("unzip listing failed: {e}"))
+        })?;
+    if !list_out.status.success() {
+        let stderr = String::from_utf8_lossy(&list_out.stderr);
+        return Err(ErrorCode::AiSourceFetchFailed
+            .msg()
+            .with("detail", format!("invalid zip archive: {}", stderr.trim()))
+            .into());
+    }
+    let entries: Vec<&str> = std::str::from_utf8(&list_out.stdout)
+        .unwrap_or_default()
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .collect();
+    if entries.len() > MAX_ZIP_ENTRIES {
+        return Err(ErrorCode::SafetyRefused
+            .msg()
+            .with("path", zip_path.display().to_string())
+            .with("reason", "zip_too_many_entries")
+            .into());
+    }
+    for entry in &entries {
+        validate_zip_entry_path(entry)?;
+    }
+
+    let tmp = tempfile::tempdir().map_err(|e| {
+        ErrorCode::AiSourceFetchFailed
+            .msg()
+            .with("detail", format!("tempdir: {e}"))
+    })?;
+    let extract_out = Command::new("unzip")
+        .args(["-q", "-o"])
+        .arg(zip_path)
+        .arg("-d")
+        .arg(tmp.path())
+        .output()
+        .map_err(|e| {
+            ErrorCode::AiSourceFetchFailed
+                .msg()
+                .with("detail", format!("unzip extract failed: {e}"))
+        })?;
+    if !extract_out.status.success() {
+        let stderr = String::from_utf8_lossy(&extract_out.stderr);
+        return Err(ErrorCode::AiSourceFetchFailed
+            .msg()
+            .with("detail", truncate_str(stderr.trim(), 500))
+            .into());
+    }
+
+    let mut col = collect_local_dir(tmp.path())?;
+    col.origin_url = origin_url;
+    if col.origin_format == "raw-repo" {
+        col.origin_format = "zip".to_owned();
+    }
+    Ok(col)
+}
+
+/// Validate a single zip archive entry path against zip-slip (`..`, leading `/`, drive letters).
+pub fn validate_zip_entry_path(entry: &str) -> Result<()> {
+    let norm = entry.trim().replace('\\', "/");
+    if norm.is_empty()
+        || norm.starts_with('/')
+        || norm.contains(':')
+        || norm == ".."
+        || norm.starts_with("../")
+        || norm.contains("/../")
+        || norm.ends_with("/..")
+    {
+        return Err(ErrorCode::SafetyRefused
+            .msg()
+            .with("path", entry)
+            .with("reason", "zip_slip")
+            .into());
+    }
+    Ok(())
+}
+
+/// Read-only collection of project configuration and convention files for `create --from-project`.
+pub fn collect_project_context(project_dir: &Path) -> Result<String> {
+    if !project_dir.is_dir() {
+        return Err(ErrorCode::AiSourceFetchFailed
+            .msg()
+            .with("detail", format!("not a directory: {}", project_dir.display()))
+            .into());
+    }
+    let candidates = [
+        "Cargo.toml",
+        "package.json",
+        "tsconfig.json",
+        "pyproject.toml",
+        "go.mod",
+        "CONTRIBUTING.md",
+        "README.md",
+        "CLAUDE.md",
+        "AGENTS.md",
+        ".editorconfig",
+        "rustfmt.toml",
+        ".eslintrc.json",
+        "eslint.config.js",
+        "biome.json",
+    ];
+    let mut out = format!("Project directory: {}\n", project_dir.display());
+    let mut total = 0usize;
+    for name in candidates {
+        let p = project_dir.join(name);
+        if !p.is_file() {
+            continue;
+        }
+        if let Ok(text) = std::fs::read_to_string(&p) {
+            let remaining = MAX_TOTAL_BYTES.saturating_sub(total);
+            if remaining == 0 {
+                break;
+            }
+            let chunk = truncate_str(&text, remaining.min(32 * 1024));
+            total += chunk.len();
+            out.push_str(&format!("\n--- PROJECT FILE: {name} ---\n{chunk}\n"));
+        }
+    }
+    Ok(redact_secrets(&out))
 }
 
 fn collect_local_dir(root: &Path) -> Result<CollectedSource> {

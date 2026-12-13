@@ -547,10 +547,30 @@ export type AiProviderKind =
 export type RiskLevel = "safe" | "low" | "medium" | "high" | "critical";
 export type FindingSeverity = "info" | "low" | "medium" | "high" | "critical";
 
+export type OptimizeMode = "light" | "balanced" | "aggressive";
+
+export interface AiProgressPayload {
+  task: string;
+  stage: string;
+  detail?: string | null;
+}
+
+export interface AiResultPayload {
+  task: string;
+  ok: boolean;
+}
+
+export interface AiErrorPayload {
+  task: string;
+  code: string;
+  params: Record<string, string>;
+}
+
 export interface AiConfig {
   enabled: boolean;
   provider: AiProviderKind;
   cli_binary_override: string | null;
+  cli_model: string | null;
   cli_extra_args: string[];
   http_base_url: string;
   http_model_fast: string;
@@ -559,6 +579,21 @@ export interface AiConfig {
   block_critical: boolean;
   ai_adapt_on_project: boolean;
   api_key_configured: boolean;
+}
+
+export interface SkillAiMetaSummary {
+  slug: string;
+  content_hash: string;
+  summary_zh: string | null;
+  summary_en: string | null;
+  ai_tags: string[];
+  body_tokens: number;
+  origin_format: string | null;
+  origin_url: string | null;
+  converted_by_ai: boolean;
+  audit_score: number | null;
+  audit_risk_level: RiskLevel | string | null;
+  audit_summary: string | null;
 }
 
 export interface ProviderHealth {
@@ -608,6 +643,7 @@ export interface GeneratedFile {
   rel_path: string;
   content: string;
   rationale: string;
+  executable?: boolean;
 }
 
 export interface AiInstallPlan {
@@ -629,6 +665,7 @@ export interface AiInstallApplyOutcome {
   path: string;
   files_written: number;
   body_tokens: number;
+  projected_targets: string[];
 }
 
 export interface AiMergeSuggestion {
@@ -690,6 +727,13 @@ export interface AiProjectRecommendReport {
   model_used: string;
 }
 
+export interface AiRecommendApplyOutcome {
+  project_path: string;
+  projected: string[];
+  errors: string[];
+  lockfile_path: string | null;
+}
+
 export interface DiscoverAiSummary {
   detected_id: string;
   slug: string;
@@ -722,9 +766,18 @@ export interface DiscoverCompatAudit {
   model_used: string;
 }
 
+export interface DiscoverMergeVariant {
+  detected_id: string;
+  client_id: string | null;
+  path: string;
+  content: string;
+  extra_files: string[];
+}
+
 export interface DiscoverMergePlan {
   slug: string;
   variant_ids: string[];
+  variants?: DiscoverMergeVariant[];
   merged_content: string;
   summary: string;
   highlights: string[];
@@ -744,10 +797,13 @@ export interface DiscoverDedupReport {
   model_used: string;
 }
 
+export type DiscoverPlanAction = "merge" | "replace" | "liveBind" | "remove" | "hold";
+
 export interface DiscoverPlanItem {
   detected_id: string;
   slug: string;
-  action: "adopt" | "merge" | "skip" | string;
+  client_id?: string | null;
+  action: DiscoverPlanAction | string;
   reason: string;
 }
 
@@ -757,9 +813,26 @@ export interface DiscoverActionPlan {
   model_used: string;
 }
 
+export interface DiscoverPlanExecutionItem {
+  detected_id: string;
+  slug: string;
+  action: string;
+}
+
+export interface DiscoverPlanApplyOutcome {
+  merged: string[];
+  replaced: string[];
+  live_bound: string[];
+  removed: string[];
+  held: string[];
+  errors: string[];
+}
+
 export interface AdoptMergedOutcome {
   slug: string;
   path: string;
   sources_marked: number;
+  sources_replaced: number;
+  backup_dir: string | null;
   body_tokens: number;
 }

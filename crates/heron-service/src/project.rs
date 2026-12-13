@@ -92,6 +92,18 @@ pub fn apply(
     plan: &ProjectPlan,
     request: &ProjectionRequest,
 ) -> Result<ProjectOutcome> {
+    apply_with_options(ctx, req, plan, request, false)
+}
+
+/// Execute a projection with optional `--ai-adapt` cross-client format translation for
+/// `Copy` and `Pointer` modes (Feature 7 / P2).
+pub fn apply_with_options(
+    ctx: &mut Ctx,
+    req: &ProjectRequest,
+    plan: &ProjectPlan,
+    request: &ProjectionRequest,
+    ai_adapt_flag: bool,
+) -> Result<ProjectOutcome> {
     let event_id = ctx.db.write(|tx| {
         event::record(
             tx,
@@ -104,6 +116,32 @@ pub fn apply(
     })?;
 
     let applied = heron_projection::apply::apply_plan(plan)?;
+
+    // Optional AI cross-client adaptation for copy/pointer projections.
+    let mut adapted_hash: Option<String> = None;
+    let should_adapt = matches!(request.mode, ProjectionMode::Copy | ProjectionMode::Pointer)
+        && (ai_adapt_flag
+            || crate::ai::get_config(ctx)
+                .map(|c| c.enabled && c.ai_adapt_on_project)
+                .unwrap_or(false));
+    if should_adapt {
+        if let Ok(target_row) = load_target(ctx, &req.target_id) {
+            let cancel = std::sync::atomic::AtomicBool::new(false);
+            if let Ok(adapted) =
+                crate::ai::adapt_for_client(ctx, &req.slug, &target_row.kind, &cancel, None)
+            {
+                let out_path = request.dest.join(&adapted.rel_path);
+                if let Some(parent) = out_path.parent() {
+                    let _ = std::fs::create_dir_all(parent);
+                }
+                if std::fs::write(&out_path, adapted.content.as_bytes()).is_ok() {
+                    let h = blake3::hash(adapted.content.as_bytes()).to_hex().to_string();
+                    adapted_hash = Some(format!("blake3:{h}"));
+                }
+            }
+        }
+    }
+
     let existing = projection::list_for_skill(ctx.db.conn(), &req.slug)?
         .into_iter()
         .find(|p| {
@@ -130,7 +168,9 @@ pub fn apply(
                         path: request.dest.to_string_lossy().to_string(),
                         mode: mode_str(request.mode).to_owned(),
                         version: None,
-                        content_hash: request.source_hash.as_ref().map(|h| h.to_string()),
+                        content_hash: adapted_hash
+                            .clone()
+                            .or_else(|| request.source_hash.as_ref().map(|h| h.to_string())),
                         inode_kind: Some(
                             if request.mode.is_link() {
                                 "symlink"
@@ -142,6 +182,11 @@ pub fn apply(
                         ..Default::default()
                     },
                 )?;
+            } else if let (Some(row), Some(h)) = (&existing, &adapted_hash) {
+                let _ = tx.conn().execute(
+                    "UPDATE projection SET content_hash = ?2 WHERE id = ?1",
+                    rusqlite::params![row.id, h],
+                );
             }
             event::finish(tx, event_id, false)?;
             Ok(())
@@ -151,16 +196,17 @@ pub fn apply(
             target_id: req.target_id.clone(),
             path: request.dest.to_string_lossy().to_string(),
             mode: mode_str(request.mode).to_owned(),
-            applied: existing.is_none(),
+            applied: existing.is_none() || adapted_hash.is_some(),
         });
     };
+    let final_hash = adapted_hash.or_else(|| last.content_hash.as_ref().map(|h| h.to_string()));
     ctx.db.write(|tx| {
         match existing {
             Some(row) => {
                 tx.conn()
                     .execute(
-                        "UPDATE projection SET mode = ?2, inode_kind = ?3, state = 'ok' WHERE id = ?1",
-                        rusqlite::params![row.id, mode_str(last.mode), last.inode_kind],
+                        "UPDATE projection SET mode = ?2, inode_kind = ?3, content_hash = COALESCE(?4, content_hash), state = 'ok' WHERE id = ?1",
+                        rusqlite::params![row.id, mode_str(last.mode), last.inode_kind, final_hash],
                     )
                     .map_err(heron_store::sql_err)?;
             }
@@ -178,7 +224,7 @@ pub fn apply(
                         path: last.path.to_string_lossy().to_string(),
                         mode: mode_str(last.mode).to_owned(),
                         version: None,
-                        content_hash: last.content_hash.as_ref().map(|h| h.to_string()),
+                        content_hash: final_hash,
                         inode_kind: Some(last.inode_kind.clone()),
                         ..Default::default()
                     },

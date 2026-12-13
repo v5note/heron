@@ -4,7 +4,7 @@ import { useI18n } from "vue-i18n";
 import AppIcon from "./AppIcon.vue";
 import AppOverlay from "./AppOverlay.vue";
 import { api } from "../api";
-import type { DetectedPreview } from "../api/types";
+import type { DetectedPreview, DiscoverAiSummary, DiscoverCompatAudit } from "../api/types";
 import { displayPath } from "../utils/paths";
 import { useAppStore } from "../stores/app";
 
@@ -16,6 +16,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   close: [];
+  adopted: [slug: string];
 }>();
 
 const store = useAppStore();
@@ -23,9 +24,18 @@ const { t } = useI18n();
 const loading = ref(false);
 const data = ref<DetectedPreview | null>(null);
 
+const aiRunning = ref(false);
+const aiSummary = ref<DiscoverAiSummary | null>(null);
+const aiCompat = ref<DiscoverCompatAudit | null>(null);
+const applyingPatch = ref(false);
+
 watch(
   () => [props.open, props.path] as const,
   async ([isOpen, targetPath]) => {
+    aiSummary.value = null;
+    aiCompat.value = null;
+    aiRunning.value = false;
+    applyingPatch.value = false;
     if (!isOpen || !targetPath) {
       data.value = null;
       return;
@@ -61,6 +71,48 @@ async function openTargetDir(target: string) {
     await api.openDir(target);
   } catch (e) {
     store.fail(e);
+  }
+}
+
+async function runAiInspect() {
+  if (!props.path || aiRunning.value) return;
+  if (!store.aiEnabled) {
+    store.toast("warn", t("ai.disabledHint"), {
+      action: { label: t("ai.goSettings"), to: "/settings?section=ai" },
+    });
+    return;
+  }
+  aiRunning.value = true;
+  try {
+    const [sumRes, compatRes] = await Promise.all([
+      api.aiDiscoverSummarize(props.path),
+      api.aiDiscoverAudit(props.path),
+    ]);
+    aiSummary.value = sumRes;
+    aiCompat.value = compatRes;
+  } catch (e) {
+    store.fail(e);
+  } finally {
+    aiRunning.value = false;
+  }
+}
+
+async function adoptWithStagedPatch() {
+  if (!props.path || !aiCompat.value?.staged_patch || applyingPatch.value) return;
+  applyingPatch.value = true;
+  try {
+    const patch = aiCompat.value.staged_patch;
+    const slug = aiCompat.value.slug || aiSummary.value?.slug || props.title || "skill";
+    const baseContent = data.value?.content || patch.patched_content;
+    const out = await api.adoptMerged(slug, baseContent, [props.path], [patch]);
+    store.toast("ok", t("ai.discoverPatchAdopted", { slug: out.slug }));
+    await store.refreshAll();
+    emit("adopted", out.slug);
+    emit("close");
+  } catch (e) {
+    store.fail(e);
+  } finally {
+    applyingPatch.value = false;
   }
 }
 </script>
@@ -105,6 +157,60 @@ async function openTargetDir(target: string) {
           </div>
         </div>
 
+        <div v-if="data.entryKind !== 'broken_link'" class="ai-inspect-box">
+          <div class="ai-inspect-head">
+            <strong>{{ t("ai.previewInspectTitle") }}</strong>
+            <button
+              type="button"
+              class="btn sm ai"
+              :class="{ 'ai-off': !store.aiEnabled }"
+              :disabled="aiRunning || applyingPatch"
+              @click="runAiInspect"
+            >
+              {{ aiRunning ? (store.aiProgress?.detail || t("ai.working")) : t("ai.previewInspectBtn") }}
+            </button>
+          </div>
+
+          <template v-if="aiSummary || aiCompat">
+            <div v-if="aiSummary" class="ai-inspect-block">
+              <p class="ai-inspect-summary">{{ aiSummary.summary }}</p>
+              <div class="ai-inspect-chips">
+                <span class="chip ai">{{ aiSummary.adopt_recommendation }}</span>
+                <span v-for="tag in aiSummary.tags" :key="tag" class="chip plain neutral">#{{ tag }}</span>
+              </div>
+            </div>
+
+            <div v-if="aiCompat" class="ai-inspect-block">
+              <div class="ai-inspect-chips">
+                <span class="chip" :class="aiCompat.compatible ? 'good' : 'warn'">
+                  {{ aiCompat.compatible ? t("ai.compatOk") : t("ai.compatNeedsFix") }}
+                </span>
+              </div>
+              <div v-for="(iss, idx) in aiCompat.issues" :key="idx" class="ai-compat-issue">
+                <span class="ai-risk-badge" :class="iss.severity">{{ iss.severity }}</span>
+                <strong>{{ iss.kind }}</strong>
+                <span class="muted">{{ iss.detail }}</span>
+              </div>
+              <div v-if="aiCompat.staged_patch" class="ai-patch-box">
+                <div class="ai-patch-head">
+                  <strong>{{ t("ai.discoverStagedPatch") }}</strong>
+                  <span class="mono muted">{{ aiCompat.staged_patch.rel_path }}</span>
+                  <button
+                    type="button"
+                    class="btn sm ai-solid"
+                    :disabled="applyingPatch"
+                    @click="adoptWithStagedPatch"
+                  >
+                    {{ applyingPatch ? t("ai.applying") : t("ai.discoverApplyPatchBtn") }}
+                  </button>
+                </div>
+                <p class="muted ai-patch-note">{{ aiCompat.staged_patch.note }}</p>
+                <pre class="pre ai-patch-pre">{{ aiCompat.staged_patch.patched_content }}</pre>
+              </div>
+            </div>
+          </template>
+        </div>
+
         <p v-if="data.truncated" class="muted" style="font-size: 12px">{{ t("preview.truncatedNote") }}</p>
         <pre v-if="data.content" class="pre preview-code">{{ data.content }}</pre>
         <div v-else class="empty">{{ t("preview.emptyContent") }}</div>
@@ -131,5 +237,25 @@ async function openTargetDir(target: string) {
 }
 .meta-kv { display: flex; align-items: center; gap: 10px; font-size: 12.5px; }
 .meta-k { color: var(--dim); min-width: 84px; flex: none; }
+.ai-inspect-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--ai-soft);
+  border: 0.5px solid var(--ai-border);
+}
+.ai-inspect-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12.5px; }
+.ai-inspect-block { display: flex; flex-direction: column; gap: 6px; }
+.ai-inspect-summary { margin: 0; font-size: 12.5px; line-height: 1.5; }
+.ai-inspect-chips { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.ai-compat-issue { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 12px; }
+.ai-patch-box { display: flex; flex-direction: column; gap: 6px; padding-top: 6px; border-top: 0.5px solid var(--ai-border); }
+.ai-patch-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; }
+.ai-patch-head .btn { margin-left: auto; }
+.ai-patch-note { margin: 0; font-size: 11.5px; }
+.ai-patch-pre { max-height: 200px; overflow: auto; }
+.ai-off { opacity: 0.55; }
 .preview-code { max-height: 420px; }
 </style>

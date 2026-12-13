@@ -13,6 +13,33 @@ use crate::redact::redact_secrets;
 use crate::schema::complete_json;
 use crate::tasks::install::GeneratedFile;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum OptimizeMode {
+    Light,
+    #[default]
+    Balanced,
+    Aggressive,
+}
+
+impl OptimizeMode {
+    pub fn parse(s: &str) -> Self {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "light" => Self::Light,
+            "aggressive" => Self::Aggressive,
+            _ => Self::Balanced,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Light => "light",
+            Self::Balanced => "balanced",
+            Self::Aggressive => "aggressive",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AiOptimizePlan {
     pub slug: String,
@@ -48,6 +75,7 @@ pub fn plan_optimize_skill(
     current_skill_md: &str,
     before_tokens: u32,
     target_tokens: Option<u32>,
+    mode: OptimizeMode,
     cancel: &AtomicBool,
     sink: Option<&dyn ProgressSink>,
 ) -> Result<AiOptimizePlan> {
@@ -55,12 +83,24 @@ pub fn plan_optimize_skill(
         s.on_stage("optimizing_skill", Some(slug));
     }
 
+    let mode_hint = match mode {
+        OptimizeMode::Light => {
+            "Mode: light — polish wording, remove duplicate sentences, keep all examples inline (~15-25% token reduction)."
+        }
+        OptimizeMode::Balanced => {
+            "Mode: balanced — eliminate verbosity, sharpen triggers, extract long examples or tables to `references/` (~30-50% token reduction)."
+        }
+        OptimizeMode::Aggressive => {
+            "Mode: aggressive — ultra-concise imperative bullet rules only; move all examples, background, and lookup tables into `references/` (~50-70% token reduction)."
+        }
+    };
+
     let target_hint = target_tokens
         .map(|t| format!("Target token budget: <= {t} tokens.\n"))
-        .unwrap_or_else(|| "Target: reduce token usage by 30-50% while preserving all rules.\n".to_owned());
+        .unwrap_or_default();
 
     let user_prompt = format!(
-        "Skill slug: {slug}\nCurrent estimated tokens: {before_tokens}\n{target_hint}\nCurrent SKILL.md:\n{}\n\nReturn JSON:\n{{\"optimized_skill_md\":\"...\",\"extracted_references\":[{{\"rel_path\":\"references/examples.md\",\"content\":\"...\",\"rationale\":\"...\"}}],\"changes\":[\"...\"]}}",
+        "Skill slug: {slug}\nCurrent estimated tokens: {before_tokens}\n{mode_hint}\n{target_hint}\nCurrent SKILL.md:\n{}\n\nReturn JSON:\n{{\"optimized_skill_md\":\"...\",\"extracted_references\":[{{\"rel_path\":\"references/examples.md\",\"content\":\"...\",\"rationale\":\"...\"}}],\"changes\":[\"...\"]}}",
         redact_secrets(current_skill_md)
     );
 
@@ -86,6 +126,7 @@ pub fn plan_optimize_skill(
             rel_path,
             content: item.content,
             rationale: item.rationale,
+            executable: false,
         });
     }
 

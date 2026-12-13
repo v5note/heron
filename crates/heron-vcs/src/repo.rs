@@ -234,9 +234,14 @@ impl SkillRepo {
 
     pub fn tag_version(&self, version: &str, commit: &str) -> Result<()> {
         let tag = format!("v{}", version.trim_start_matches('v'));
+        self.tag_named(&tag, commit)
+    }
+
+    /// Create or move an arbitrary named Git tag (e.g. `heron-ai-backup-<ts>`).
+    pub fn tag_named(&self, tag: &str, commit: &str) -> Result<()> {
         self.git.run_checked(
             &self.root,
-            &["tag", "-f", &tag, commit],
+            &["tag", "-f", tag, commit],
             ErrorCode::Internal,
         )?;
         Ok(())

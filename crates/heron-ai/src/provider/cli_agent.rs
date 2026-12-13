@@ -44,6 +44,18 @@ impl CliAgentProvider {
             AiProviderKind::CliOpencode => vec!["run".to_owned()],
             _ => vec!["-p".to_owned()],
         };
+        if let Some(ref model) = self.config.cli_model {
+            let trimmed = model.trim();
+            if !trimmed.is_empty() {
+                match self.config.provider {
+                    AiProviderKind::CliClaude | AiProviderKind::CliCodex | AiProviderKind::CliOpencode => {
+                        args.push("--model".to_owned());
+                        args.push(trimmed.to_owned());
+                    }
+                    _ => {}
+                }
+            }
+        }
         for extra in &self.config.cli_extra_args {
             let t = extra.trim();
             if !t.is_empty() {

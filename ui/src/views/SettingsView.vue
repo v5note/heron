@@ -59,6 +59,7 @@ const aiConfig = ref<AiConfig>({
   enabled: false,
   provider: "cli_claude",
   cli_binary_override: null,
+  cli_model: null,
   cli_extra_args: [],
   http_base_url: "https://api.openai.com/v1",
   http_model_fast: "gpt-4o-mini",
@@ -102,7 +103,9 @@ function onHttpFormatChange(next: AiProviderKind) {
 
 async function loadAiConfig() {
   try {
-    aiConfig.value = await api.aiGetConfig();
+    const cfg = await api.aiGetConfig();
+    aiConfig.value = cfg;
+    store.setAiConfigState(cfg);
   } catch {
     // Silent fallback in browser preview.
   }
@@ -132,7 +135,9 @@ async function saveAiConfig() {
   aiSaving.value = true;
   try {
     const keyArg = aiApiKey.value.trim() ? aiApiKey.value.trim() : null;
-    aiConfig.value = await api.aiSetConfig(aiConfig.value, keyArg);
+    const saved = await api.aiSetConfig(aiConfig.value, keyArg);
+    aiConfig.value = saved;
+    store.setAiConfigState(saved);
     aiApiKey.value = "";
     store.toast("ok", t("ai.savedToast"));
   } catch (e) {
@@ -1338,10 +1343,22 @@ onBeforeUnmount(stopRecording);
                     <div class="row-name">{{ t("ai.cliModelLabel") }}</div>
                   </div>
                   <input
-                    v-model="aiConfig.cli_binary_override"
+                    v-model="aiConfig.cli_model"
                     type="text"
                     class="ai-field-input mono"
                     :placeholder="t('ai.cliModelPh')"
+                  />
+                </div>
+
+                <div class="inset-row block">
+                  <div class="row-info">
+                    <div class="row-name">{{ t("ai.cliBinaryLabel") }}</div>
+                  </div>
+                  <input
+                    v-model="aiConfig.cli_binary_override"
+                    type="text"
+                    class="ai-field-input mono"
+                    :placeholder="t('ai.cliBinaryPh')"
                   />
                 </div>
               </template>

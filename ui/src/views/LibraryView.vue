@@ -15,7 +15,7 @@ import { displayPath } from "../utils/paths";
 import { routeSearchSeed } from "../utils/routeQuery";
 
 const store = useAppStore();
-const { t } = useI18n();
+const { t, locale } = useI18n();
 const route = useRoute();
 const router = useRouter();
 
@@ -136,6 +136,32 @@ function connectedTargetCount(slug: string): number {
   return liveTargets.value.filter((t2) => isProjectedOn(slug, t2)).length;
 }
 
+function metaOf(slug: string) {
+  return store.skillAiMeta[slug] ?? null;
+}
+
+function metaSummaryOf(slug: string): string | null {
+  const m = metaOf(slug);
+  if (!m) return null;
+  return locale.value === "en-US" ? (m.summary_en || m.summary_zh) : (m.summary_zh || m.summary_en);
+}
+
+function auditTone(level: string | null | undefined): string {
+  if (level === "critical" || level === "high") return "bad";
+  if (level === "medium" || level === "low") return "warn";
+  return "good";
+}
+
+function requireAi(action: () => void) {
+  if (!store.aiEnabled) {
+    store.toast("warn", t("ai.disabledHint"), {
+      action: { label: t("ai.goSettings"), to: "/settings?section=ai" },
+    });
+    return;
+  }
+  action();
+}
+
 async function toggleProject(skill: SkillRow, target: TargetRow) {
   const key = `${skill.slug}:${target.id}`;
   if (togglingKeys[key]) return;
@@ -243,7 +269,9 @@ watch(() => route.query.q, applyRouteSearchSeed);
           <button
             type="button"
             class="btn sm ai"
-            @click="aiCreateOpen = true"
+            :class="{ 'ai-off': !store.aiEnabled }"
+            :title="!store.aiEnabled ? t('ai.disabledHint') : undefined"
+            @click="requireAi(() => { aiCreateOpen = true; })"
           >
             <span>{{ t("ai.createSkillBtn") }}</span>
           </button>
@@ -281,9 +309,22 @@ watch(() => route.query.q, applyRouteSearchSeed);
               <div class="card-title">{{ skill.display_name || skill.slug }}</div>
               <div class="mono faint">{{ skill.slug }}</div>
             </div>
-            <span v-if="hasIssue(skill)" class="chip plain warn">!</span>
+            <div class="card-badges">
+              <span v-if="metaOf(skill.slug)?.converted_by_ai" class="chip ai" :title="metaOf(skill.slug)?.origin_format || undefined">
+                {{ t("ai.convertedBadge") }}
+              </span>
+              <span
+                v-if="metaOf(skill.slug)?.audit_score !== null && metaOf(skill.slug)?.audit_score !== undefined"
+                class="chip"
+                :class="auditTone(metaOf(skill.slug)?.audit_risk_level)"
+                :title="metaOf(skill.slug)?.audit_summary || undefined"
+              >
+                {{ metaOf(skill.slug)?.audit_score }}/100
+              </span>
+              <span v-if="hasIssue(skill)" class="chip plain warn">!</span>
+            </div>
           </div>
-          <p class="app-desc-2">{{ skill.description || t("graph.noDesc") }}</p>
+          <p class="app-desc-2">{{ metaSummaryOf(skill.slug) || skill.description || t("graph.noDesc") }}</p>
           <div class="app-card-foot">
             <span class="dot-cluster">
               <span
@@ -322,6 +363,14 @@ watch(() => route.query.q, applyRouteSearchSeed);
               {{ skill.description || skill.slug }}
             </div>
           </div>
+          <span v-if="metaOf(skill.slug)?.converted_by_ai" class="chip ai">{{ t("ai.convertedBadge") }}</span>
+          <span
+            v-if="metaOf(skill.slug)?.audit_score !== null && metaOf(skill.slug)?.audit_score !== undefined"
+            class="chip"
+            :class="auditTone(metaOf(skill.slug)?.audit_risk_level)"
+          >
+            {{ metaOf(skill.slug)?.audit_score }}/100
+          </span>
           <span class="chip plain neutral">{{ t("libraryExtra.connectedAgents", { n: connectedTargetCount(skill.slug) }) }}</span>
         </button>
       </div>
@@ -355,11 +404,47 @@ watch(() => route.query.q, applyRouteSearchSeed);
         </button>
       </div>
 
+      <div v-if="metaOf(selectedSkill.slug)" class="insp-ai-meta">
+        <div class="insp-ai-chips">
+          <span v-if="metaOf(selectedSkill.slug)?.converted_by_ai" class="chip ai">
+            {{ t("ai.convertedBadge") }}
+            <template v-if="metaOf(selectedSkill.slug)?.origin_format">
+              · {{ metaOf(selectedSkill.slug)?.origin_format }}
+            </template>
+          </span>
+          <span
+            v-if="metaOf(selectedSkill.slug)?.audit_score !== null && metaOf(selectedSkill.slug)?.audit_score !== undefined"
+            class="chip"
+            :class="auditTone(metaOf(selectedSkill.slug)?.audit_risk_level)"
+          >
+            {{ t("ai.auditScoreLabel", { score: metaOf(selectedSkill.slug)?.audit_score }) }}
+          </span>
+        </div>
+        <p v-if="metaSummaryOf(selectedSkill.slug)" class="muted insp-ai-summary">
+          {{ metaSummaryOf(selectedSkill.slug) }}
+        </p>
+        <div v-if="metaOf(selectedSkill.slug)?.ai_tags?.length" class="insp-ai-tags">
+          <span v-for="tag in metaOf(selectedSkill.slug)?.ai_tags" :key="tag" class="chip plain neutral">#{{ tag }}</span>
+        </div>
+      </div>
+
       <div class="insp-actions">
-        <button type="button" class="btn sm ai" @click="aiAuditSlug = selectedSkill.slug">
+        <button
+          type="button"
+          class="btn sm ai"
+          :class="{ 'ai-off': !store.aiEnabled }"
+          :title="!store.aiEnabled ? t('ai.disabledHint') : undefined"
+          @click="requireAi(() => { aiAuditSlug = selectedSkill?.slug ?? null; })"
+        >
           {{ t("ai.auditBtn") }}
         </button>
-        <button type="button" class="btn sm ai" @click="aiOptimizeSlug = selectedSkill.slug">
+        <button
+          type="button"
+          class="btn sm ai"
+          :class="{ 'ai-off': !store.aiEnabled }"
+          :title="!store.aiEnabled ? t('ai.disabledHint') : undefined"
+          @click="requireAi(() => { aiOptimizeSlug = selectedSkill?.slug ?? null; })"
+        >
           {{ t("ai.optimizeBtn") }}
         </button>
         <button type="button" class="btn sm tint" @click="openInGraph(selectedSkill.slug)">
@@ -432,18 +517,18 @@ watch(() => route.query.q, applyRouteSearchSeed);
       :open="aiCreateOpen"
       mode="create"
       @close="aiCreateOpen = false"
-      @installed="(slug) => { selectedSlug = slug; }"
+      @installed="(slug) => { selectedSlug = slug; void store.loadSkillAiMeta(); }"
     />
     <AiAuditModal
       :open="aiAuditSlug !== null"
       :slug="aiAuditSlug ?? ''"
-      @close="aiAuditSlug = null"
+      @close="aiAuditSlug = null; void store.loadSkillAiMeta()"
     />
     <AiOptimizeModal
       :open="aiOptimizeSlug !== null"
       :slug="aiOptimizeSlug ?? ''"
       @close="aiOptimizeSlug = null"
-      @applied="store.loadSkills()"
+      @applied="store.loadSkills(); store.loadSkillAiMeta()"
     />
   </div>
 </template>
@@ -524,6 +609,12 @@ watch(() => route.query.q, applyRouteSearchSeed);
   color: var(--accent); font-size: 12px; font-weight: 500; cursor: pointer;
 }
 .insp-desc-toggle:hover { text-decoration: underline; }
+.card-badges { display: inline-flex; align-items: center; gap: 4px; flex: none; flex-wrap: wrap; justify-content: flex-end; }
+.insp-ai-meta { display: flex; flex-direction: column; gap: 6px; padding: 10px; border-radius: var(--radius-sm); background: var(--ai-soft); border: 0.5px solid var(--ai-border); }
+.insp-ai-chips { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.insp-ai-summary { font-size: 12px; line-height: 1.5; margin: 0; }
+.insp-ai-tags { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+.ai-off { opacity: 0.55; }
 .insp-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .insp-label { font-size: 11.5px; font-weight: 600; color: var(--faint); margin-bottom: 6px; }
 @media (max-width: 980px) {

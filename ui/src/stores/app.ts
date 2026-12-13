@@ -4,10 +4,11 @@ import { defineStore } from "pinia";
 import { api, onEvent, type AdoptResult, type AppError, type CancelAck, type StartAck } from "../api";
 import { readAutostart, writeAutostart } from "../api/autostart";
 import type {
-  AgentUnmanagedSkill, AppPaths, ClientRow, CustomClientInput, DetectedRow, DoctorDone,
-  DoctorProgress, DoctorReport, FavoriteRow, LiveBindProjectReport, MarketInfo, Msg, ScanPhase,
-  ScanProgress, SkillRow, StarPrompt, TargetRow, UnknownAgentCandidate, UpgradeCandidate,
-  UpgradeOutcome, UpgradesDone, UpgradesProgress, VerifyDone, VerifyProgress, VisibilityReport,
+  AgentUnmanagedSkill, AiConfig, AiErrorPayload, AiProgressPayload, AiResultPayload, AppPaths,
+  ClientRow, CustomClientInput, DetectedRow, DoctorDone, DoctorProgress, DoctorReport, FavoriteRow,
+  LiveBindProjectReport, MarketInfo, Msg, ScanPhase, ScanProgress, SkillAiMetaSummary, SkillRow,
+  StarPrompt, TargetRow, UnknownAgentCandidate, UpgradeCandidate, UpgradeOutcome, UpgradesDone,
+  UpgradesProgress, VerifyDone, VerifyProgress, VisibilityReport,
 } from "../api/types";
 import { messageFor } from "../i18n";
 import {
@@ -345,6 +346,10 @@ export const useAppStore = defineStore("app", {
     verifyRun: initialRun("prepare"),
     doctorRun: initialRun("detected"),
     upgradesRun: initialRun("prepare"),
+    /** Global AI configuration, live task stage progress, and persisted skill AI metadata. */
+    aiConfig: null as AiConfig | null,
+    aiProgress: null as { task: string; stage: string; detail: string | null } | null,
+    skillAiMeta: {} as Record<string, SkillAiMetaSummary>,
     /** GitHub star 引导卡：`visible` 只在卡片应在屏幕上时为真；数据由 `starLoad()` 填。 */
     star: {
       visible: false,
@@ -357,6 +362,8 @@ export const useAppStore = defineStore("app", {
     },
   }),
   getters: {
+    /** Whether Heron AI is enabled in settings. */
+    aiEnabled: (s): boolean => Boolean(s.aiConfig?.enabled),
     /** The light/dark actually on screen: the pinned choice, or the system's while on `system`. */
     mode(s): "light" | "dark" {
       return s.colorMode === "system" ? (s.systemIsDark ? "dark" : "light") : s.colorMode;
@@ -609,6 +616,8 @@ export const useAppStore = defineStore("app", {
           this.loadMarkets(),
           this.loadUnknownAgents(),
           this.loadAgentUnmanaged(),
+          this.loadAiConfig(),
+          this.loadSkillAiMeta(),
           this.starLoad(),
         ]);
         // Wait for event listeners before starting streamed jobs so terminal events are never missed.
@@ -647,6 +656,7 @@ export const useAppStore = defineStore("app", {
         track(this.loadUnknownAgents()),
         track(this.loadFavorites()),
         track(this.loadMarkets()),
+        track(this.loadSkillAiMeta()),
         track(this.verify()),
       ]);
     },
@@ -655,6 +665,26 @@ export const useAppStore = defineStore("app", {
         this.unknownAgents = await api.unknownAgentsDiscover();
       } catch {
         this.unknownAgents = [];
+      }
+    },
+    async loadAiConfig() {
+      try {
+        this.aiConfig = await api.aiGetConfig();
+      } catch {
+        // Non-fatal in browser preview without Rust host.
+      }
+    },
+    setAiConfigState(cfg: AiConfig) {
+      this.aiConfig = { ...cfg };
+    },
+    async loadSkillAiMeta() {
+      try {
+        const rows = await api.aiListSkillMeta();
+        const map: Record<string, SkillAiMetaSummary> = {};
+        for (const row of rows) map[row.slug] = row;
+        this.skillAiMeta = map;
+      } catch {
+        // Non-fatal in browser preview without Rust host.
       }
     },
     selectGraphAgent(id: string) {
@@ -1172,6 +1202,20 @@ export const useAppStore = defineStore("app", {
             onEvent<UpgradesProgress>("upgrades://progress", (payload) => this.applyRunProgress("upgrades", payload)),
             onEvent<UpgradesDone>("upgrades://done", (payload) => this.finishUpgrades(payload)),
             onEvent<Msg>("upgrades://error", (payload) => this.failRun("upgrades", payload)),
+            onEvent<AiProgressPayload>("ai:progress", (payload) => {
+              if (!payload?.task) return;
+              this.aiProgress = {
+                task: payload.task,
+                stage: payload.stage || "running",
+                detail: payload.detail ?? null,
+              };
+            }),
+            onEvent<AiResultPayload>("ai:result", () => {
+              this.aiProgress = null;
+            }),
+            onEvent<AiErrorPayload>("ai:error", () => {
+              this.aiProgress = null;
+            }),
           ]);
           scanWatching = true;
         } finally {

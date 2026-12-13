@@ -139,6 +139,12 @@ const aiLoading = ref(false);
 const aiSearched = ref(false);
 
 async function runAiSemanticSearch() {
+  if (!store.aiEnabled) {
+    store.toast("warn", t("ai.disabledHint"), {
+      action: { label: t("ai.goSettings"), to: "/settings?section=ai" },
+    });
+    return;
+  }
   const q = term.value.trim();
   if (!q || aiLoading.value) return;
   aiLoading.value = true;

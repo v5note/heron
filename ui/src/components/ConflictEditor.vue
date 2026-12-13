@@ -2,6 +2,7 @@
 // Side-by-side conflict resolution (design §8.3) with optional AI three-way merge.
 import { computed, ref } from "vue";
 import { useI18n } from "vue-i18n";
+import { useRouter } from "vue-router";
 import { api } from "../api";
 import type { ConflictPayload } from "../api/types";
 import { useAppStore } from "../stores/app";
@@ -11,6 +12,7 @@ import AppOverlay from "./AppOverlay.vue";
 const props = defineProps<{ slug: string }>();
 const emit = defineEmits<{ (e: "done"): void; (e: "cancel"): void }>();
 const store = useAppStore();
+const router = useRouter();
 const { t } = useI18n();
 
 const payload = ref<ConflictPayload | null>(null);
@@ -35,6 +37,12 @@ const current = computed(() => payload.value?.files[index.value]);
 const decided = computed(() => Object.keys(choices.value).length);
 
 async function runAiMerge() {
+  if (!store.aiEnabled) {
+    store.toast("warn", t("ai.disabledHint"), {
+      action: { label: t("ai.goSettings"), to: "/settings?section=ai" },
+    });
+    return;
+  }
   const file = current.value;
   if (!file) return;
   aiMerging.value = true;

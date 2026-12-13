@@ -9,23 +9,24 @@ use std::sync::atomic::AtomicBool;
 
 use heron_ai::{
     build_provider, build_provider_for_probe, compute_content_hash, detect_cli_providers,
-    plan_conflict_merge, plan_create_skill, plan_detect_conflicts, plan_discover_action_plan,
-    plan_discover_audit, plan_discover_dedup, plan_discover_merge, plan_discover_summarize,
-    plan_optimize_skill, plan_project_recommendations, plan_semantic_search,
-    plan_universal_install, resolve_api_key, run_audit_with_provider, store_api_key,
-    validate_generated_rel_path, AiConfig, AiInstallPlan, AiMergeSuggestion, AiOptimizePlan,
-    AiProjectRecommendReport, AiProvider, AiProviderKind, AiSemanticHit, AiSkillConflict,
-    AuditFileInput, AuditReport, CliProviderStatus, DiscoverActionPlan, DiscoverAiSummary,
-    DiscoverCompatAudit, DiscoverDedupReport, DiscoverMergePlan, DiscoveredSkillSnapshot,
-    ProgressSink, ProviderHealth, RiskLevel, SkillCatalogEntry, AUDIT_RULES_VERSION,
+    plan_adapt_for_client, plan_conflict_merge, plan_create_skill, plan_create_skill_from_project,
+    plan_detect_conflicts, plan_discover_action_plan, plan_discover_audit, plan_discover_dedup,
+    plan_discover_merge, plan_discover_summarize, plan_optimize_skill,
+    plan_project_recommendations, plan_semantic_search, plan_universal_install, resolve_api_key,
+    run_audit_with_provider, store_api_key, validate_generated_rel_path, AiAdaptOutput, AiConfig,
+    AiInstallPlan, AiMergeSuggestion, AiOptimizePlan, AiProjectRecommendReport, AiProvider,
+    AiProviderKind, AiSemanticHit, AiSkillConflict, AuditFileInput, AuditReport, CliProviderStatus,
+    DiscoverActionPlan, DiscoverAiSummary, DiscoverCompatAudit, DiscoverDedupReport,
+    DiscoverMergePlan, DiscoveredSkillSnapshot, OptimizeMode, ProgressSink, ProviderHealth,
+    RiskLevel, SkillCatalogEntry, StagedPatch, AUDIT_RULES_VERSION,
 };
-use heron_core::{ErrorCode, Slug, SlugPolicy};
+use heron_core::{ErrorCode, ProjectionMode, Slug, SlugPolicy};
 use heron_projection::estimate_body_tokens;
-use heron_store::models::SkillRow;
+use heron_store::models::{ProjectionRow, SkillRow};
 use heron_store::repos::ai::{
     self as ai_repo, AiAuditCacheRow, AiConflictSuggestionRow, AiDiscoverCacheRow, AiSkillMetaRow,
 };
-use heron_store::repos::{detected, event, skill};
+use heron_store::repos::{detected, event, projection, skill, target};
 
 use crate::{Ctx, Result};
 
@@ -37,6 +38,8 @@ pub struct AiInstallApplyOutcome {
     pub path: String,
     pub files_written: usize,
     pub body_tokens: u32,
+    #[serde(default)]
+    pub projected_targets: Vec<String>,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -53,7 +56,53 @@ pub struct AdoptMergedOutcome {
     pub slug: String,
     pub path: String,
     pub sources_marked: usize,
+    #[serde(default)]
+    pub sources_replaced: usize,
+    #[serde(default)]
+    pub backup_dir: Option<String>,
     pub body_tokens: u32,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct AiRecommendApplyOutcome {
+    pub project_path: String,
+    pub projected: Vec<String>,
+    pub errors: Vec<String>,
+    pub lockfile_path: Option<String>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct DiscoverPlanExecutionItem {
+    pub detected_id: String,
+    pub slug: String,
+    /// `"merge"` | `"replace"` | `"liveBind"` | `"remove"` | `"hold"`
+    pub action: String,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct DiscoverPlanApplyOutcome {
+    pub merged: Vec<String>,
+    pub replaced: Vec<String>,
+    pub live_bound: Vec<String>,
+    pub removed: Vec<String>,
+    pub held: Vec<String>,
+    pub errors: Vec<String>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct SkillAiMetaSummary {
+    pub slug: String,
+    pub content_hash: String,
+    pub summary_zh: String,
+    pub summary_en: String,
+    pub ai_tags: Vec<String>,
+    pub body_tokens: u32,
+    pub origin_format: Option<String>,
+    pub origin_url: Option<String>,
+    pub converted_by_ai: bool,
+    pub audit_score: Option<u8>,
+    pub audit_risk_level: Option<String>,
+    pub audit_summary: Option<String>,
 }
 
 // ---------------------------------------------------------------------------
@@ -71,6 +120,14 @@ pub fn get_config(ctx: &Ctx) -> Result<AiConfig> {
     if let Some(v) = ctx.db.kv_get("ai.cli.binary_override")? {
         let t = v.trim();
         cfg.cli_binary_override = if t.is_empty() {
+            None
+        } else {
+            Some(t.to_owned())
+        };
+    }
+    if let Some(v) = ctx.db.kv_get("ai.cli.model")? {
+        let t = v.trim();
+        cfg.cli_model = if t.is_empty() {
             None
         } else {
             Some(t.to_owned())
@@ -121,6 +178,8 @@ pub fn set_config(ctx: &mut Ctx, mut cfg: AiConfig, api_key: Option<&str>) -> Re
         "ai.cli.binary_override",
         cfg.cli_binary_override.as_deref().unwrap_or(""),
     )?;
+    ctx.db
+        .kv_set("ai.cli.model", cfg.cli_model.as_deref().unwrap_or(""))?;
     let extra_json =
         serde_json::to_string(&cfg.cli_extra_args).unwrap_or_else(|_| "[]".to_owned());
     ctx.db.kv_set("ai.cli.extra_args", &extra_json)?;
@@ -205,12 +264,44 @@ pub fn create_plan(
     plan_create_skill(provider.as_ref(), requirement, preferred_slug, cancel, sink)
 }
 
+/// Generate a project-specific skill directly from a local project directory (`--from-project`).
+pub fn create_from_project_plan(
+    ctx: &Ctx,
+    project_dir: &str,
+    requirement: Option<&str>,
+    preferred_slug: Option<&str>,
+    cancel: &AtomicBool,
+    sink: Option<&dyn ProgressSink>,
+) -> Result<AiInstallPlan> {
+    let cfg = get_config(ctx)?;
+    let provider = build_provider(&cfg)?;
+    plan_create_skill_from_project(
+        provider.as_ref(),
+        Path::new(project_dir),
+        requirement,
+        preferred_slug,
+        cancel,
+        sink,
+    )
+}
+
 /// Apply a user-confirmed `AiInstallPlan` to `~/.heron/skills/<slug>`, initialize its Per-Skill
 /// Git repository, and record honest local + AI-converted metadata in SQLite.
 pub fn install_apply(
     ctx: &mut Ctx,
     plan: &AiInstallPlan,
     force_override_critical: bool,
+) -> Result<AiInstallApplyOutcome> {
+    install_apply_with_targets(ctx, plan, force_override_critical, &[])
+}
+
+/// Apply a user-confirmed `AiInstallPlan` and optionally project the newly installed skill to
+/// one or more target Agent directories (`--on <target>`).
+pub fn install_apply_with_targets(
+    ctx: &mut Ctx,
+    plan: &AiInstallPlan,
+    force_override_critical: bool,
+    target_ids: &[String],
 ) -> Result<AiInstallApplyOutcome> {
     let cfg = get_config(ctx)?;
     if cfg.block_critical
@@ -339,11 +430,27 @@ pub fn install_apply(
         Ok(())
     })?;
 
+    let mut projected_targets = Vec::new();
+    for target_id in target_ids {
+        let req = crate::project::ProjectRequest {
+            slug: slug.clone(),
+            target_id: target_id.clone(),
+            mode: None,
+            link_name: None,
+        };
+        if let Ok((p_plan, p_req)) = crate::project::plan(ctx, &req) {
+            if crate::project::apply(ctx, &req, &p_plan, &p_req).is_ok() {
+                projected_targets.push(target_id.clone());
+            }
+        }
+    }
+
     Ok(AiInstallApplyOutcome {
         slug,
         path: dest.to_string_lossy().to_string(),
         files_written: validated.len(),
         body_tokens,
+        projected_targets,
     })
 }
 
@@ -566,19 +673,29 @@ pub fn merge_conflict_with_provider(
 pub fn optimize_plan(
     ctx: &Ctx,
     slug: &str,
+    mode: OptimizeMode,
     target_tokens: Option<u32>,
     cancel: &AtomicBool,
     sink: Option<&dyn ProgressSink>,
 ) -> Result<AiOptimizePlan> {
     let cfg = get_config(ctx)?;
     let provider = build_provider(&cfg)?;
-    optimize_plan_with_provider(ctx, provider.as_ref(), slug, target_tokens, cancel, sink)
+    optimize_plan_with_provider(
+        ctx,
+        provider.as_ref(),
+        slug,
+        mode,
+        target_tokens,
+        cancel,
+        sink,
+    )
 }
 
 pub fn optimize_plan_with_provider(
     ctx: &Ctx,
     provider: &dyn AiProvider,
     slug: &str,
+    mode: OptimizeMode,
     target_tokens: Option<u32>,
     cancel: &AtomicBool,
     sink: Option<&dyn ProgressSink>,
@@ -597,6 +714,7 @@ pub fn optimize_plan_with_provider(
         slug,
         &content,
         before_tokens,
+        mode,
         target_tokens,
         cancel,
         sink,
@@ -613,9 +731,12 @@ pub fn optimize_apply(ctx: &mut Ctx, plan: &AiOptimizePlan) -> Result<AiOptimize
             .into());
     }
 
-    // 1. Backup existing SKILL.md into ctx.dirs.backups()
+    // 1. Backup existing SKILL.md into ctx.dirs.backups() + tag current Per-Skill Git HEAD
     let stamp = heron_platform::time::now_rfc3339().replace([':', '.', '+'], "-");
-    let backup_dir = ctx.dirs.backups().join(format!("ai-optimize-{}-{stamp}", plan.slug));
+    let backup_dir = ctx
+        .dirs
+        .backups()
+        .join(format!("ai-optimize-{}-{stamp}", plan.slug));
     std::fs::create_dir_all(&backup_dir).map_err(|e| {
         ErrorCode::Permission
             .msg()
@@ -629,6 +750,14 @@ pub fn optimize_apply(ctx: &mut Ctx, plan: &AiOptimizePlan) -> Result<AiOptimize
             .with("path", backup_file.display().to_string())
             .with("detail", e.to_string())
     })?;
+
+    let content_dir = ctx.content_path_of(&plan.slug);
+    let repo = heron_vcs::SkillRepo::open(&content_dir);
+    if repo.is_repo() {
+        if let Ok(head) = repo.head() {
+            let _ = repo.tag_named(&format!("heron-ai-backup-{stamp}"), &head);
+        }
+    }
 
     // 2. Validate extracted reference paths before writing
     let mut refs = Vec::with_capacity(plan.extracted_references.len());
@@ -658,8 +787,6 @@ pub fn optimize_apply(ctx: &mut Ctx, plan: &AiOptimizePlan) -> Result<AiOptimize
     }
 
     // 4. Commit to Per-Skill Git if tracked
-    let content_dir = ctx.content_path_of(&plan.slug);
-    let repo = heron_vcs::SkillRepo::open(&content_dir);
     if repo.is_repo() {
         let _ = repo.commit_all("heron: ai optimize skill");
     }
@@ -828,6 +955,135 @@ pub fn detect_project_stack(root: &Path) -> Vec<String> {
     found
 }
 
+/// Apply recommended library skills to a project's registered targets (registering the project
+/// first if needed) and optionally export `heron.lock` into the project root.
+pub fn recommend_apply(
+    ctx: &mut Ctx,
+    project_path: &str,
+    slugs: &[String],
+    export_lock: bool,
+) -> Result<AiRecommendApplyOutcome> {
+    let root = Path::new(project_path);
+    let mut project_targets: Vec<heron_store::models::TargetRow> = target::list(ctx.db.conn())?
+        .into_iter()
+        .filter(|t| {
+            t.scope == "project"
+                && t.project_path
+                    .as_deref()
+                    .is_some_and(|p| heron_platform::paths::same_path_ci(Path::new(p), root))
+        })
+        .collect();
+
+    if project_targets.is_empty() {
+        let mut detected_clients = Vec::new();
+        if let Ok(specs) = crate::clients::builtin() {
+            for spec in &specs {
+                if root.join(&spec.project_skills).exists() {
+                    detected_clients.push(spec.id.clone());
+                }
+            }
+        }
+        if detected_clients.is_empty() {
+            detected_clients.push("claude".to_owned());
+        }
+        let _ = crate::projects::register(ctx, root, &detected_clients);
+        project_targets = target::list(ctx.db.conn())?
+            .into_iter()
+            .filter(|t| {
+                t.scope == "project"
+                    && t.project_path
+                        .as_deref()
+                        .is_some_and(|p| heron_platform::paths::same_path_ci(Path::new(p), root))
+            })
+            .collect();
+    }
+
+    let mut projected = Vec::new();
+    let mut errors = Vec::new();
+    for slug in slugs {
+        for tgt in &project_targets {
+            let req = crate::project::ProjectRequest {
+                slug: slug.clone(),
+                target_id: tgt.id.clone(),
+                mode: None,
+                link_name: None,
+            };
+            match crate::project::plan(ctx, &req)
+                .and_then(|(p_plan, p_req)| crate::project::apply(ctx, &req, &p_plan, &p_req))
+            {
+                Ok(_) => projected.push(format!("{slug} -> {}", tgt.kind)),
+                Err(e) => errors.push(format!("{slug} -> {}: {}", tgt.kind, e.as_msg().code)),
+            }
+        }
+    }
+
+    let lockfile_path = if export_lock {
+        let lock = crate::lockfile::export(ctx)?;
+        let written = crate::lockfile::write(root, &lock)?;
+        Some(written.to_string_lossy().to_string())
+    } else {
+        None
+    };
+
+    Ok(AiRecommendApplyOutcome {
+        project_path: project_path.to_owned(),
+        projected,
+        errors,
+        lockfile_path,
+    })
+}
+
+/// Adapt a Hub skill's `SKILL.md` for a specific target client format (`--ai-adapt`, cached by
+/// content hash + client id in `ai_discover_cache`).
+pub fn adapt_for_client(
+    ctx: &mut Ctx,
+    slug: &str,
+    target_client: &str,
+    cancel: &AtomicBool,
+    sink: Option<&dyn ProgressSink>,
+) -> Result<AiAdaptOutput> {
+    let skill_md = ctx.skill_dir_of(slug).join("SKILL.md");
+    let content = std::fs::read_to_string(&skill_md).map_err(|e| {
+        ErrorCode::NotManaged
+            .msg()
+            .with("slug", slug.to_owned())
+            .with("detail", e.to_string())
+    })?;
+    let cache_key = blake3::hash(format!("{target_client}:{content}").as_bytes())
+        .to_hex()
+        .to_string();
+    if let Some(cached) = ai_repo::get_discover_cache(
+        ctx.db.conn(),
+        &cache_key,
+        "client_adapt",
+        DISCOVER_PROMPT_VERSION,
+    )? {
+        if let Ok(parsed) = serde_json::from_str::<AiAdaptOutput>(&cached.payload_json) {
+            return Ok(parsed);
+        }
+    }
+
+    let cfg = get_config(ctx)?;
+    let provider = build_provider(&cfg)?;
+    let out = plan_adapt_for_client(provider.as_ref(), slug, target_client, &content, cancel, sink)?;
+    if let Ok(payload) = serde_json::to_string(&out) {
+        let _ = ctx.db.write(|tx| {
+            ai_repo::upsert_discover_cache(
+                tx.conn(),
+                &AiDiscoverCacheRow {
+                    content_hash: cache_key,
+                    task_kind: "client_adapt".to_owned(),
+                    prompt_version: DISCOVER_PROMPT_VERSION.to_owned(),
+                    provider_model: out.model_used.clone(),
+                    payload_json: payload,
+                    created_at: String::new(),
+                },
+            )
+        });
+    }
+    Ok(out)
+}
+
 // ---------------------------------------------------------------------------
 // Discover AI Assistant & Adopt Merged
 // ---------------------------------------------------------------------------
@@ -915,21 +1171,59 @@ pub fn discover_audit(
 }
 
 pub fn discover_merge_plan(
-    ctx: &Ctx,
+    ctx: &mut Ctx,
     slug: &str,
     detected_paths: &[String],
     cancel: &AtomicBool,
     sink: Option<&dyn ProgressSink>,
 ) -> Result<DiscoverMergePlan> {
-    let cfg = get_config(ctx)?;
-    let provider = build_provider(&cfg)?;
     let mut variants = Vec::new();
     for p in detected_paths {
         if let Ok(snap) = load_discovered_snapshot(ctx, p) {
             variants.push(snap);
         }
     }
-    plan_discover_merge(provider.as_ref(), slug, &variants, cancel, sink)
+
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(slug.as_bytes());
+    for v in &variants {
+        hasher.update(b"\0");
+        hasher.update(v.client_id.as_bytes());
+        hasher.update(b"\0");
+        hasher.update(v.content.as_bytes());
+    }
+    let cache_hash = hasher.finalize().to_hex().to_string();
+
+    if let Some(cached) = ai_repo::get_discover_cache(
+        ctx.db.conn(),
+        &cache_hash,
+        "merge_preview",
+        DISCOVER_PROMPT_VERSION,
+    )? {
+        if let Ok(parsed) = serde_json::from_str::<DiscoverMergePlan>(&cached.payload_json) {
+            return Ok(parsed);
+        }
+    }
+
+    let cfg = get_config(ctx)?;
+    let provider = build_provider(&cfg)?;
+    let out = plan_discover_merge(provider.as_ref(), slug, &variants, cancel, sink)?;
+    if let Ok(payload) = serde_json::to_string(&out) {
+        let _ = ctx.db.write(|tx| {
+            ai_repo::upsert_discover_cache(
+                tx.conn(),
+                &AiDiscoverCacheRow {
+                    content_hash: cache_hash,
+                    task_kind: "merge_preview".to_owned(),
+                    prompt_version: DISCOVER_PROMPT_VERSION.to_owned(),
+                    provider_model: out.model_used.clone(),
+                    payload_json: payload,
+                    created_at: String::new(),
+                },
+            )
+        });
+    }
+    Ok(out)
 }
 
 pub fn discover_dedup(
@@ -956,12 +1250,15 @@ pub fn discover_plan(
     plan_discover_action_plan(provider.as_ref(), &discovered, &hub, cancel, sink)
 }
 
-/// Adopt a user-approved merged (or staged-patched) SKILL.md into the Hub as a managed skill.
+/// Adopt a user-approved merged (or staged-patched) SKILL.md into the Hub as a managed skill,
+/// copying companion files, backing up each source Agent directory, replacing it with a
+/// symlink/projection pointing to the Hub copy, and booking the projections in SQLite.
 pub fn adopt_merged(
     ctx: &mut Ctx,
     slug: &str,
     merged_content: &str,
     source_paths: &[String],
+    staged_patches: &[StagedPatch],
 ) -> Result<AdoptMergedOutcome> {
     let clean_slug = Slug::derive(slug, SlugPolicy::Lenient)?
         .as_str()
@@ -974,28 +1271,59 @@ pub fn adopt_merged(
             .with("detail", e.to_string())
     })?;
 
+    let stamp = heron_platform::time::now_rfc3339().replace([':', '.', '+'], "-");
+    let backup_dir = ctx
+        .dirs
+        .backups()
+        .join(format!("adopt-merged-{clean_slug}-{stamp}"));
+    let _ = std::fs::create_dir_all(&backup_dir);
+
     let skill_md = dest.join("SKILL.md");
     if skill_md.is_file() {
-        let stamp = heron_platform::time::now_rfc3339().replace([':', '.', '+'], "-");
-        let backup_dir = ctx
-            .dirs
-            .backups()
-            .join(format!("adopt-merged-{clean_slug}-{stamp}"));
-        let _ = std::fs::create_dir_all(&backup_dir);
-        let _ = std::fs::copy(&skill_md, backup_dir.join("SKILL.md"));
+        let _ = std::fs::copy(&skill_md, backup_dir.join("hub-SKILL.md"));
     }
 
-    std::fs::write(&skill_md, merged_content.as_bytes()).map_err(|e| {
+    // 1. Copy companion files (scripts/, references/, etc.) from source directories into Hub
+    // before overwriting SKILL.md so no auxiliary assets are lost when sources are symlinked.
+    for (idx, p) in source_paths.iter().enumerate() {
+        let src_dir = source_dir_of(p);
+        if src_dir.is_dir() && !heron_platform::paths::same_path_ci(&src_dir, &dest) {
+            let src_backup = backup_dir.join(format!("source-{idx}"));
+            let _ = std::fs::create_dir_all(&src_backup);
+            let _ = crate::adopt::copy_tree(&src_dir, &src_backup);
+            copy_companion_files(&src_dir, &dest);
+        }
+    }
+
+    // 2. Write merged SKILL.md + apply any staged compatibility patches
+    let mut final_skill_md = merged_content.to_owned();
+    for patch in staged_patches {
+        let rel = validate_generated_rel_path(&patch.rel_path)?;
+        if rel.eq_ignore_ascii_case("SKILL.md") {
+            final_skill_md = patch.patched_content.clone();
+        } else {
+            let target_file = dest.join(&rel);
+            if let Some(parent) = target_file.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            std::fs::write(&target_file, patch.patched_content.as_bytes()).map_err(|e| {
+                ErrorCode::Permission
+                    .msg()
+                    .with("path", target_file.display().to_string())
+                    .with("detail", e.to_string())
+            })?;
+        }
+    }
+
+    std::fs::write(&skill_md, final_skill_md.as_bytes()).map_err(|e| {
         ErrorCode::Permission
             .msg()
             .with("path", skill_md.display().to_string())
             .with("detail", e.to_string())
     })?;
 
-    let (frontmatter, _) = heron_scan::parse_skill_md(merged_content.as_bytes());
-    let display_name = frontmatter
-        .name
-        .unwrap_or_else(|| clean_slug.clone());
+    let (frontmatter, _) = heron_scan::parse_skill_md(final_skill_md.as_bytes());
+    let display_name = frontmatter.name.unwrap_or_else(|| clean_slug.clone());
     let description = frontmatter.description.unwrap_or_default();
 
     let vrepo = heron_vcs::SkillRepo::open(&dest);
@@ -1010,9 +1338,10 @@ pub fn adopt_merged(
         vrepo.commit_all("heron: update from merged discover variants")?;
     }
 
-    let body_tokens = estimate_body_tokens(merged_content);
-    let content_hash = blake3::hash(merged_content.as_bytes()).to_hex().to_string();
+    let body_tokens = estimate_body_tokens(&final_skill_md);
+    let content_hash = blake3::hash(final_skill_md.as_bytes()).to_hex().to_string();
     let mut sources_marked = 0usize;
+    let mut sources_replaced = 0usize;
 
     ctx.db.write(|tx| {
         if skill::get_ci(tx.conn(), &clean_slug)?.is_none() {
@@ -1048,33 +1377,254 @@ pub fn adopt_merged(
                 updated_at: String::new(),
             },
         )?;
-        for p in source_paths {
+        Ok(())
+    })?;
+
+    // 3. Replace each source Agent directory with a symlink/projection pointing to Hub
+    let link_mode = ProjectionMode::resolve_auto(heron_core::PlatformKind::current());
+    for p in source_paths {
+        let src_dir = source_dir_of(p);
+        let row = detected::get(ctx.db.conn(), p).ok().flatten();
+        let is_legacy = row
+            .as_ref()
+            .is_some_and(|r| r.kind == "legacy-command");
+
+        if !is_legacy && src_dir.exists() && !heron_platform::paths::same_path_ci(&src_dir, &dest) {
+            if heron_platform::link::replace_dir_with_link(&dest, &src_dir, link_mode).is_ok() {
+                sources_replaced += 1;
+                if let Ok(Some(managed_target)) = target::find_for_path(ctx.db.conn(), &src_dir) {
+                    let link_name = format!(
+                        "{}@{}",
+                        managed_target.kind,
+                        heron_platform::paths::project_key(&src_dir)
+                    );
+                    let _ = ctx.db.write(|tx| {
+                        projection::insert(
+                            tx,
+                            &ProjectionRow {
+                                slug: clean_slug.clone(),
+                                target_id: managed_target.id.clone(),
+                                link_name,
+                                path: src_dir.to_string_lossy().to_string(),
+                                mode: match link_mode {
+                                    ProjectionMode::Junction => "junction",
+                                    _ => "symlink",
+                                }
+                                .to_owned(),
+                                version: None,
+                                content_hash: None,
+                                inode_kind: Some("symlink".to_owned()),
+                                ..Default::default()
+                            },
+                        )?;
+                        Ok(())
+                    });
+                }
+            }
+        }
+        let _ = ctx.db.write(|tx| {
             if detected::set_state(tx, p, "adopted").is_ok() {
                 sources_marked += 1;
             }
-        }
+            Ok(())
+        });
+    }
+
+    let _ = ctx.db.write(|tx| {
         event::record(
             tx,
             ctx.actor,
             "adopt_merged",
             Some(&clean_slug),
-            Some(&format!("merged {} source(s)", source_paths.len())),
+            Some(&format!(
+                "merged {} source(s), replaced {}",
+                source_paths.len(),
+                sources_replaced
+            )),
             false,
         )?;
         Ok(())
-    })?;
+    });
+    let _ = crate::backups::apply_retention_policy(ctx);
 
     Ok(AdoptMergedOutcome {
         slug: clean_slug,
         path: dest.to_string_lossy().to_string(),
         sources_marked,
+        sources_replaced,
+        backup_dir: Some(backup_dir.to_string_lossy().to_string()),
         body_tokens,
     })
+}
+
+/// Batch-execute an approved `DiscoverActionPlan` across the 5 canonical actions:
+/// `merge`, `replace`, `liveBind`, `remove`, and `hold`.
+pub fn discover_apply_plan(
+    ctx: &mut Ctx,
+    items: &[DiscoverPlanExecutionItem],
+    cancel: &AtomicBool,
+    sink: Option<&dyn ProgressSink>,
+) -> Result<DiscoverPlanApplyOutcome> {
+    let mut out = DiscoverPlanApplyOutcome {
+        merged: vec![],
+        replaced: vec![],
+        live_bound: vec![],
+        removed: vec![],
+        held: vec![],
+        errors: vec![],
+    };
+
+    let mut merge_groups: std::collections::BTreeMap<String, Vec<String>> =
+        std::collections::BTreeMap::new();
+    let mut replace_paths = Vec::new();
+    let mut live_bind_paths = Vec::new();
+    let mut remove_paths = Vec::new();
+
+    for item in items {
+        match item.action.as_str() {
+            "merge" => {
+                merge_groups
+                    .entry(item.slug.clone())
+                    .or_default()
+                    .push(item.detected_id.clone());
+            }
+            "replace" => replace_paths.push(item.detected_id.clone()),
+            "liveBind" => live_bind_paths.push(item.detected_id.clone()),
+            "remove" => remove_paths.push(item.detected_id.clone()),
+            _ => out.held.push(item.detected_id.clone()),
+        }
+    }
+
+    // 1. Merge groups (same-slug multi-client variants)
+    for (slug, paths) in merge_groups {
+        if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+            return Err(ErrorCode::Cancelled.msg().into());
+        }
+        if paths.len() < 2 {
+            replace_paths.extend(paths);
+            continue;
+        }
+        match discover_merge_plan(ctx, &slug, &paths, cancel, sink).and_then(|plan| {
+            adopt_merged(ctx, &plan.slug, &plan.merged_content, &paths, &[])
+        }) {
+            Ok(res) => out.merged.push(res.slug),
+            Err(e) => out.errors.push(format!("merge {slug}: {}", e.as_msg().code)),
+        }
+    }
+
+    // 2. Replace (move to Hub + symlink)
+    if !replace_paths.is_empty() {
+        match crate::adopt::plan_paths(ctx, &replace_paths) {
+            Ok(plans) => {
+                let rep = crate::adopt::execute_paths(
+                    ctx,
+                    &plans,
+                    false,
+                    Some(crate::adopt::AdoptPlacement::Replace),
+                );
+                out.replaced.extend(rep.adopted);
+                out.errors.extend(rep.errors);
+            }
+            Err(e) => out.errors.push(format!("replace: {}", e.as_msg().code)),
+        }
+    }
+
+    // 3. LiveBind (in-place reference)
+    if !live_bind_paths.is_empty() {
+        match crate::adopt::plan_paths(ctx, &live_bind_paths) {
+            Ok(plans) => {
+                let rep = crate::adopt::execute_paths(
+                    ctx,
+                    &plans,
+                    false,
+                    Some(crate::adopt::AdoptPlacement::LiveBind),
+                );
+                out.live_bound.extend(rep.adopted);
+                out.errors.extend(rep.errors);
+            }
+            Err(e) => out.errors.push(format!("liveBind: {}", e.as_msg().code)),
+        }
+    }
+
+    // 4. Remove (safe backup + delete)
+    for path in remove_paths {
+        match crate::detected_ops::remove_detected_safe(ctx, &path) {
+            Ok(_) => out.removed.push(path),
+            Err(e) => out.errors.push(format!("remove {path}: {}", e.as_msg().code)),
+        }
+    }
+
+    Ok(out)
+}
+
+/// List persisted `ai_skill_meta` enriched with latest `ai_audit_cache` score/risk for LibraryView.
+pub fn list_skill_ai_meta(ctx: &Ctx) -> Result<Vec<SkillAiMetaSummary>> {
+    let metas = ai_repo::list_skill_meta(ctx.db.conn())?;
+    let mut out = Vec::with_capacity(metas.len());
+    for m in metas {
+        let audit = ai_repo::get_audit_cache(ctx.db.conn(), &m.content_hash, AUDIT_RULES_VERSION)
+            .ok()
+            .flatten();
+        let (audit_score, audit_risk_level, audit_summary) = match audit {
+            Some(row) => {
+                let score = serde_json::from_str::<Vec<heron_ai::AuditFinding>>(&row.findings_json)
+                    .ok()
+                    .map(|f| heron_ai::tasks::audit::compute_score_and_risk(&f).0);
+                (score, Some(row.risk_level), Some(row.summary))
+            }
+            None => (None, None, None),
+        };
+        out.push(SkillAiMetaSummary {
+            slug: m.slug,
+            content_hash: m.content_hash,
+            summary_zh: m.summary_zh,
+            summary_en: m.summary_en,
+            ai_tags: m.ai_tags,
+            body_tokens: m.body_tokens,
+            origin_format: m.origin_format,
+            origin_url: m.origin_url,
+            converted_by_ai: m.converted_by_ai,
+            audit_score,
+            audit_risk_level,
+            audit_summary,
+        });
+    }
+    Ok(out)
 }
 
 // ---------------------------------------------------------------------------
 // Internal Read-Only Helpers
 // ---------------------------------------------------------------------------
+
+fn source_dir_of(detected_path: &str) -> std::path::PathBuf {
+    let p = Path::new(detected_path);
+    if p.file_name()
+        .is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case("SKILL.md"))
+    {
+        p.parent().map(Path::to_path_buf).unwrap_or_else(|| p.to_path_buf())
+    } else {
+        p.to_path_buf()
+    }
+}
+
+fn copy_companion_files(src_dir: &Path, dest_dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(src_dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        if name.eq_ignore_ascii_case("SKILL.md") || name == ".git" || name == ".DS_Store" {
+            continue;
+        }
+        let src_path = entry.path();
+        let dst_path = dest_dir.join(&name);
+        if src_path.is_dir() {
+            let _ = crate::adopt::copy_tree(&src_path, &dst_path);
+        } else if src_path.is_file() && !dst_path.exists() {
+            let _ = std::fs::copy(&src_path, &dst_path);
+        }
+    }
+}
 
 fn collect_skill_dir_files(skill_dir: &Path) -> Result<Vec<AuditFileInput>> {
     let mut files = Vec::new();
@@ -1210,7 +1760,16 @@ mod tests {
         let opt_mock = MockAiProvider::with_responses([
             r#"{"optimized_skill_md":"---\nname: rust-doc-guard\ndescription: Checks doc comments\n---\n# Rust Doc Guard\nDocument all pub items.","extracted_references":[],"changes":["Trimmed prose"]}"#,
         ]);
-        let opt_plan = optimize_plan_with_provider(&ctx, &opt_mock, "rust-doc-guard", Some(50), &cancel, None).unwrap();
+        let opt_plan = optimize_plan_with_provider(
+            &ctx,
+            &opt_mock,
+            "rust-doc-guard",
+            OptimizeMode::Balanced,
+            Some(50),
+            &cancel,
+            None,
+        )
+        .unwrap();
         let opt_out = optimize_apply(&mut ctx, &opt_plan).unwrap();
         assert!(Path::new(&opt_out.backup_path).is_file());
     }

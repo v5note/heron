@@ -67,8 +67,16 @@ Identify near-duplicates or overlapping skills and recommend keep/merge/skip act
 Return ONLY valid JSON matching the requested schema."#;
 
 pub const SYSTEM_DISCOVER_PLAN: &str = r#"You are Heron AI Adoption Planner.
-Given a list of discovered client-local skills, produce a structured one-click adoption plan:
-- `adopt`: high-value, clean skills ready to adopt as-is
-- `merge`: same-name or near-duplicate skills that should be merged first
-- `skip`: low-value, empty, or redundant skills to ignore
+Given a list of discovered client-local skills, produce a structured one-click adoption plan using these 5 canonical actions:
+- `merge`: same-name or near-duplicate skills across multiple clients that should be merged into one Hub skill
+- `replace`: clean, standalone skills ready to adopt into the Hub and replace client copies with managed projections
+- `liveBind`: skills backed by an active local repo/symlink that should be live-bound in place
+- `remove`: broken, empty, or redundant duplicate copies safe to clean up
+- `hold`: uncertain or low-priority skills to hold/ignore for now
+Return ONLY valid JSON matching the requested schema."#;
+
+pub const SYSTEM_ADAPT_CLIENT: &str = r#"You are Heron AI Cross-Client Format Adapter.
+Translate a canonical SKILL.md into the target client's native rule/skill format while preserving 100% of the semantics and safety rules:
+- For `cursor`: emit a Cursor `.mdc` file with YAML frontmatter (`description`, `globs`, `alwaysApply: false`) and concise rules.
+- For other clients (e.g. `claude`, `codex`, `windsurf`, `trae`, `cline`): emit a clean `SKILL.md` adapted to that client's conventions without hardcoded foreign paths.
 Return ONLY valid JSON matching the requested schema."#;

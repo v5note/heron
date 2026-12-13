@@ -47,6 +47,16 @@ const results = ref<Record<string, ResultGroup>>({});
 // Distribute sheet state (install -> select Agents -> project immediately).
 const distOpen = ref(false);
 const aiInstallOpen = ref(false);
+
+function openAiInstall() {
+  if (!store.aiEnabled) {
+    store.toast("warn", t("ai.disabledHint"), {
+      action: { label: t("ai.goSettings"), to: "/settings?section=ai" },
+    });
+    return;
+  }
+  aiInstallOpen.value = true;
+}
 const distProps = reactive<{
   inputUrl: string;
   subpath: string | null;
@@ -254,7 +264,7 @@ watch(() => route.query.q, () => void applyRouteSearchSeed());
             <span v-else-if="paste.trim() && pasteParsed.kind === 'repo'" class="chip plain good">
               {{ pasteParsed.owner }}/{{ pasteParsed.repo }}
             </span>
-            <button type="button" class="btn sm ai" @click="aiInstallOpen = true">
+            <button type="button" class="btn sm ai" @click="openAiInstall">
               {{ t("ai.universalInstallBtn") }}
             </button>
           </div>

@@ -16,12 +16,16 @@ pub use config::{
     resolve_api_key, store_api_key, AiConfig, AiProviderKind, CliProviderStatus, ModelTier,
     ProviderHealth,
 };
-pub use fetch::{collect_source, validate_generated_rel_path, CollectedSource, SourceKind};
+pub use fetch::{
+    collect_project_context, collect_source, collect_zip_archive, validate_generated_rel_path,
+    validate_zip_entry_path, CollectedSource, SourceKind,
+};
 pub use provider::{
     build_provider, build_provider_for_probe, detect_cli_providers, AiProvider, CliAgentProvider,
     CompletionRequest, CompletionResponse, HttpLlmProvider, MockAiProvider, ProgressSink,
 };
 pub use redact::redact_secrets;
+pub use tasks::adapt::{plan_adapt_for_client, AiAdaptOutput};
 pub use tasks::audit::{
     compute_content_hash, run_audit_with_provider, run_static_audit, AuditFileInput, AuditFinding,
     AuditReport, FindingSeverity, RiskLevel, AUDIT_RULES_VERSION,
@@ -30,13 +34,14 @@ pub use tasks::discover::{
     plan_discover_action_plan, plan_discover_audit, plan_discover_dedup, plan_discover_merge,
     plan_discover_summarize, DiscoverActionPlan, DiscoverAiSummary, DiscoverCompatAudit,
     DiscoverCompatIssue, DiscoverDedupGroup, DiscoverDedupReport, DiscoverMergePlan,
-    DiscoverPlanItem, DiscoveredSkillSnapshot, StagedPatch,
+    DiscoverMergeVariant, DiscoverPlanItem, DiscoveredSkillSnapshot, StagedPatch,
 };
 pub use tasks::install::{
-    plan_create_skill, plan_universal_install, sanitize_slug, AiInstallPlan, GeneratedFile,
+    plan_create_skill, plan_create_skill_from_project, plan_universal_install, sanitize_slug,
+    AiInstallPlan, GeneratedFile,
 };
 pub use tasks::merge::{plan_conflict_merge, AiMergeSuggestion};
-pub use tasks::optimize::{plan_optimize_skill, AiOptimizePlan};
+pub use tasks::optimize::{plan_optimize_skill, AiOptimizePlan, OptimizeMode};
 pub use tasks::recommend::{
     plan_project_recommendations, AiProjectRecommendReport, AiProjectRecommendation,
 };

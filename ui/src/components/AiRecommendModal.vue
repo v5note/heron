@@ -15,12 +15,15 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: "close"): void;
   (e: "createSkill", payload: { slug: string; prompt: string }): void;
+  (e: "applied"): void;
 }>();
 
 const { t } = useI18n();
 const store = useAppStore();
 const loading = ref(false);
+const applying = ref(false);
 const report = ref<AiProjectRecommendReport | null>(null);
+const selectedSlugs = ref<string[]>([]);
 
 watch(
   () => [props.open, props.projectPath] as const,
@@ -28,8 +31,13 @@ watch(
     if (!isOpen || !path) return;
     loading.value = true;
     report.value = null;
+    selectedSlugs.value = [];
     try {
-      report.value = await api.aiRecommendProject(path);
+      const res = await api.aiRecommendProject(path);
+      report.value = res;
+      selectedSlugs.value = res.recommendations
+        .filter((r) => r.source === "library")
+        .map((r) => r.slug);
     } catch (e) {
       store.fail(e);
     } finally {
@@ -45,6 +53,35 @@ const libraryRecs = computed(() =>
 const suggestedRecs = computed(() =>
   (report.value?.recommendations ?? []).filter((r) => r.source !== "library"),
 );
+
+function toggleSlug(slug: string) {
+  if (selectedSlugs.value.includes(slug)) {
+    selectedSlugs.value = selectedSlugs.value.filter((x) => x !== slug);
+  } else {
+    selectedSlugs.value = [...selectedSlugs.value, slug];
+  }
+}
+
+async function applySelected(exportLock: boolean) {
+  if (!props.projectPath || !selectedSlugs.value.length || applying.value) return;
+  applying.value = true;
+  try {
+    const out = await api.aiRecommendApply(props.projectPath, selectedSlugs.value, exportLock);
+    if (out.errors.length) {
+      store.toast("warn", t("ai.recommendApplyPartial", { ok: out.projected.length, err: out.errors.length }));
+    } else if (out.lockfile_path) {
+      store.toast("ok", t("ai.recommendApplyWithLock", { n: out.projected.length }));
+    } else {
+      store.toast("ok", t("ai.recommendApplyDone", { n: out.projected.length }));
+    }
+    await store.refreshAll();
+    emit("applied");
+  } catch (e) {
+    store.fail(e);
+  } finally {
+    applying.value = false;
+  }
+}
 </script>
 
 <template>
@@ -58,7 +95,9 @@ const suggestedRecs = computed(() =>
     </div>
 
     <div class="overlay-body rec-body">
-      <div v-if="loading" class="ai-banner">{{ t("ai.working") }}</div>
+      <div v-if="loading" class="ai-banner">
+        {{ store.aiProgress?.detail || store.aiProgress?.stage || t("ai.working") }}
+      </div>
 
       <template v-else-if="report">
         <div v-if="report.detected_stack.length" class="stack-row">
@@ -68,13 +107,21 @@ const suggestedRecs = computed(() =>
 
         <div v-if="libraryRecs.length" class="rec-group">
           <div class="sub-label">{{ t("ai.recommendLibrary") }}</div>
-          <div v-for="r in libraryRecs" :key="r.slug" class="rec-card">
-            <div>
-              <strong class="mono">{{ r.slug }}</strong>
-              <p class="muted">{{ r.reason }}</p>
+          <label v-for="r in libraryRecs" :key="r.slug" class="rec-card rec-check-card">
+            <div class="rec-left">
+              <input
+                type="checkbox"
+                :checked="selectedSlugs.includes(r.slug)"
+                :disabled="applying"
+                @change="toggleSlug(r.slug)"
+              />
+              <div>
+                <strong class="mono">{{ r.slug }}</strong>
+                <p class="muted">{{ r.reason }}</p>
+              </div>
             </div>
             <span class="chip">{{ r.title }}</span>
-          </div>
+          </label>
         </div>
 
         <div v-if="suggestedRecs.length" class="rec-group">
@@ -100,6 +147,22 @@ const suggestedRecs = computed(() =>
     </div>
 
     <div class="overlay-foot">
+      <div v-if="libraryRecs.length" class="rec-foot-actions">
+        <button
+          class="btn ai"
+          :disabled="!selectedSlugs.length || applying"
+          @click="applySelected(false)"
+        >
+          {{ applying ? t("ai.applying") : t("ai.recommendProjectBtn", { n: selectedSlugs.length }) }}
+        </button>
+        <button
+          class="btn ai-solid"
+          :disabled="!selectedSlugs.length || applying"
+          @click="applySelected(true)"
+        >
+          {{ t("ai.recommendExportLockBtn") }}
+        </button>
+      </div>
       <span class="right">
         <button class="btn primary" @click="emit('close')">{{ t("common.close") }}</button>
       </span>
@@ -113,5 +176,9 @@ const suggestedRecs = computed(() =>
 .sub-label { font-size: 12px; font-weight: 600; color: var(--dim); }
 .rec-group { display: flex; flex-direction: column; gap: 8px; }
 .rec-card { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--fill-quaternary); }
+.rec-check-card { cursor: pointer; }
+.rec-left { display: flex; align-items: flex-start; gap: 10px; min-width: 0; }
+.rec-left input { margin-top: 3px; flex: none; }
 .rec-card p { margin: 2px 0 0; font-size: 12px; }
+.rec-foot-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 </style>

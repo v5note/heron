@@ -15,9 +15,11 @@ import type {
   ScanReport, SkillRow, StarPrompt, TargetRow, TrashEntry, TrashPreview, UnknownAgentCandidate,
   UpgradeCandidate, UpgradeOutcome, VisibilityReport,
   AdoptMergedOutcome, AiConfig, AiInstallApplyOutcome, AiInstallPlan, AiMergeSuggestion,
-  AiOptimizeApplyOutcome, AiOptimizePlan, AiProjectRecommendReport, AiSemanticHit, AiSkillConflict,
-  AuditReport, CliProviderStatus, DiscoverActionPlan, DiscoverAiSummary, DiscoverCompatAudit,
-  DiscoverDedupReport, DiscoverMergePlan, ProviderHealth,
+  AiOptimizeApplyOutcome, AiOptimizePlan, AiProjectRecommendReport, AiRecommendApplyOutcome,
+  AiSemanticHit, AiSkillConflict, AuditReport, CliProviderStatus, DiscoverActionPlan,
+  DiscoverAiSummary, DiscoverCompatAudit, DiscoverDedupReport, DiscoverMergePlan,
+  DiscoverPlanApplyOutcome, DiscoverPlanExecutionItem, OptimizeMode, ProviderHealth,
+  SkillAiMetaSummary, StagedPatch,
 } from "./types";
 
 export interface AppError {
@@ -249,19 +251,34 @@ export const api = {
     call<ProviderHealth>("ai_test_connection", { config: config ?? null }),
   aiDetectCliProviders: () => call<CliProviderStatus[]>("ai_detect_cli_providers"),
   aiCancelTask: () => call<boolean>("ai_cancel_task"),
+  aiListSkillMeta: () => call<SkillAiMetaSummary[]>("ai_list_skill_meta"),
   aiInstallPlan: (input: string, preferredSlug?: string | null) =>
     call<AiInstallPlan>("ai_install_plan", { input, preferredSlug: preferredSlug ?? null }),
   aiCreatePlan: (requirement: string, preferredSlug?: string | null) =>
     call<AiInstallPlan>("ai_create_plan", { requirement, preferredSlug: preferredSlug ?? null }),
-  aiInstallApply: (plan: AiInstallPlan, forceOverrideCritical = false) =>
-    call<AiInstallApplyOutcome>("ai_install_apply", { plan, forceOverrideCritical }),
+  aiCreateFromProjectPlan: (projectDir: string, requirement?: string | null, preferredSlug?: string | null) =>
+    call<AiInstallPlan>("ai_create_from_project_plan", {
+      projectDir,
+      requirement: requirement ?? null,
+      preferredSlug: preferredSlug ?? null,
+    }),
+  aiInstallApply: (plan: AiInstallPlan, forceOverrideCritical = false, targetIds?: string[] | null) =>
+    call<AiInstallApplyOutcome>("ai_install_apply", {
+      plan,
+      forceOverrideCritical,
+      targetIds: targetIds ?? null,
+    }),
   aiAuditSkill: (slug: string, useAi = true, forceRefresh = false) =>
     call<AuditReport>("ai_audit_skill", { slug, useAi, forceRefresh }),
   aiAuditAll: (useAi = true) => call<AuditReport[]>("ai_audit_all", { useAi }),
   aiMergeConflict: (slug: string, relPath: string, base: string, local: string, upstream: string) =>
     call<AiMergeSuggestion>("ai_merge_conflict", { slug, relPath, base, local, upstream }),
-  aiOptimizePlan: (slug: string, targetTokens?: number | null) =>
-    call<AiOptimizePlan>("ai_optimize_plan", { slug, targetTokens: targetTokens ?? null }),
+  aiOptimizePlan: (slug: string, mode?: OptimizeMode | null, targetTokens?: number | null) =>
+    call<AiOptimizePlan>("ai_optimize_plan", {
+      slug,
+      mode: mode ?? null,
+      targetTokens: targetTokens ?? null,
+    }),
   aiOptimizeApply: (plan: AiOptimizePlan) =>
     call<AiOptimizeApplyOutcome>("ai_optimize_apply", { plan }),
   aiSemanticSearch: (query: string, limit = 10) =>
@@ -269,6 +286,8 @@ export const api = {
   aiDoctorConflicts: () => call<AiSkillConflict[]>("ai_doctor_conflicts"),
   aiRecommendProject: (projectPath: string) =>
     call<AiProjectRecommendReport>("ai_recommend_project", { projectPath }),
+  aiRecommendApply: (projectPath: string, slugs: string[], exportLock = false) =>
+    call<AiRecommendApplyOutcome>("ai_recommend_apply", { projectPath, slugs, exportLock }),
   aiDiscoverSummarize: (detectedPath: string) =>
     call<DiscoverAiSummary>("ai_discover_summarize", { detectedPath }),
   aiDiscoverAudit: (detectedPath: string) =>
@@ -277,8 +296,20 @@ export const api = {
     call<DiscoverMergePlan>("ai_discover_merge_plan", { slug, detectedPaths }),
   aiDiscoverDedup: () => call<DiscoverDedupReport>("ai_discover_dedup"),
   aiDiscoverPlan: () => call<DiscoverActionPlan>("ai_discover_plan"),
-  adoptMerged: (slug: string, mergedContent: string, sourcePaths: string[]) =>
-    call<AdoptMergedOutcome>("adopt_merged", { slug, mergedContent, sourcePaths }),
+  aiDiscoverApplyPlan: (items: DiscoverPlanExecutionItem[]) =>
+    call<DiscoverPlanApplyOutcome>("ai_discover_apply_plan", { items }),
+  adoptMerged: (
+    slug: string,
+    mergedContent: string,
+    sourcePaths: string[],
+    stagedPatches?: StagedPatch[] | null,
+  ) =>
+    call<AdoptMergedOutcome>("adopt_merged", {
+      slug,
+      mergedContent,
+      sourcePaths,
+      stagedPatches: stagedPatches ?? null,
+    }),
 };
 
 /**

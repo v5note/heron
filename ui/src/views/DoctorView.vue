@@ -262,6 +262,12 @@ const aiConflicts = ref<AiSkillConflict[]>([]);
 const auditModalSlug = ref("");
 
 async function runAiDeepDoctor() {
+  if (!store.aiEnabled) {
+    store.toast("warn", t("ai.disabledHint"), {
+      action: { label: t("ai.goSettings"), to: "/settings?section=ai" },
+    });
+    return;
+  }
   if (aiDeepRunning.value) return;
   aiDeepRunning.value = true;
   try {

@@ -62,6 +62,8 @@ pub enum ModelTier {
 pub struct AiConfig {
     pub enabled: bool,
     pub provider: AiProviderKind,
+    #[serde(default)]
+    pub cli_model: Option<String>,
     pub cli_binary_override: Option<String>,
     pub cli_extra_args: Vec<String>,
     pub http_base_url: String,
@@ -80,6 +82,7 @@ impl Default for AiConfig {
         Self {
             enabled: false,
             provider: AiProviderKind::CliClaude,
+            cli_model: None,
             cli_binary_override: None,
             cli_extra_args: Vec::new(),
             http_base_url: "https://api.openai.com/v1".to_owned(),

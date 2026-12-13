@@ -2,7 +2,7 @@
 import { ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { api } from "../api";
-import type { AiOptimizePlan } from "../api/types";
+import type { AiOptimizePlan, OptimizeMode } from "../api/types";
 import { useAppStore } from "../stores/app";
 import AppIcon from "./AppIcon.vue";
 import AppOverlay from "./AppOverlay.vue";
@@ -20,6 +20,7 @@ const emit = defineEmits<{
 const { t } = useI18n();
 const store = useAppStore();
 
+const mode = ref<OptimizeMode>("balanced");
 const targetTokens = ref<string>("1200");
 const planning = ref(false);
 const applying = ref(false);
@@ -32,6 +33,7 @@ watch(
     if (isOpen) {
       plan.value = null;
       editedContent.value = "";
+      mode.value = "balanced";
     }
   },
 );
@@ -42,7 +44,7 @@ async function runPlan() {
   try {
     const parsed = Number(targetTokens.value);
     const target = Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : null;
-    const res = await api.aiOptimizePlan(props.slug, target);
+    const res = await api.aiOptimizePlan(props.slug, mode.value, target);
     plan.value = res;
     editedContent.value = res.optimized_skill_md;
   } catch (e) {
@@ -84,13 +86,45 @@ async function applyOptimization() {
 
     <div class="overlay-body opt-body">
       <div class="opt-bar">
-        <label class="field-inline">
-          <span>{{ t("ai.optimizeTargetLabel") }}</span>
-          <input v-model="targetTokens" type="number" min="200" step="100" class="input num-input" :disabled="planning || applying" />
-        </label>
+        <div class="opt-controls">
+          <div class="seg-control" role="group" :aria-label="t('ai.optimizeModeLabel')">
+            <button
+              type="button"
+              :class="{ active: mode === 'light' }"
+              :disabled="planning || applying"
+              @click="mode = 'light'"
+            >
+              {{ t("ai.optimizeModeLight") }}
+            </button>
+            <button
+              type="button"
+              :class="{ active: mode === 'balanced' }"
+              :disabled="planning || applying"
+              @click="mode = 'balanced'"
+            >
+              {{ t("ai.optimizeModeBalanced") }}
+            </button>
+            <button
+              type="button"
+              :class="{ active: mode === 'aggressive' }"
+              :disabled="planning || applying"
+              @click="mode = 'aggressive'"
+            >
+              {{ t("ai.optimizeModeAggressive") }}
+            </button>
+          </div>
+          <label class="field-inline">
+            <span>{{ t("ai.optimizeTargetLabel") }}</span>
+            <input v-model="targetTokens" type="number" min="200" step="100" class="input num-input" :disabled="planning || applying" />
+          </label>
+        </div>
         <button class="btn ai-solid" :disabled="planning || applying" @click="runPlan">
           {{ planning ? t("ai.working") : t("ai.optimizeRunPlan") }}
         </button>
+      </div>
+
+      <div v-if="planning && store.aiProgress" class="ai-banner">
+        <span>{{ store.aiProgress.detail || store.aiProgress.stage }}</span>
       </div>
 
       <template v-if="plan">
@@ -132,6 +166,7 @@ async function applyOptimization() {
 <style scoped>
 .opt-body { display: flex; flex-direction: column; gap: 12px; }
 .opt-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.opt-controls { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .field-inline { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--dim); }
 .num-input { width: 110px; }
 .changes-box { padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--fill-quaternary); font-size: 12.5px; }

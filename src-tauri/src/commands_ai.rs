@@ -1,18 +1,22 @@
 //! Tauri IPC commands for Heron AI features.
 //!
 //! All long-running AI provider calls run on Tauri's blocking pool with cooperative cancellation
-//! via `AppState.ai` and emit `ai:progress` events so the UI can show live stages.
+//! via `AppState.ai` and emit `ai:progress`, `ai:result`, and `ai:error` events so the UI can
+//! show live stages and completion notifications.
 
 use std::sync::atomic::Ordering;
 
 use heron_ai::{
     AiConfig, AiInstallPlan, AiMergeSuggestion, AiOptimizePlan, AiProjectRecommendReport,
     AiSemanticHit, AiSkillConflict, AuditReport, CliProviderStatus, DiscoverActionPlan,
-    DiscoverAiSummary, DiscoverCompatAudit, DiscoverDedupReport, DiscoverMergePlan, ProgressSink,
-    ProviderHealth,
+    DiscoverAiSummary, DiscoverCompatAudit, DiscoverDedupReport, DiscoverMergePlan, OptimizeMode,
+    ProgressSink, ProviderHealth, StagedPatch,
 };
 use heron_core::Msg;
-use heron_service::ai::{AdoptMergedOutcome, AiInstallApplyOutcome, AiOptimizeApplyOutcome};
+use heron_service::ai::{
+    AdoptMergedOutcome, AiInstallApplyOutcome, AiOptimizeApplyOutcome, AiRecommendApplyOutcome,
+    DiscoverPlanApplyOutcome, DiscoverPlanExecutionItem, SkillAiMetaSummary,
+};
 use tauri::{Emitter, Manager};
 
 use crate::state::{err, request_cancel, AppState};
@@ -42,9 +46,20 @@ fn arm_ai_cancel(app: &tauri::AppHandle) -> std::sync::Arc<std::sync::atomic::At
     state.ai.cancel.clone()
 }
 
-fn finish_ai_running(app: &tauri::AppHandle) {
+fn finish_ai_running<T>(app: &tauri::AppHandle, task: &str, out: &Result<T, Msg>) {
     let state = app.state::<AppState>();
     state.ai.running.store(false, Ordering::SeqCst);
+    match out {
+        Ok(_) => {
+            let _ = app.emit("ai:result", serde_json::json!({ "task": task, "ok": true }));
+        }
+        Err(m) => {
+            let _ = app.emit(
+                "ai:error",
+                serde_json::json!({ "task": task, "code": m.code, "params": m.params }),
+            );
+        }
+    }
 }
 
 #[tauri::command]
@@ -101,6 +116,19 @@ pub(crate) async fn ai_cancel_task(app: tauri::AppHandle) -> Result<bool, Msg> {
 }
 
 #[tauri::command]
+pub(crate) async fn ai_list_skill_meta(
+    app: tauri::AppHandle,
+) -> Result<Vec<SkillAiMetaSummary>, Msg> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let ctx = state.ctx.lock().unwrap();
+        heron_service::ai::list_skill_ai_meta(&ctx).map_err(err)
+    })
+    .await
+    .map_err(|e| Msg::new("E_INTERNAL").with("detail", e.to_string()))?
+}
+
+#[tauri::command]
 pub(crate) async fn ai_install_plan(
     app: tauri::AppHandle,
     input: String,
@@ -112,7 +140,7 @@ pub(crate) async fn ai_install_plan(
         task: "install".to_owned(),
     };
     let app_clone = app.clone();
-    let res = tauri::async_runtime::spawn_blocking(move || {
+    tauri::async_runtime::spawn_blocking(move || {
         let state = app_clone.state::<AppState>();
         let ctx = state.ctx.lock().unwrap();
         let out = heron_service::ai::install_plan(
@@ -123,12 +151,11 @@ pub(crate) async fn ai_install_plan(
             Some(&sink),
         )
         .map_err(err);
-        finish_ai_running(&app_clone);
+        finish_ai_running(&app_clone, "install", &out);
         out
     })
     .await
-    .map_err(|e| Msg::new("E_INTERNAL").with("detail", e.to_string()))?;
-    res
+    .map_err(|e| Msg::new("E_INTERNAL").with("detail", e.to_string()))?
 }
 
 #[tauri::command]
@@ -154,7 +181,39 @@ pub(crate) async fn ai_create_plan(
             Some(&sink),
         )
         .map_err(err);
-        finish_ai_running(&app_clone);
+        finish_ai_running(&app_clone, "create", &out);
+        out
+    })
+    .await
+    .map_err(|e| Msg::new("E_INTERNAL").with("detail", e.to_string()))?
+}
+
+#[tauri::command]
+pub(crate) async fn ai_create_from_project_plan(
+    app: tauri::AppHandle,
+    project_dir: String,
+    requirement: Option<String>,
+    preferred_slug: Option<String>,
+) -> Result<AiInstallPlan, Msg> {
+    let cancel = arm_ai_cancel(&app);
+    let sink = TauriProgressSink {
+        app: app.clone(),
+        task: "create_from_project".to_owned(),
+    };
+    let app_clone = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app_clone.state::<AppState>();
+        let ctx = state.ctx.lock().unwrap();
+        let out = heron_service::ai::create_from_project_plan(
+            &ctx,
+            &project_dir,
+            requirement.as_deref(),
+            preferred_slug.as_deref(),
+            &cancel,
+            Some(&sink),
+        )
+        .map_err(err);
+        finish_ai_running(&app_clone, "create_from_project", &out);
         out
     })
     .await
@@ -166,12 +225,19 @@ pub(crate) async fn ai_install_apply(
     app: tauri::AppHandle,
     plan: AiInstallPlan,
     force_override_critical: Option<bool>,
+    target_ids: Option<Vec<String>>,
 ) -> Result<AiInstallApplyOutcome, Msg> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
         let mut ctx = state.ctx.lock().unwrap();
-        heron_service::ai::install_apply(&mut ctx, &plan, force_override_critical.unwrap_or(false))
-            .map_err(err)
+        let targets = target_ids.unwrap_or_default();
+        heron_service::ai::install_apply_with_targets(
+            &mut ctx,
+            &plan,
+            force_override_critical.unwrap_or(false),
+            &targets,
+        )
+        .map_err(err)
     })
     .await
     .map_err(|e| Msg::new("E_INTERNAL").with("detail", e.to_string()))?
@@ -202,7 +268,7 @@ pub(crate) async fn ai_audit_skill(
             Some(&sink),
         )
         .map_err(err);
-        finish_ai_running(&app_clone);
+        finish_ai_running(&app_clone, "audit", &out);
         out
     })
     .await
@@ -230,7 +296,7 @@ pub(crate) async fn ai_audit_all(
             Some(&sink),
         )
         .map_err(err);
-        finish_ai_running(&app_clone);
+        finish_ai_running(&app_clone, "audit_all", &out);
         out
     })
     .await
@@ -266,7 +332,7 @@ pub(crate) async fn ai_merge_conflict(
             Some(&sink),
         )
         .map_err(err);
-        finish_ai_running(&app_clone);
+        finish_ai_running(&app_clone, "merge_conflict", &out);
         out
     })
     .await
@@ -277,6 +343,7 @@ pub(crate) async fn ai_merge_conflict(
 pub(crate) async fn ai_optimize_plan(
     app: tauri::AppHandle,
     slug: String,
+    mode: Option<String>,
     target_tokens: Option<u32>,
 ) -> Result<AiOptimizePlan, Msg> {
     let cancel = arm_ai_cancel(&app);
@@ -285,18 +352,20 @@ pub(crate) async fn ai_optimize_plan(
         task: "optimize".to_owned(),
     };
     let app_clone = app.clone();
+    let opt_mode = OptimizeMode::parse(mode.as_deref().unwrap_or("balanced"));
     tauri::async_runtime::spawn_blocking(move || {
         let state = app_clone.state::<AppState>();
         let ctx = state.ctx.lock().unwrap();
         let out = heron_service::ai::optimize_plan(
             &ctx,
             &slug,
+            opt_mode,
             target_tokens,
             &cancel,
             Some(&sink),
         )
         .map_err(err);
-        finish_ai_running(&app_clone);
+        finish_ai_running(&app_clone, "optimize", &out);
         out
     })
     .await
@@ -340,7 +409,7 @@ pub(crate) async fn ai_semantic_search(
             Some(&sink),
         )
         .map_err(err);
-        finish_ai_running(&app_clone);
+        finish_ai_running(&app_clone, "semantic_search", &out);
         out
     })
     .await
@@ -361,7 +430,7 @@ pub(crate) async fn ai_doctor_conflicts(
         let state = app_clone.state::<AppState>();
         let ctx = state.ctx.lock().unwrap();
         let out = heron_service::ai::doctor_conflicts(&ctx, &cancel, Some(&sink)).map_err(err);
-        finish_ai_running(&app_clone);
+        finish_ai_running(&app_clone, "doctor_conflicts", &out);
         out
     })
     .await
@@ -385,8 +454,30 @@ pub(crate) async fn ai_recommend_project(
         let out =
             heron_service::ai::recommend_project(&ctx, &project_path, &cancel, Some(&sink))
                 .map_err(err);
-        finish_ai_running(&app_clone);
+        finish_ai_running(&app_clone, "recommend_project", &out);
         out
+    })
+    .await
+    .map_err(|e| Msg::new("E_INTERNAL").with("detail", e.to_string()))?
+}
+
+#[tauri::command]
+pub(crate) async fn ai_recommend_apply(
+    app: tauri::AppHandle,
+    project_path: String,
+    slugs: Vec<String>,
+    export_lock: Option<bool>,
+) -> Result<AiRecommendApplyOutcome, Msg> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let mut ctx = state.ctx.lock().unwrap();
+        heron_service::ai::recommend_apply(
+            &mut ctx,
+            &project_path,
+            &slugs,
+            export_lock.unwrap_or(false),
+        )
+        .map_err(err)
     })
     .await
     .map_err(|e| Msg::new("E_INTERNAL").with("detail", e.to_string()))?
@@ -409,7 +500,7 @@ pub(crate) async fn ai_discover_summarize(
         let out =
             heron_service::ai::discover_summarize(&mut ctx, &detected_path, &cancel, Some(&sink))
                 .map_err(err);
-        finish_ai_running(&app_clone);
+        finish_ai_running(&app_clone, "discover_summarize", &out);
         out
     })
     .await
@@ -433,7 +524,7 @@ pub(crate) async fn ai_discover_audit(
         let out =
             heron_service::ai::discover_audit(&mut ctx, &detected_path, &cancel, Some(&sink))
                 .map_err(err);
-        finish_ai_running(&app_clone);
+        finish_ai_running(&app_clone, "discover_audit", &out);
         out
     })
     .await
@@ -454,16 +545,16 @@ pub(crate) async fn ai_discover_merge_plan(
     let app_clone = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let state = app_clone.state::<AppState>();
-        let ctx = state.ctx.lock().unwrap();
+        let mut ctx = state.ctx.lock().unwrap();
         let out = heron_service::ai::discover_merge_plan(
-            &ctx,
+            &mut ctx,
             &slug,
             &detected_paths,
             &cancel,
             Some(&sink),
         )
         .map_err(err);
-        finish_ai_running(&app_clone);
+        finish_ai_running(&app_clone, "discover_merge", &out);
         out
     })
     .await
@@ -482,7 +573,7 @@ pub(crate) async fn ai_discover_dedup(app: tauri::AppHandle) -> Result<DiscoverD
         let state = app_clone.state::<AppState>();
         let ctx = state.ctx.lock().unwrap();
         let out = heron_service::ai::discover_dedup(&ctx, &cancel, Some(&sink)).map_err(err);
-        finish_ai_running(&app_clone);
+        finish_ai_running(&app_clone, "discover_dedup", &out);
         out
     })
     .await
@@ -501,7 +592,31 @@ pub(crate) async fn ai_discover_plan(app: tauri::AppHandle) -> Result<DiscoverAc
         let state = app_clone.state::<AppState>();
         let ctx = state.ctx.lock().unwrap();
         let out = heron_service::ai::discover_plan(&ctx, &cancel, Some(&sink)).map_err(err);
-        finish_ai_running(&app_clone);
+        finish_ai_running(&app_clone, "discover_plan", &out);
+        out
+    })
+    .await
+    .map_err(|e| Msg::new("E_INTERNAL").with("detail", e.to_string()))?
+}
+
+#[tauri::command]
+pub(crate) async fn ai_discover_apply_plan(
+    app: tauri::AppHandle,
+    items: Vec<DiscoverPlanExecutionItem>,
+) -> Result<DiscoverPlanApplyOutcome, Msg> {
+    let cancel = arm_ai_cancel(&app);
+    let sink = TauriProgressSink {
+        app: app.clone(),
+        task: "discover_apply_plan".to_owned(),
+    };
+    let app_clone = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app_clone.state::<AppState>();
+        let mut ctx = state.ctx.lock().unwrap();
+        let out =
+            heron_service::ai::discover_apply_plan(&mut ctx, &items, &cancel, Some(&sink))
+                .map_err(err);
+        finish_ai_running(&app_clone, "discover_apply_plan", &out);
         out
     })
     .await
@@ -514,11 +629,13 @@ pub(crate) async fn adopt_merged(
     slug: String,
     merged_content: String,
     source_paths: Vec<String>,
+    staged_patches: Option<Vec<StagedPatch>>,
 ) -> Result<AdoptMergedOutcome, Msg> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
         let mut ctx = state.ctx.lock().unwrap();
-        heron_service::ai::adopt_merged(&mut ctx, &slug, &merged_content, &source_paths)
+        let patches = staged_patches.unwrap_or_default();
+        heron_service::ai::adopt_merged(&mut ctx, &slug, &merged_content, &source_paths, &patches)
             .map_err(err)
     })
     .await

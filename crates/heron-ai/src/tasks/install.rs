@@ -17,6 +17,8 @@ pub struct GeneratedFile {
     pub rel_path: String,
     pub content: String,
     pub rationale: String,
+    #[serde(default)]
+    pub executable: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -54,10 +56,16 @@ struct RawGeneratedFile {
     content: String,
     #[serde(default)]
     rationale: String,
+    #[serde(default)]
+    executable: Option<bool>,
 }
 
 /// Analyze any user input (Git URL, webpage URL, local path, or natural language prompt)
 /// and synthesize a virtual `AiInstallPlan`. Never touches disk.
+///
+/// Zero-token shortcut: when `input` is a standard Git repository that already ships a
+/// canonical `SKILL.md`, skip the AI provider call and return a direct-install plan
+/// (`converted_by_ai = false`) so `install_apply` can delegate to `heron-service::install`.
 pub fn plan_universal_install(
     provider: &dyn AiProvider,
     input: &str,
@@ -70,6 +78,13 @@ pub fn plan_universal_install(
     }
     let collected = collect_source(input)?;
 
+    if collected.kind == crate::fetch::SourceKind::GitRepo && collected.has_standard_skill_md {
+        if let Some(s) = sink {
+            s.on_stage("direct_git_shortcut", collected.origin_url.as_deref());
+        }
+        return build_direct_git_shortcut_plan(&collected, preferred_slug);
+    }
+
     if let Some(s) = sink {
         s.on_stage("synthesizing_skill", Some(&collected.origin_format));
     }
@@ -79,7 +94,7 @@ pub fn plan_universal_install(
         .unwrap_or_default();
 
     let user_prompt = format!(
-        "{slug_hint}Origin format: {}\nOrigin URL: {}\n\nSource material:\n{}\n\nReturn JSON:\n{{\n  \"suggested_slug\": \"kebab-case-slug\",\n  \"display_name\": \"Human Readable Title\",\n  \"description\": \"One-line trigger description\",\n  \"summary\": \"What was converted or generated\",\n  \"warnings\": [\"optional warnings\"],\n  \"files\": [\n    {{\"rel_path\": \"SKILL.md\", \"content\": \"---\\nname: ...\\ndescription: ...\\n---\\n...\", \"rationale\": \"Primary skill instructions\"}}\n  ]\n}}",
+        "{slug_hint}Origin format: {}\nOrigin URL: {}\n\nSource material:\n{}\n\nReturn JSON:\n{{\n  \"suggested_slug\": \"kebab-case-slug\",\n  \"display_name\": \"Human Readable Title\",\n  \"description\": \"One-line trigger description\",\n  \"summary\": \"What was converted or generated\",\n  \"warnings\": [\"optional warnings\"],\n  \"files\": [\n    {{\"rel_path\": \"SKILL.md\", \"content\": \"---\\nname: ...\\ndescription: ...\\n---\\n...\", \"rationale\": \"Primary skill instructions\", \"executable\": false}}\n  ]\n}}",
         collected.origin_format,
         collected.origin_url.as_deref().unwrap_or("none"),
         collected.content
@@ -90,7 +105,7 @@ pub fn plan_universal_install(
         system_prompt: SYSTEM_UNIVERSAL_INSTALL.to_owned(),
         user_prompt,
         json_schema_hint: Some(
-            r#"{"suggested_slug":"string","display_name":"string","description":"string","summary":"string","warnings":["string"],"files":[{"rel_path":"SKILL.md","content":"string","rationale":"string"}]}"#,
+            r#"{"suggested_slug":"string","display_name":"string","description":"string","summary":"string","warnings":["string"],"files":[{"rel_path":"SKILL.md","content":"string","rationale":"string","executable":false}]}"#,
         ),
         max_tokens: 4096,
         temperature: 0.2,
@@ -120,6 +135,122 @@ pub fn plan_create_skill(
     plan_universal_install(provider, requirement, preferred_slug, cancel, sink)
 }
 
+/// Generate a project-convention Skill by inspecting read-only project config files
+/// (`Cargo.toml`, `package.json`, `CONTRIBUTING.md`, etc.).
+pub fn plan_create_skill_from_project(
+    provider: &dyn AiProvider,
+    project_dir: &std::path::Path,
+    extra_requirement: Option<&str>,
+    preferred_slug: Option<&str>,
+    cancel: &AtomicBool,
+    sink: Option<&dyn ProgressSink>,
+) -> Result<AiInstallPlan> {
+    if let Some(s) = sink {
+        s.on_stage("collecting_project", Some(&project_dir.display().to_string()));
+    }
+    let project_ctx = crate::fetch::collect_project_context(project_dir)?;
+    let extra = extra_requirement
+        .map(|r| format!("Additional user instructions:\n{r}\n\n"))
+        .unwrap_or_default();
+    let combined = format!(
+        "Create a concise engineering conventions & workflow Agent Skill tailored for this project.\n{extra}{project_ctx}"
+    );
+    plan_universal_install(provider, &combined, preferred_slug, cancel, sink)
+}
+
+fn build_direct_git_shortcut_plan(
+    collected: &crate::fetch::CollectedSource,
+    preferred_slug: Option<&str>,
+) -> Result<AiInstallPlan> {
+    let url = collected.origin_url.clone().unwrap_or_default();
+    let derived = preferred_slug
+        .map(sanitize_slug)
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| {
+            let tail = url
+                .trim_end_matches('/')
+                .trim_end_matches(".git")
+                .rsplit('/')
+                .next()
+                .unwrap_or("skill");
+            sanitize_slug(tail)
+        });
+    let slug = if derived.is_empty() {
+        "git-skill".to_owned()
+    } else {
+        derived
+    };
+
+    let skill_md = extract_collected_skill_md(&collected.content).unwrap_or_else(|| {
+        format!("---\nname: {slug}\ndescription: Standard Git SKILL.md repository\n---\n# {slug}\n")
+    });
+    let files = vec![GeneratedFile {
+        rel_path: "SKILL.md".to_owned(),
+        content: skill_md.clone(),
+        rationale: "Standard SKILL.md detected in Git repository (direct install, 0 AI tokens)"
+            .to_owned(),
+        executable: false,
+    }];
+    let audit_inputs = vec![AuditFileInput {
+        rel_path: "SKILL.md".to_owned(),
+        content: skill_md,
+    }];
+    let audit_preview = run_static_audit(&slug, &audit_inputs);
+
+    Ok(AiInstallPlan {
+        suggested_slug: slug.clone(),
+        display_name: slug,
+        description: "Standard Git SKILL.md repository".to_owned(),
+        origin_format: "skill-md".to_owned(),
+        origin_url: collected.origin_url.clone(),
+        converted_by_ai: false,
+        files,
+        summary: "Detected standard SKILL.md Git repository; ready for direct Heron install without AI conversion.".to_owned(),
+        warnings: vec![],
+        audit_preview,
+        model_used: "direct-git-shortcut".to_owned(),
+    })
+}
+
+fn extract_collected_skill_md(content: &str) -> Option<String> {
+    let marker = "--- FILE: ";
+    for section in content.split(marker).skip(1) {
+        let mut lines = section.lines();
+        let header = lines.next()?;
+        let rel = header.trim_end_matches(" ---").trim().to_ascii_lowercase();
+        if rel == "skill.md" || rel.ends_with("/skill.md") {
+            let body: Vec<&str> = lines.collect();
+            let text = body.join("\n").trim().to_owned();
+            if !text.is_empty() {
+                return Some(text);
+            }
+        }
+    }
+    None
+}
+
+fn detect_executable_file(rel_path: &str, content: &str, explicit: Option<bool>) -> bool {
+    if let Some(flag) = explicit {
+        if flag {
+            return true;
+        }
+    }
+    let lower = rel_path.to_ascii_lowercase();
+    if lower.starts_with("scripts/")
+        || lower.ends_with(".sh")
+        || lower.ends_with(".bash")
+        || lower.ends_with(".zsh")
+        || lower.ends_with(".py")
+        || lower.ends_with(".rb")
+        || lower.ends_with(".ps1")
+        || lower.ends_with(".bat")
+        || lower.ends_with(".cmd")
+    {
+        return true;
+    }
+    content.trim_start().starts_with("#!")
+}
+
 fn build_validated_plan(
     raw: RawInstallOutput,
     origin_format: String,
@@ -142,10 +273,12 @@ fn build_validated_plan(
         if rel_path == "SKILL.md" {
             has_skill_md = true;
         }
+        let executable = detect_executable_file(&rel_path, &f.content, f.executable);
         files.push(GeneratedFile {
             rel_path,
             content: f.content,
             rationale: f.rationale,
+            executable,
         });
     }
 
