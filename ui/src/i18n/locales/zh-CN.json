@@ -1264,6 +1264,15 @@
       "liveBind": "就地引用",
       "remove": "安全移除",
       "hold": "暂缓处理"
-    }
+    },
+    "tokensLabel": "~{n} tokens",
+    "unresolvedNotes": "未决事项（需人工确认）",
+    "preservedLocal": "保留本地改动",
+    "adoptedUpstream": "采纳上游改动",
+    "conflictBase": "基线（Base）",
+    "disableOnAgent": "在 {agent} 停用 {slug}",
+    "disabledOnAgentToast": "已在 {agent} 停用 {slug}",
+    "recommendAddedTokens": "预计新增上下文约 ~{n} tokens",
+    "apiKeySavedOs": "系统凭据库 ✓"
   }
 }

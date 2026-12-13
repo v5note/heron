@@ -200,6 +200,12 @@ impl AiProvider for CliAgentProvider {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
 
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            cmd.process_group(0);
+        }
+
         let mut child = cmd.spawn().map_err(|e| {
             ErrorCode::AiProviderUnavailable
                 .msg()
@@ -216,13 +222,11 @@ impl AiProvider for CliAgentProvider {
         let deadline = Instant::now() + Duration::from_secs(req.timeout_secs.max(15));
         loop {
             if cancel.load(Ordering::Relaxed) {
-                let _ = child.kill();
-                let _ = child.wait();
+                terminate_child_tree(&mut child);
                 return Err(ErrorCode::Cancelled.msg().into());
             }
             if Instant::now() >= deadline {
-                let _ = child.kill();
-                let _ = child.wait();
+                terminate_child_tree(&mut child);
                 return Err(ErrorCode::AiTimeout
                     .msg()
                     .with("provider", self.id())
@@ -286,6 +290,22 @@ impl AiProvider for CliAgentProvider {
             output_tokens: None,
         })
     }
+}
+
+fn terminate_child_tree(child: &mut std::process::Child) {
+    #[cfg(unix)]
+    {
+        let pid = child.id();
+        if pid > 0 {
+            let _ = Command::new("kill")
+                .args(["-KILL", &format!("-{pid}")])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
 fn default_binary_for(provider: AiProviderKind) -> &'static str {

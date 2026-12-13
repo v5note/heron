@@ -580,6 +580,56 @@ pub fn audit_all(
     Ok(reports)
 }
 
+/// Best-effort automatic security audit hook for `heron install` and `heron adopt` (design §3.2).
+///
+/// Honors `ai.audit.auto_on_install`: when enabled, runs an AI-enhanced audit if AI is enabled
+/// (gracefully falling back to the fast offline static audit if the provider is unreachable),
+/// and ensures `ai_skill_meta` carries `content_hash` + `body_tokens` so LibraryView can display
+/// the audit badge and token budget immediately. Never fails the caller's install/adopt flow.
+pub(crate) fn maybe_auto_audit(ctx: &mut Ctx, slug: &str) {
+    let Ok(cfg) = get_config(ctx) else {
+        return;
+    };
+    if !cfg.auto_audit_on_install {
+        return;
+    }
+    let cancel = AtomicBool::new(false);
+    let report = if cfg.enabled {
+        audit_skill(ctx, slug, true, false, &cancel, None)
+            .or_else(|_| audit_skill(ctx, slug, false, false, &cancel, None))
+    } else {
+        audit_skill(ctx, slug, false, false, &cancel, None)
+    };
+    let Ok(rep) = report else {
+        return;
+    };
+    let skill_md = ctx.skill_dir_of(slug).join("SKILL.md");
+    let body_tokens = std::fs::read_to_string(&skill_md)
+        .map(|s| estimate_body_tokens(&s))
+        .unwrap_or(0);
+    let _ = ctx.db.write(|tx| {
+        let existing = ai_repo::get_skill_meta(tx.conn(), slug)?;
+        let mut meta = existing.unwrap_or(AiSkillMetaRow {
+            slug: slug.to_owned(),
+            content_hash: rep.content_hash.clone(),
+            summary_zh: String::new(),
+            summary_en: String::new(),
+            ai_tags: vec![],
+            intent_phrases: vec![],
+            body_tokens,
+            origin_format: None,
+            origin_url: None,
+            converted_by_ai: false,
+            updated_at: String::new(),
+        });
+        meta.content_hash = rep.content_hash.clone();
+        if body_tokens > 0 {
+            meta.body_tokens = body_tokens;
+        }
+        ai_repo::upsert_skill_meta(tx.conn(), &meta)
+    });
+}
+
 // ---------------------------------------------------------------------------
 // Three-Way Conflict Intelligent Merge
 // ---------------------------------------------------------------------------
@@ -638,11 +688,14 @@ pub fn merge_conflict_with_provider(
             serde_json::from_str::<Vec<String>>(&cached.preserved_local_json).unwrap_or_default();
         let adopted_upstream =
             serde_json::from_str::<Vec<String>>(&cached.adopted_upstream_json).unwrap_or_default();
+        let unresolved_notes =
+            serde_json::from_str::<Vec<String>>(&cached.unresolved_json).unwrap_or_default();
         return Ok(AiMergeSuggestion {
             merged_content: cached.merged_content,
             summary: cached.explanation,
             preserved_local,
             adopted_upstream,
+            unresolved_notes,
             confidence: cached.confidence,
             model_used: cached.model_used,
         });
@@ -655,6 +708,8 @@ pub fn merge_conflict_with_provider(
         serde_json::to_string(&suggestion.preserved_local).unwrap_or_else(|_| "[]".to_owned());
     let adopted_upstream_json =
         serde_json::to_string(&suggestion.adopted_upstream).unwrap_or_else(|_| "[]".to_owned());
+    let unresolved_json =
+        serde_json::to_string(&suggestion.unresolved_notes).unwrap_or_else(|_| "[]".to_owned());
 
     ctx.db.write(|tx| {
         ai_repo::upsert_conflict_suggestion(
@@ -667,7 +722,7 @@ pub fn merge_conflict_with_provider(
                 theirs_hash,
                 merged_content: suggestion.merged_content.clone(),
                 explanation: suggestion.summary.clone(),
-                unresolved_json: "[]".to_owned(),
+                unresolved_json,
                 preserved_local_json,
                 adopted_upstream_json,
                 confidence: suggestion.confidence,

@@ -260,6 +260,52 @@ const aiDeepChecked = ref(false);
 const aiAudits = ref<AuditReport[]>([]);
 const aiConflicts = ref<AiSkillConflict[]>([]);
 const auditModalSlug = ref("");
+const disablingConflictKeys = reactive<Record<string, boolean>>({});
+
+interface ConflictActionTarget {
+  slug: string;
+  targetId: string;
+  agentName: string;
+}
+
+function conflictTargetsOf(conflict: AiSkillConflict): ConflictActionTarget[] {
+  const out: ConflictActionTarget[] = [];
+  const seen = new Set<string>();
+  for (const slug of conflict.slugs) {
+    const vis = store.visibilityBySlug(slug).filter(
+      (v) =>
+        store.isLiveTarget(v.target) &&
+        ["visible", "shadowed", "restart_required", "broken"].includes(v.state) &&
+        (!conflict.target_id || v.target.id === conflict.target_id),
+    );
+    for (const v of vis) {
+      const key = `${slug}::${v.target.id}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({
+        slug,
+        targetId: v.target.id,
+        agentName: store.clientById[v.target.kind]?.display_name ?? v.target.kind,
+      });
+    }
+  }
+  return out;
+}
+
+async function disableConflictSkill(item: ConflictActionTarget) {
+  const key = `${item.slug}::${item.targetId}`;
+  if (disablingConflictKeys[key]) return;
+  disablingConflictKeys[key] = true;
+  try {
+    await api.unproject(item.slug, item.targetId);
+    store.patchProjection(item.slug, item.targetId, null);
+    store.toast("ok", t("ai.disabledOnAgentToast", { slug: item.slug, agent: item.agentName }));
+  } catch (e) {
+    store.fail(e);
+  } finally {
+    delete disablingConflictKeys[key];
+  }
+}
 
 async function runAiDeepDoctor() {
   if (!store.aiEnabled) {
@@ -310,6 +356,14 @@ async function runAiDeepDoctor() {
           @run="store.runDoctor()"
           @cancel="store.cancelDoctor()"
         />
+        <button
+          v-if="aiDeepRunning"
+          type="button"
+          class="btn sm"
+          @click="api.aiCancelTask()"
+        >
+          {{ t("ai.cancelTask") }}
+        </button>
         <button
           type="button"
           class="btn ai"
@@ -456,6 +510,18 @@ async function runAiDeepDoctor() {
             </div>
             <p class="ai-conflict-detail">{{ c.detail }}</p>
             <p v-if="c.suggestion" class="muted ai-conflict-detail">{{ c.suggestion }}</p>
+            <div v-if="conflictTargetsOf(c).length" class="action-btns" style="margin-top: 4px">
+              <button
+                v-for="item in conflictTargetsOf(c)"
+                :key="`${item.slug}::${item.targetId}`"
+                type="button"
+                class="btn sm danger-ghost"
+                :disabled="Boolean(disablingConflictKeys[`${item.slug}::${item.targetId}`])"
+                @click="disableConflictSkill(item)"
+              >
+                {{ t("ai.disableOnAgent", { slug: item.slug, agent: item.agentName }) }}
+              </button>
+            </div>
           </div>
         </div>
         <p v-else class="muted">{{ t("ai.doctorNoConflicts") }}</p>

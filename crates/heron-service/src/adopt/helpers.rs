@@ -140,6 +140,8 @@ pub(super) fn live_bind(ctx: &mut Ctx, plan: &AdoptPlan, slug: &str) -> Result<A
         })?;
     }
 
+    crate::ai::maybe_auto_audit(ctx, slug);
+
     Ok(AdoptReport {
         adopted: vec![slug.to_owned()],
         skipped: vec![],

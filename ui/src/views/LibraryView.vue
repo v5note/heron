@@ -65,9 +65,20 @@ const issueTotal = computed(() => store.skills.filter(hasIssue).length);
 const rows = computed(() => {
   const needle = query.value.trim().toLowerCase();
   return store.skills.filter((skill) => {
+    const aiMeta = store.skillAiMeta[skill.slug];
     const hit =
       !needle ||
-      `${skill.slug} ${skill.display_name} ${skill.description}`.toLowerCase().includes(needle);
+      [
+        skill.slug,
+        skill.display_name,
+        skill.description,
+        aiMeta?.summary_zh ?? "",
+        aiMeta?.summary_en ?? "",
+        ...(aiMeta?.ai_tags ?? []),
+      ]
+        .join(" ")
+        .toLowerCase()
+        .includes(needle);
     if (!hit) return false;
     if (filter.value === "issues") return hasIssue(skill);
     return true;
@@ -314,6 +325,12 @@ watch(() => route.query.q, applyRouteSearchSeed);
                 {{ t("ai.convertedBadge") }}
               </span>
               <span
+                v-if="(metaOf(skill.slug)?.body_tokens ?? 0) > 0"
+                class="chip mono plain neutral"
+              >
+                {{ t("ai.tokensLabel", { n: metaOf(skill.slug)?.body_tokens }) }}
+              </span>
+              <span
                 v-if="metaOf(skill.slug)?.audit_score !== null && metaOf(skill.slug)?.audit_score !== undefined"
                 class="chip"
                 :class="auditTone(metaOf(skill.slug)?.audit_risk_level)"
@@ -364,6 +381,9 @@ watch(() => route.query.q, applyRouteSearchSeed);
             </div>
           </div>
           <span v-if="metaOf(skill.slug)?.converted_by_ai" class="chip ai">{{ t("ai.convertedBadge") }}</span>
+          <span v-if="(metaOf(skill.slug)?.body_tokens ?? 0) > 0" class="chip mono plain neutral">
+            {{ t("ai.tokensLabel", { n: metaOf(skill.slug)?.body_tokens }) }}
+          </span>
           <span
             v-if="metaOf(skill.slug)?.audit_score !== null && metaOf(skill.slug)?.audit_score !== undefined"
             class="chip"
@@ -411,6 +431,9 @@ watch(() => route.query.q, applyRouteSearchSeed);
             <template v-if="metaOf(selectedSkill.slug)?.origin_format">
               · {{ metaOf(selectedSkill.slug)?.origin_format }}
             </template>
+          </span>
+          <span v-if="(metaOf(selectedSkill.slug)?.body_tokens ?? 0) > 0" class="chip mono plain neutral">
+            {{ t("ai.tokensLabel", { n: metaOf(selectedSkill.slug)?.body_tokens }) }}
           </span>
           <span
             v-if="metaOf(selectedSkill.slug)?.audit_score !== null && metaOf(selectedSkill.slug)?.audit_score !== undefined"

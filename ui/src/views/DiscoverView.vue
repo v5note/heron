@@ -1120,6 +1120,14 @@ async function applyMergedVariant() {
           }}
         </span>
         <button
+          v-if="aiBatchBusy"
+          type="button"
+          class="btn sm"
+          @click="api.aiCancelTask()"
+        >
+          {{ t("ai.cancelTask") }}
+        </button>
+        <button
           type="button"
           class="btn ai-solid"
           :disabled="aiLoading || aiBatchBusy"
@@ -1904,7 +1912,10 @@ async function applyMergedVariant() {
       </div>
       <div class="overlay-body ai-disc-body">
         <div v-if="aiLoading" class="ai-banner">
-          {{ store.aiProgress?.detail || store.aiProgress?.stage || t("ai.working") }}
+          <span>{{ store.aiProgress?.detail || store.aiProgress?.stage || t("ai.working") }}</span>
+          <button type="button" class="btn sm" @click="api.aiCancelTask()">
+            {{ t("ai.cancelTask") }}
+          </button>
         </div>
 
         <template v-else-if="aiModalKind === 'plan' && aiPlan">

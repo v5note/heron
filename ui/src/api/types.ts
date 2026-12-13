@@ -675,6 +675,7 @@ export interface AiMergeSuggestion {
   summary: string;
   preserved_local: string[];
   adopted_upstream: string[];
+  unresolved_notes?: string[];
   confidence: number;
   model_used: string;
 }

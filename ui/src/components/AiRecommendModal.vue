@@ -96,13 +96,19 @@ async function applySelected(exportLock: boolean) {
 
     <div class="overlay-body rec-body">
       <div v-if="loading" class="ai-banner">
-        {{ store.aiProgress?.detail || store.aiProgress?.stage || t("ai.working") }}
+        <span>{{ store.aiProgress?.detail || store.aiProgress?.stage || t("ai.working") }}</span>
+        <button type="button" class="btn sm" @click="api.aiCancelTask()">
+          {{ t("ai.cancelTask") }}
+        </button>
       </div>
 
       <template v-else-if="report">
-        <div v-if="report.detected_stack.length" class="stack-row">
-          <span class="sub-label">{{ t("ai.recommendStack") }}</span>
+        <div v-if="report.detected_stack.length || (report.total_added_tokens ?? 0) > 0" class="stack-row">
+          <span v-if="report.detected_stack.length" class="sub-label">{{ t("ai.recommendStack") }}</span>
           <span v-for="tech in report.detected_stack" :key="tech" class="chip ai">{{ tech }}</span>
+          <span v-if="(report.total_added_tokens ?? 0) > 0" class="chip mono neutral" style="margin-left: auto">
+            {{ t("ai.recommendAddedTokens", { n: report.total_added_tokens }) }}
+          </span>
         </div>
 
         <div v-if="libraryRecs.length" class="rec-group">
@@ -120,7 +126,12 @@ async function applySelected(exportLock: boolean) {
                 <p class="muted">{{ r.reason }}</p>
               </div>
             </div>
-            <span class="chip">{{ r.title }}</span>
+            <div class="rec-chips">
+              <span v-if="store.skillAiMeta[r.slug]?.body_tokens" class="chip mono plain neutral">
+                {{ t("ai.tokensLabel", { n: store.skillAiMeta[r.slug].body_tokens }) }}
+              </span>
+              <span class="chip">{{ r.title }}</span>
+            </div>
           </label>
         </div>
 
@@ -180,5 +191,6 @@ async function applySelected(exportLock: boolean) {
 .rec-left { display: flex; align-items: flex-start; gap: 10px; min-width: 0; }
 .rec-left input { margin-top: 3px; flex: none; }
 .rec-card p { margin: 2px 0 0; font-size: 12px; }
+.rec-chips { display: flex; align-items: center; gap: 6px; flex: none; }
 .rec-foot-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 </style>

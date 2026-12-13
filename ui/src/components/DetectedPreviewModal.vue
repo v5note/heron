@@ -160,15 +160,25 @@ async function adoptWithStagedPatch() {
         <div v-if="data.entryKind !== 'broken_link'" class="ai-inspect-box">
           <div class="ai-inspect-head">
             <strong>{{ t("ai.previewInspectTitle") }}</strong>
-            <button
-              type="button"
-              class="btn sm ai"
-              :class="{ 'ai-off': !store.aiEnabled }"
-              :disabled="aiRunning || applyingPatch"
-              @click="runAiInspect"
-            >
-              {{ aiRunning ? (store.aiProgress?.detail || t("ai.working")) : t("ai.previewInspectBtn") }}
-            </button>
+            <div style="display: flex; align-items: center; gap: 6px">
+              <button
+                v-if="aiRunning"
+                type="button"
+                class="btn sm"
+                @click="api.aiCancelTask()"
+              >
+                {{ t("ai.cancelTask") }}
+              </button>
+              <button
+                type="button"
+                class="btn sm ai"
+                :class="{ 'ai-off': !store.aiEnabled }"
+                :disabled="aiRunning || applyingPatch"
+                @click="runAiInspect"
+              >
+                {{ aiRunning ? (store.aiProgress?.detail || t("ai.working")) : t("ai.previewInspectBtn") }}
+              </button>
+            </div>
           </div>
 
           <template v-if="aiSummary || aiCompat">

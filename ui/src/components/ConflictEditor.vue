@@ -15,11 +15,18 @@ const store = useAppStore();
 const router = useRouter();
 const { t } = useI18n();
 
+interface AiMergeMeta {
+  summary: string;
+  preservedLocal: string[];
+  adoptedUpstream: string[];
+  unresolvedNotes: string[];
+}
+
 const payload = ref<ConflictPayload | null>(null);
 const index = ref(0);
 const choices = ref<Record<string, "ours" | "theirs" | "ai">>({});
 const aiMerged = ref<Record<string, string>>({});
-const aiNotes = ref<Record<string, string[]>>({});
+const aiMeta = ref<Record<string, AiMergeMeta>>({});
 const aiMerging = ref(false);
 const busy = ref(false);
 
@@ -58,7 +65,12 @@ async function runAiMerge() {
       file.after ?? "",
     );
     aiMerged.value[file.path] = res.merged_content;
-    aiNotes.value[file.path] = [res.summary, ...res.preserved_local, ...res.adopted_upstream].filter(Boolean);
+    aiMeta.value[file.path] = {
+      summary: res.summary ?? "",
+      preservedLocal: res.preserved_local ?? [],
+      adoptedUpstream: res.adopted_upstream ?? [],
+      unresolvedNotes: res.unresolved_notes ?? [],
+    };
     choices.value[file.path] = "ai";
     store.toast("ok", t("ai.mergeApplied", { summary: res.summary }));
   } catch (e) {
@@ -110,15 +122,45 @@ async function save() {
             <span v-if="choices[file.path] === 'ai'" class="chip ai">AI</span>
           </button>
         </div>
-        <button v-if="current" class="btn sm ai" :disabled="aiMerging || busy" @click="runAiMerge">
-          {{ aiMerging ? t("ai.merging") : t("ai.mergeBtn") }}
-        </button>
+        <div style="display: flex; align-items: center; gap: 6px">
+          <button v-if="aiMerging" type="button" class="btn sm" @click="api.aiCancelTask()">
+            {{ t("ai.cancelTask") }}
+          </button>
+          <button v-if="current" class="btn sm ai" :disabled="aiMerging || busy" @click="runAiMerge">
+            {{ aiMerging ? t("ai.merging") : t("ai.mergeBtn") }}
+          </button>
+        </div>
       </div>
 
       <div v-if="current && choices[current.path] === 'ai'" class="ai-merge-pane">
-        <div v-if="aiNotes[current.path]?.length" class="ai-banner">
-          <strong>{{ t("ai.mergeNotes") }}:</strong>
-          <span>{{ aiNotes[current.path].join(" · ") }}</span>
+        <div v-if="aiMeta[current.path]" class="ai-merge-notes">
+          <div v-if="aiMeta[current.path].summary" class="ai-banner">
+            <strong>{{ t("ai.mergeNotes") }}:</strong>
+            <span>{{ aiMeta[current.path].summary }}</span>
+          </div>
+          <div
+            v-if="aiMeta[current.path].preservedLocal.length || aiMeta[current.path].adoptedUpstream.length"
+            class="ai-merge-meta-grid"
+          >
+            <div v-if="aiMeta[current.path].preservedLocal.length" class="ai-merge-meta-col">
+              <strong class="sub-label">{{ t("ai.preservedLocal") }}</strong>
+              <ul>
+                <li v-for="(item, idx) in aiMeta[current.path].preservedLocal" :key="idx">{{ item }}</li>
+              </ul>
+            </div>
+            <div v-if="aiMeta[current.path].adoptedUpstream.length" class="ai-merge-meta-col">
+              <strong class="sub-label">{{ t("ai.adoptedUpstream") }}</strong>
+              <ul>
+                <li v-for="(item, idx) in aiMeta[current.path].adoptedUpstream" :key="idx">{{ item }}</li>
+              </ul>
+            </div>
+          </div>
+          <div v-if="aiMeta[current.path].unresolvedNotes.length" class="ai-unresolved-box">
+            <strong>{{ t("ai.unresolvedNotes") }}</strong>
+            <ul>
+              <li v-for="(note, idx) in aiMeta[current.path].unresolvedNotes" :key="idx">{{ note }}</li>
+            </ul>
+          </div>
         </div>
         <textarea
           v-model="aiMerged[current.path]"
@@ -127,7 +169,13 @@ async function save() {
         />
       </div>
 
-      <div v-if="current" class="split">
+      <div v-if="current" class="split" :class="{ 'split-3': Boolean(current.base) }">
+        <div v-if="current.base">
+          <div class="pane-head">
+            <span>{{ t("ai.conflictBase") }}</span>
+          </div>
+          <pre class="pre pane">{{ current.base }}</pre>
+        </div>
         <div>
           <div class="pane-head">
             <span>{{ t("conflict.ours") }}</span>
@@ -165,5 +213,13 @@ async function save() {
 .tab.on { background: var(--text); border-color: var(--text); color: var(--bg); font-weight: 600; }
 .pane-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; color: var(--dim); font-size: 12px; }
 .pane { min-height: 200px; }
+.split.split-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+@media (max-width: 900px) { .split.split-3 { grid-template-columns: 1fr; } }
 .ai-merge-pane { display: flex; flex-direction: column; gap: 8px; }
+.ai-merge-notes { display: flex; flex-direction: column; gap: 8px; }
+.ai-merge-meta-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 8px; }
+.ai-merge-meta-col { padding: 8px 10px; border-radius: var(--radius-sm); border: 1px solid var(--line); background: var(--fill-quaternary); font-size: 12px; }
+.ai-merge-meta-col ul, .ai-unresolved-box ul { margin: 4px 0 0; padding-left: 16px; }
+.sub-label { font-size: 11.5px; color: var(--dim); }
+.ai-unresolved-box { padding: 8px 10px; border-radius: var(--radius-sm); border: 1px solid color-mix(in srgb, var(--warn) 45%, var(--line)); background: color-mix(in srgb, var(--warn) 10%, transparent); font-size: 12px; color: var(--warn); }
 </style>

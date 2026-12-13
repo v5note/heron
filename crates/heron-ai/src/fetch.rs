@@ -280,11 +280,14 @@ fn collect_local_path(path: &Path) -> Result<CollectedSource> {
 }
 
 const MAX_ZIP_BYTES: u64 = 16 * 1024 * 1024;
+const MAX_ZIP_UNCOMPRESSED_BYTES: u64 = 32 * 1024 * 1024;
 const MAX_ZIP_ENTRIES: usize = 500;
 
-/// Safely inspect and extract a `.zip` archive into a temporary directory with strict
-/// zip-slip protection before collecting bounded text files.
+/// Safely inspect and extract a `.zip` archive into a temporary directory using pure-Rust `zip`
+/// with strict zip-slip, symlink, and uncompressed-size protection before collecting bounded files.
 pub fn collect_zip_archive(zip_path: &Path, origin_url: Option<String>) -> Result<CollectedSource> {
+    use std::io::Read;
+
     let meta = std::fs::metadata(zip_path).map_err(|e| {
         ErrorCode::AiSourceFetchFailed
             .msg()
@@ -297,36 +300,33 @@ pub fn collect_zip_archive(zip_path: &Path, origin_url: Option<String>) -> Resul
             .into());
     }
 
-    let list_out = Command::new("unzip")
-        .args(["-Z1"])
-        .arg(zip_path)
-        .output()
-        .map_err(|e| {
-            ErrorCode::AiSourceFetchFailed
-                .msg()
-                .with("detail", format!("unzip listing failed: {e}"))
-        })?;
-    if !list_out.status.success() {
-        let stderr = String::from_utf8_lossy(&list_out.stderr);
-        return Err(ErrorCode::AiSourceFetchFailed
+    let file = std::fs::File::open(zip_path).map_err(|e| {
+        ErrorCode::AiSourceFetchFailed
             .msg()
-            .with("detail", format!("invalid zip archive: {}", stderr.trim()))
-            .into());
-    }
-    let entries: Vec<&str> = std::str::from_utf8(&list_out.stdout)
-        .unwrap_or_default()
-        .lines()
-        .filter(|l| !l.trim().is_empty())
-        .collect();
-    if entries.len() > MAX_ZIP_ENTRIES {
+            .with("detail", format!("open zip failed: {e}"))
+    })?;
+    let mut archive = zip::ZipArchive::new(file).map_err(|e| {
+        ErrorCode::AiSourceFetchFailed
+            .msg()
+            .with("detail", format!("invalid zip archive: {e}"))
+    })?;
+
+    if archive.len() > MAX_ZIP_ENTRIES {
         return Err(ErrorCode::SafetyRefused
             .msg()
             .with("path", zip_path.display().to_string())
             .with("reason", "zip_too_many_entries")
             .into());
     }
-    for entry in &entries {
-        validate_zip_entry_path(entry)?;
+
+    // First pass: validate every entry path before extracting anything.
+    for i in 0..archive.len() {
+        let entry = archive.by_index(i).map_err(|e| {
+            ErrorCode::AiSourceFetchFailed
+                .msg()
+                .with("detail", format!("read zip entry failed: {e}"))
+        })?;
+        validate_zip_entry_path(entry.name())?;
     }
 
     let tmp = tempfile::tempdir().map_err(|e| {
@@ -334,23 +334,57 @@ pub fn collect_zip_archive(zip_path: &Path, origin_url: Option<String>) -> Resul
             .msg()
             .with("detail", format!("tempdir: {e}"))
     })?;
-    let extract_out = Command::new("unzip")
-        .args(["-q", "-o"])
-        .arg(zip_path)
-        .arg("-d")
-        .arg(tmp.path())
-        .output()
-        .map_err(|e| {
+
+    let mut total_uncompressed: u64 = 0;
+    for i in 0..archive.len() {
+        let mut entry = archive.by_index(i).map_err(|e| {
             ErrorCode::AiSourceFetchFailed
                 .msg()
-                .with("detail", format!("unzip extract failed: {e}"))
+                .with("detail", format!("read zip entry failed: {e}"))
         })?;
-    if !extract_out.status.success() {
-        let stderr = String::from_utf8_lossy(&extract_out.stderr);
-        return Err(ErrorCode::AiSourceFetchFailed
-            .msg()
-            .with("detail", truncate_str(stderr.trim(), 500))
-            .into());
+        if entry.is_symlink() {
+            continue;
+        }
+        let rel = entry.name().trim().replace('\\', "/");
+        let dest = tmp.path().join(&rel);
+        if entry.is_dir() {
+            let _ = std::fs::create_dir_all(&dest);
+            continue;
+        }
+        if let Some(parent) = dest.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| {
+                ErrorCode::AiSourceFetchFailed
+                    .msg()
+                    .with("detail", format!("create zip parent dir: {e}"))
+            })?;
+        }
+        let remaining = MAX_ZIP_UNCOMPRESSED_BYTES.saturating_sub(total_uncompressed);
+        if remaining == 0 {
+            return Err(ErrorCode::SafetyRefused
+                .msg()
+                .with("path", zip_path.display().to_string())
+                .with("reason", "zip_uncompressed_limit_exceeded")
+                .into());
+        }
+        let mut out_file = std::fs::File::create(&dest).map_err(|e| {
+            ErrorCode::AiSourceFetchFailed
+                .msg()
+                .with("detail", format!("extract zip file: {e}"))
+        })?;
+        let mut limited = entry.by_ref().take(remaining + 1);
+        let written = std::io::copy(&mut limited, &mut out_file).map_err(|e| {
+            ErrorCode::AiSourceFetchFailed
+                .msg()
+                .with("detail", format!("extract zip stream: {e}"))
+        })?;
+        if written > remaining {
+            return Err(ErrorCode::SafetyRefused
+                .msg()
+                .with("path", zip_path.display().to_string())
+                .with("reason", "zip_uncompressed_limit_exceeded")
+                .into());
+        }
+        total_uncompressed = total_uncompressed.saturating_add(written);
     }
 
     let mut col = collect_local_dir(tmp.path())?;

@@ -530,6 +530,8 @@ pub fn execute(ctx: &mut Ctx, plan: &AdoptPlan, placement: AdoptPlacement) -> Re
     })?;
     // Best-effort auto-cleanup according to the user's backup retention policy; never fails adopt.
     let _ = crate::backups::apply_retention_policy(ctx);
+    // Best-effort auto-audit after adopt (honors ai.audit.auto_on_install; never fails adopt).
+    crate::ai::maybe_auto_audit(ctx, &slug);
     report.adopted.push(slug);
     Ok(report)
 }

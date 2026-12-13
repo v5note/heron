@@ -54,7 +54,12 @@ watch(
     </div>
 
     <div class="overlay-body audit-body">
-      <div v-if="loading" class="ai-banner">{{ t("ai.working") }}</div>
+      <div v-if="loading" class="ai-banner">
+        <span>{{ store.aiProgress?.detail || t("ai.working") }}</span>
+        <button type="button" class="btn sm" @click="api.aiCancelTask()">
+          {{ t("ai.cancelTask") }}
+        </button>
+      </div>
 
       <template v-else-if="report">
         <div class="audit-summary">

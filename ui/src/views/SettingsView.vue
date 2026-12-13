@@ -1325,19 +1325,6 @@ onBeforeUnmount(stopRecording);
                   </div>
                 </div>
 
-                <div class="inset-row">
-                  <div class="row-info">
-                    <div class="row-name">{{ t("ai.cliKindLabel") }}</div>
-                  </div>
-                  <div class="row-ctrl">
-                    <select v-model="aiConfig.provider" class="backup-select">
-                      <option value="cli_claude">Claude Code (claude)</option>
-                      <option value="cli_codex">Codex CLI (codex)</option>
-                      <option value="cli_opencode">OpenCode (opencode)</option>
-                    </select>
-                  </div>
-                </div>
-
                 <div class="inset-row block">
                   <div class="row-info">
                     <div class="row-name">{{ t("ai.cliModelLabel") }}</div>
@@ -1406,7 +1393,9 @@ onBeforeUnmount(stopRecording);
                   <div class="row-info">
                     <div class="row-name">
                       {{ t("ai.httpApiKeyLabel") }}
-                      <span v-if="aiConfig.api_key_configured" class="chip good">Keychain ✓</span>
+                      <span v-if="aiConfig.api_key_configured" class="chip good">
+                        {{ store.isMac ? "Keychain ✓" : t("ai.apiKeySavedOs") }}
+                      </span>
                     </div>
                   </div>
                   <input

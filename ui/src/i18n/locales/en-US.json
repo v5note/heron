@@ -1264,6 +1264,15 @@
       "liveBind": "Live-Bind",
       "remove": "Remove",
       "hold": "Hold"
-    }
+    },
+    "tokensLabel": "~{n} tokens",
+    "unresolvedNotes": "Unresolved Notes (review required)",
+    "preservedLocal": "Preserved Local",
+    "adoptedUpstream": "Adopted Upstream",
+    "conflictBase": "Base (common ancestor)",
+    "disableOnAgent": "Disable {slug} on {agent}",
+    "disabledOnAgentToast": "Disabled {slug} on {agent}",
+    "recommendAddedTokens": "Estimated context cost: ~{n} tokens",
+    "apiKeySavedOs": "OS Credential Store ✓"
   }
 }

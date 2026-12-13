@@ -203,11 +203,6 @@ fn read_os_keychain(account: &str) -> Option<String> {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
-fn read_os_keychain(_account: &str) -> Option<String> {
-    None
-}
-
 #[cfg(target_os = "macos")]
 fn write_os_keychain(account: &str, secret: &str) -> bool {
     Command::new("security")
@@ -226,11 +221,6 @@ fn write_os_keychain(account: &str, secret: &str) -> bool {
         .unwrap_or(false)
 }
 
-#[cfg(not(target_os = "macos"))]
-fn write_os_keychain(_account: &str, _secret: &str) -> bool {
-    false
-}
-
 #[cfg(target_os = "macos")]
 fn delete_os_keychain(account: &str) -> bool {
     Command::new("security")
@@ -246,7 +236,145 @@ fn delete_os_keychain(account: &str) -> bool {
         .unwrap_or(false)
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
+fn read_os_keychain(account: &str) -> Option<String> {
+    let out = Command::new("secret-tool")
+        .args(["lookup", "service", KEYCHAIN_SERVICE, "account", account])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let v = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+    if v.is_empty() {
+        None
+    } else {
+        Some(v)
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn write_os_keychain(account: &str, secret: &str) -> bool {
+    use std::io::Write;
+    use std::process::Stdio;
+    let Ok(mut child) = Command::new("secret-tool")
+        .args([
+            "store",
+            "--label=Heron AI API Key",
+            "service",
+            KEYCHAIN_SERVICE,
+            "account",
+            account,
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+    else {
+        return false;
+    };
+    if let Some(mut stdin) = child.stdin.take() {
+        if stdin.write_all(secret.as_bytes()).is_err() {
+            return false;
+        }
+    }
+    child.wait().map(|s| s.success()).unwrap_or(false)
+}
+
+#[cfg(target_os = "linux")]
+fn delete_os_keychain(account: &str) -> bool {
+    Command::new("secret-tool")
+        .args(["clear", "service", KEYCHAIN_SERVICE, "account", account])
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false)
+}
+
+#[cfg(target_os = "windows")]
+fn windows_cred_path(account: &str) -> Option<std::path::PathBuf> {
+    let base = std::env::var_os("LOCALAPPDATA")
+        .or_else(|| std::env::var_os("APPDATA"))
+        .map(std::path::PathBuf::from)?;
+    let safe_acct: String = account
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' })
+        .collect();
+    Some(
+        base.join("Heron")
+            .join("credentials")
+            .join(format!("{KEYCHAIN_SERVICE}.{safe_acct}.dpapi")),
+    )
+}
+
+#[cfg(target_os = "windows")]
+fn read_os_keychain(account: &str) -> Option<String> {
+    let path = windows_cred_path(account)?;
+    if !path.is_file() {
+        return None;
+    }
+    let ps = "Add-Type -AssemblyName System.Security; \
+        $b = [System.IO.File]::ReadAllBytes($env:HERON_CRED_FILE); \
+        $d = [System.Security.Cryptography.ProtectedData]::Unprotect($b, $null, [System.Security.Cryptography.DataProtectionScope]::CurrentUser); \
+        [System.Text.Encoding]::UTF8.GetString($d)";
+    let out = Command::new("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-Command", ps])
+        .env("HERON_CRED_FILE", &path)
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let v = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+    if v.is_empty() {
+        None
+    } else {
+        Some(v)
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn write_os_keychain(account: &str, secret: &str) -> bool {
+    let Some(path) = windows_cred_path(account) else {
+        return false;
+    };
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let ps = "Add-Type -AssemblyName System.Security; \
+        $raw = [System.Text.Encoding]::UTF8.GetBytes($env:HERON_CRED_SECRET); \
+        $enc = [System.Security.Cryptography.ProtectedData]::Protect($raw, $null, [System.Security.Cryptography.DataProtectionScope]::CurrentUser); \
+        [System.IO.File]::WriteAllBytes($env:HERON_CRED_FILE, $enc)";
+    Command::new("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-Command", ps])
+        .env("HERON_CRED_FILE", &path)
+        .env("HERON_CRED_SECRET", secret)
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false)
+}
+
+#[cfg(target_os = "windows")]
+fn delete_os_keychain(account: &str) -> bool {
+    let Some(path) = windows_cred_path(account) else {
+        return false;
+    };
+    if !path.exists() {
+        return true;
+    }
+    std::fs::remove_file(&path).is_ok()
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+fn read_os_keychain(_account: &str) -> Option<String> {
+    None
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+fn write_os_keychain(_account: &str, _secret: &str) -> bool {
+    false
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
 fn delete_os_keychain(_account: &str) -> bool {
     false
 }

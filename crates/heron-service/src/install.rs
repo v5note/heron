@@ -625,6 +625,9 @@ pub fn install(ctx: &mut Ctx, req: &InstallRequest) -> Result<InstallReport> {
         let _ = std::fs::remove_dir_all(&dest);
     })?;
 
+    // Best-effort auto-audit after install (honors ai.audit.auto_on_install; never fails install).
+    crate::ai::maybe_auto_audit(ctx, &preview.slug);
+
     Ok(InstallReport {
         slug: preview.slug,
         path: dest.to_string_lossy().to_string(),

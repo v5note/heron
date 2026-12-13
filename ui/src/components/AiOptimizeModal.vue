@@ -123,8 +123,11 @@ async function applyOptimization() {
         </button>
       </div>
 
-      <div v-if="planning && store.aiProgress" class="ai-banner">
-        <span>{{ store.aiProgress.detail || store.aiProgress.stage }}</span>
+      <div v-if="planning" class="ai-banner">
+        <span>{{ store.aiProgress?.detail || store.aiProgress?.stage || t("ai.working") }}</span>
+        <button type="button" class="btn sm" @click="api.aiCancelTask()">
+          {{ t("ai.cancelTask") }}
+        </button>
       </div>
 
       <template v-if="plan">
