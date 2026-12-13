@@ -1279,17 +1279,18 @@ async function applyMergedVariant() {
           {{ t("graph.tagBrokenLink") }} ({{ entryCounts.broken_link }})
         </button>
       </div>
-      <span class="spacer" />
-      <button v-if="selected.length" type="button" class="btn ghost sm" @click="selected = []">
-        {{ t("discover.clearSelection") }}
-      </button>
-      <div class="seg-control">
-        <button type="button" :class="{ active: view === 'grid' }" @click="setView('grid')">
-          {{ t("library.viewGrid") }}
+      <div class="toolbar-end">
+        <button v-if="selected.length" type="button" class="btn ghost sm" @click="selected = []">
+          {{ t("discover.clearSelection") }}
         </button>
-        <button type="button" :class="{ active: view === 'list' }" @click="setView('list')">
-          {{ t("library.viewList") }}
-        </button>
+        <div class="seg-control">
+          <button type="button" :class="{ active: view === 'grid' }" @click="setView('grid')">
+            {{ t("library.viewGrid") }}
+          </button>
+          <button type="button" :class="{ active: view === 'list' }" @click="setView('list')">
+            {{ t("library.viewList") }}
+          </button>
+        </div>
       </div>
     </div>
 
@@ -2214,9 +2215,12 @@ async function applyMergedVariant() {
 .toolbar { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; flex-wrap: wrap; }
 .search {
   display: inline-flex; align-items: center; gap: 8px; height: 30px; padding: 0 6px 0 10px;
-  flex: 0 1 340px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm);
+  flex: 1 1 140px; min-width: 140px; max-width: 340px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm);
   background: var(--panel); color: var(--dim);
 }
+.entry-filter-seg { flex: none; }
+.toolbar-end { display: inline-flex; align-items: center; gap: 8px; margin-left: auto; flex: none; }
+.toolbar-end .btn { white-space: nowrap; }
 .search:focus-within { border-color: var(--text); }
 .search input { flex: 1; min-width: 0; height: 26px; padding: 0; border: 0; background: transparent; font-size: 12.5px; }
 .search input:focus { border: 0; }
@@ -2249,7 +2253,7 @@ async function applyMergedVariant() {
 .client-option:hover { background: var(--raised); color: var(--text); }
 .client-option.on { background: var(--accent-weak); color: var(--text); }
 .cs-check { margin-left: auto; color: var(--accent); }
-.select-all { display: inline-flex; align-items: center; gap: 7px; height: 30px; padding: 0 8px; border-radius: var(--radius-sm); font-size: 12px; color: var(--dim); }
+.select-all { display: inline-flex; align-items: center; gap: 7px; height: 30px; padding: 0 8px; border-radius: var(--radius-sm); font-size: 12px; color: var(--dim); flex: none; white-space: nowrap; }
 .select-all:hover { color: var(--text); }
 .box {
   width: 15px; height: 15px; border-radius: 4px; border: 1px solid var(--line-strong);
@@ -2260,7 +2264,7 @@ async function applyMergedVariant() {
 .box svg { fill: none; stroke: currentColor; stroke-width: 2.4; }
 
 /* ---------- cards ---------- */
-.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(296px, 1fr)); gap: 12px; }
 .skill-card {
   display: flex; flex-direction: column; gap: 9px; min-width: 0; overflow: hidden;
   padding: 13px 14px 11px; border: 0.5px solid var(--line); border-radius: var(--radius);
@@ -2327,11 +2331,12 @@ async function applyMergedVariant() {
 .card-target-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .card-target { flex: 1; min-width: 0; font-size: 11px; color: var(--dim); }
 .card-locate-btn { flex: none; height: 20px; padding: 0 6px; font-size: 10.5px; }
-.card-actions { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 5px; min-width: 0; }
-.card-actions-primary { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; min-width: 0; }
+.card-actions { display: flex; align-items: center; justify-content: space-between; flex-wrap: nowrap; gap: 4px; min-width: 0; }
+.card-actions-primary { display: flex; align-items: center; flex-wrap: nowrap; gap: 4px; flex: 1; min-width: 0; }
 .card-actions-base { display: flex; align-items: center; gap: 4px; margin-left: auto; flex: none; }
-.card-actions .btn.sm { height: 24px; padding: 0 6px; font-size: 11.5px; gap: 3px; flex: none; }
-.card-actions .card-icon-btn { width: 24px; padding: 0; justify-content: center; }
+.card-actions .btn.sm { height: 24px; padding: 0 5px; font-size: 11px; gap: 2px; min-width: 0; }
+.card-actions-primary .btn.sm { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; }
+.card-actions .card-icon-btn { width: 23px; padding: 0; justify-content: center; flex: none; }
 .danger-ghost { color: var(--bad); }
 .danger-ghost:hover { background: var(--bad-weak, color-mix(in srgb, var(--bad) 12%, transparent)); border-color: color-mix(in srgb, var(--bad) 32%, var(--line)); color: var(--bad); }
 
