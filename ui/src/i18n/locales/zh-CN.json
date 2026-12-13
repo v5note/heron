@@ -849,7 +849,15 @@
     "E_AI_TIMEOUT": "AI 请求超时，请检查网络代理或稍后重试",
     "E_AI_SCHEMA_INVALID": "AI 返回的结构不符合预期，请重试或切换更强的模型",
     "E_AI_SOURCE_FETCH_FAILED": "无法读取该来源地址或本地路径，请确认内容可访问",
-    "E_AI_SAFETY_BLOCKED": "安全审计检测到高危（Critical）风险，已阻止写入；如确认可信可勾选强制覆盖"
+    "E_AI_SAFETY_BLOCKED": "安全审计检测到高危（Critical）风险，已阻止写入；如确认可信可勾选强制覆盖",
+    "E_CANCELLED": "已取消 AI 任务",
+    "E_DIRTY_WORKTREE": "当前 Skill 存在未提交的本地修改，请先处理后再继续",
+    "E_TARGET_NOT_FOUND": "未找到目标 Agent 目录",
+    "E_FRONTMATTER": "SKILL.md 头部元数据（frontmatter）格式无效",
+    "E_SLUG_INVALID": "Skill 名称格式无效",
+    "E_MERGE_CONFLICT": "存在合并冲突，需要逐文件处理",
+    "E_UPSTREAM_GONE": "上游来源已不可访问或被删除",
+    "E_DB_CORRUPT": "本地索引数据库异常，请检查数据目录"
   },
   "visibility": {
     "visible": "生效中",

@@ -60,6 +60,10 @@ function render(key: string, params: MessageParams): string {
   const t = i18n.global.t as (key: string, named: MessageParams) => string;
   const text = t(key, params);
   if (text !== key) return text;
-  const pairs = Object.entries(params);
+  if (key.startsWith("errors.")) {
+    const detail = String(params.detail ?? "").trim();
+    return detail || t("common.error", {});
+  }
+  const pairs = Object.entries(params).filter(([, value]) => String(value ?? "").trim().length > 0);
   return pairs.length ? `${key} (${pairs.map(([name, value]) => `${name}: ${value}`).join(", ")})` : key;
 }

@@ -573,9 +573,10 @@ export const useAppStore = defineStore("app", {
       // Identical failures inside one render pass (e.g. every list command when the Rust host is
       // absent) collapse into one toast instead of stacking.
       if (this.toasts.some((toast) => toast.text === text)) return;
-      // No Rust host is a preview limitation, not a broken app: it gets the amber register the UI
-      // already uses for "this could not be done here", never a red internal error over a TypeError.
-      this.toast(err.code === "E_NO_HOST" ? "warn" : "error", text);
+      // No Rust host or user-initiated cancellation is not a broken app: use the amber register
+      // rather than a red error toast.
+      const level = err.code === "E_NO_HOST" || err.code === "E_CANCELLED" ? "warn" : "error";
+      this.toast(level, text);
     },
     async init() {
       if (initInFlight) return initInFlight;

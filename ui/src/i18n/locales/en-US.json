@@ -849,7 +849,15 @@
     "E_AI_TIMEOUT": "AI request timed out. Check your proxy or try again.",
     "E_AI_SCHEMA_INVALID": "AI response did not match the expected structure. Retry or use a stronger model.",
     "E_AI_SOURCE_FETCH_FAILED": "Could not fetch the source URL or local path. Verify it is readable.",
-    "E_AI_SAFETY_BLOCKED": "Security audit detected Critical risk and blocked writing. Override explicitly if you trust the content."
+    "E_AI_SAFETY_BLOCKED": "Security audit detected Critical risk and blocked writing. Override explicitly if you trust the content.",
+    "E_CANCELLED": "AI task canceled",
+    "E_DIRTY_WORKTREE": "This skill has uncommitted local edits; handle them first.",
+    "E_TARGET_NOT_FOUND": "Target agent directory was not found.",
+    "E_FRONTMATTER": "Invalid SKILL.md frontmatter format.",
+    "E_SLUG_INVALID": "Invalid skill slug format.",
+    "E_MERGE_CONFLICT": "Merge conflicts detected; resolve them file by file.",
+    "E_UPSTREAM_GONE": "The upstream source is no longer available.",
+    "E_DB_CORRUPT": "Local index database is corrupted; check the data directory."
   },
   "visibility": {
     "visible": "live",
