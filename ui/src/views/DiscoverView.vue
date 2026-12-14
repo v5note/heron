@@ -933,6 +933,11 @@ function summaryTextOf(path: string): string {
   return summaryText(summaryMap.value[path]);
 }
 
+/** Compact grid-card AI buttons rely on purple styling rather than repeating the sparkle emoji. */
+function cardAiLabel(label: string): string {
+  return label.replace(/^✨\s*/, "");
+}
+
 async function runBatchAiSummary() {
   aiMenuOpen.value = false;
   if (!ensureAiEnabled() || aiBatchBusy.value) return;
@@ -1439,11 +1444,12 @@ async function applyMergedVariant() {
                 v-if="duplicatePathsOf(row)"
                 type="button"
                 class="btn sm ai-solid card-project-btn"
+                :title="t('ai.discoverMergeBtn')"
                 :disabled="aiLoading"
                 @click.stop.prevent="runAiMergeForGroup(slugKeyOf(row), duplicatePathsOf(row)!)"
                 @keydown.stop
               >
-                {{ t("ai.discoverMergeBtn") }}
+                {{ cardAiLabel(t("ai.discoverMergeBtn")) }}
               </button>
               <button
                 v-else-if="isForeignLink(row)"
@@ -1468,19 +1474,21 @@ async function applyMergedVariant() {
                 v-if="!isBroken(row)"
                 type="button"
                 class="btn sm ai"
+                :title="t('ai.discoverSummaryBtn')"
                 @click.stop.prevent="runAiSummary(row)"
                 @keydown.stop
               >
-                {{ t("ai.discoverSummaryBtn") }}
+                {{ cardAiLabel(t("ai.discoverSummaryBtn")) }}
               </button>
               <button
                 v-if="!isBroken(row)"
                 type="button"
                 class="btn sm ai"
+                :title="t('ai.discoverAuditBtn')"
                 @click.stop.prevent="runAiCompatAudit(row)"
                 @keydown.stop
               >
-                {{ t("ai.discoverAuditBtn") }}
+                {{ cardAiLabel(t("ai.discoverAuditBtn")) }}
               </button>
             </div>
             <div class="card-actions-base">
@@ -2331,12 +2339,12 @@ async function applyMergedVariant() {
 .card-target-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .card-target { flex: 1; min-width: 0; font-size: 11px; color: var(--dim); }
 .card-locate-btn { flex: none; height: 20px; padding: 0 6px; font-size: 10.5px; }
-.card-actions { display: flex; align-items: center; justify-content: space-between; flex-wrap: nowrap; gap: 4px; min-width: 0; }
-.card-actions-primary { display: flex; align-items: center; flex-wrap: nowrap; gap: 4px; flex: 1; min-width: 0; }
-.card-actions-base { display: flex; align-items: center; gap: 4px; margin-left: auto; flex: none; }
-.card-actions .btn.sm { height: 24px; padding: 0 5px; font-size: 11px; gap: 2px; min-width: 0; }
+.card-actions { display: flex; align-items: center; justify-content: space-between; flex-wrap: nowrap; gap: 6px; min-width: 0; }
+.card-actions-primary { display: flex; align-items: center; flex-wrap: nowrap; gap: 5px; flex: 1; min-width: 0; }
+.card-actions-base { display: flex; align-items: center; gap: 5px; margin-left: auto; flex: none; }
+.card-actions .btn.sm { height: 26px; padding: 0 9px; font-size: 11.5px; gap: 4px; min-width: 0; }
 .card-actions-primary .btn.sm { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; }
-.card-actions .card-icon-btn { width: 23px; padding: 0; justify-content: center; flex: none; }
+.card-actions .card-icon-btn { width: 26px; padding: 0; justify-content: center; flex: none; }
 .danger-ghost { color: var(--bad); }
 .danger-ghost:hover { background: var(--bad-weak, color-mix(in srgb, var(--bad) 12%, transparent)); border-color: color-mix(in srgb, var(--bad) 32%, var(--line)); color: var(--bad); }
 
