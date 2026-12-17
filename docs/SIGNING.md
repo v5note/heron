@@ -53,17 +53,16 @@ git push origin v0.2.0
 
 标签推送后 CI 会自动：
 
-1. 构建 macOS / Windows 包；
+1. 构建 macOS / Windows / Linux 安装包与更新载荷；
 2. **检查私钥是否存在**——没有就失败（绝不发布未签名的包）；
-3. 为更新载荷（`.app.tar.gz` / `.nsis.zip`）生成 `.sig`；
+3. 为更新载荷（`.app.tar.gz` / `.nsis.zip` / `.AppImage`）生成 `.sig`；
 4. 校验每个载荷都有对应签名；
-5. 生成 `latest.json`（含各平台下载地址与签名）；
-6. 创建 GitHub Release 并上传全部产物。
+5. 在 Kingfisher 发布后台（`https://kingfisher-admin.v5ai.xin/releases?app=heron`）上传各平台更新包与签名。
 
-客户端读取的地址是：
+客户端自动更新读取的地址是：
 
 ```text
-https://github.com/v5note/heron/releases/latest/download/latest.json
+https://kingfisher-api.v5ai.xin/v1/releases/heron/tauri/{{target}}/{{arch}}/{{current_version}}
 ```
 
 ## 校验签名（手工）

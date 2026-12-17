@@ -8,6 +8,7 @@ mod commands_ai;
 mod single_instance;
 mod state;
 mod tasks;
+mod telemetry;
 mod tray;
 
 use std::path::PathBuf;
@@ -51,6 +52,7 @@ pub fn run() {
         single_instance::AcquireResult::NotifiedExisting { .. } => return,
     };
 
+    let telemetry_dir = dirs.data.clone();
     let db = heron_store::db::Db::open(&dirs.db_path()).expect("index database");
     let mut ctx = Ctx::new(dirs, db, "gui");
 
@@ -59,6 +61,9 @@ pub fn run() {
     let _ = heron_service::clients::bootstrap(&mut ctx.db, &home);
     let _ = heron_service::clients::sync_catalog(&mut ctx.db, &home, false);
     heron_service::markets::bootstrap(&mut ctx);
+
+    // Fire-and-forget anonymous app analytics (never blocks startup or affects offline usage).
+    telemetry::start(telemetry_dir);
 
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())

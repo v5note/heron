@@ -106,6 +106,7 @@ pub(crate) async fn adopt_paths(
             None => None,
         };
         let report = adopt::execute_paths(&mut ctx, &plans, keep_original, parsed_placement);
+        crate::telemetry::record_feature_use();
         serde_json::to_value(&report)
             .map_err(|e| Msg::new("E_INTERNAL").with("detail", e.to_string()))
     });
@@ -189,6 +190,7 @@ pub(crate) async fn project_skill(
             return Ok(serde_json::json!({ "plan": plan }));
         }
         let outcome = heron_service::project::apply(ctx, &request, &plan, &projection)?;
+        crate::telemetry::record_feature_use();
         serde_json::to_value(&outcome).map_err(|e| {
             heron_core::HeronError::from(Msg::new("E_INTERNAL").with("detail", e.to_string()))
         })
@@ -291,6 +293,9 @@ pub(crate) fn upgrade_skills(
     let mut outcomes = Vec::new();
     for slug in &slugs {
         outcomes.push(upgrade::upgrade(&mut ctx, slug, keep_local).map_err(err)?);
+    }
+    if !outcomes.is_empty() {
+        crate::telemetry::record_feature_use();
     }
     Ok(outcomes)
 }
@@ -432,6 +437,7 @@ pub(crate) async fn install_skill(
                 .map_err(|e| Msg::new("E_INTERNAL").with("detail", e.to_string()));
         }
         let report = install::install(&mut ctx, &request).map_err(err)?;
+        crate::telemetry::record_feature_use();
         serde_json::to_value(report)
             .map_err(|e| Msg::new("E_INTERNAL").with("detail", e.to_string()))
     })

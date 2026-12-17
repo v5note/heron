@@ -18,7 +18,7 @@ export interface UpdateInfo {
 /**
  * Keep the live Tauri `Update` handle returned by the latest `checkForUpdate()` call so
  * `installUpdate()` can download & install directly without making a redundant second network
- * round-trip to `latest.json` (which could fail on flaky connections).
+ * round-trip to the updater endpoint (which returns 204 No Content when already up to date).
  */
 let pendingUpdate: Update | null = null;
 

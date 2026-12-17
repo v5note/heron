@@ -32,7 +32,7 @@ import { useAppStore } from "./stores/app";
 import { toTauriAccelerator } from "./utils/shortcuts";
 
 const appName = "Heron";
-/** Same feed the updater is configured against in tauri.conf.json. */
+/** Project homepage opened from the Help menu. */
 const homepage = "https://github.com/v5note/heron";
 
 type Global = {

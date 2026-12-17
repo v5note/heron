@@ -1,0 +1,17 @@
+{
+  "name": "heron-website",
+  "version": "0.2.1",
+  "private": true,
+  "description": "Heron 官方网站（静态站点）构建脚本",
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "dev": "node build.mjs --watch",
+    "clean": "rm -rf dist",
+    "serve": "python3 -m http.server 8080 --directory dist"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0",
+    "html-minifier-terser": "^7.2.0"
+  }
+}

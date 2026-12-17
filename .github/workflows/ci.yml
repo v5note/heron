@@ -249,29 +249,16 @@ jobs:
         run: |
           VERSION=$(python3 -c "import json;print(json.load(open('src-tauri/tauri.conf.json'))['version'])")
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-      - name: Build latest.json
+      - name: Require at least one updater artifact
+        shell: bash
         run: |
-          NOTES=""
-          if [ -f "releases/${{ steps.meta.outputs.version }}.md" ]; then
-            NOTES=$(cat "releases/${{ steps.meta.outputs.version }}.md")
+          shopt -s nullglob
+          payloads=(dist/*.app.tar.gz dist/*.nsis.zip dist/*.appimage.tar.gz dist/*.AppImage)
+          if [ ${#payloads[@]} -eq 0 ]; then
+            echo "::error::no updater payloads found; refusing to publish"
+            exit 1
           fi
-          python3 scripts/make-latest-json.py \
-            --version "${{ steps.meta.outputs.version }}" \
-            --repo "${{ github.repository }}" \
-            --tag "${{ github.ref_name }}" \
-            --dir dist --out dist/latest.json --notes "$NOTES" \
-            --darwin-arch "${{ vars.HERON_DARWIN_ARCH || 'darwin-aarch64' }}"
-          cat dist/latest.json
-      - name: Require at least one platform
-        run: |
-          python3 - <<'PY'
-          import json
-          m = json.load(open("dist/latest.json"))
-          platforms = m.get("platforms", {})
-          if not platforms:
-              raise SystemExit("latest.json has no platforms; refusing to publish")
-          print("platforms:", ", ".join(sorted(platforms)))
-          PY
+          ls -la dist
 
       - name: Publish
         uses: softprops/action-gh-release@v2
