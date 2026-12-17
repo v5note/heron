@@ -145,8 +145,9 @@ pub enum Command {
     /// Resolve a conflict by taking one side for every file (or via AI three-way merge).
     Resolve {
         slug: String,
-        /// `ours` keeps the local content, `theirs` takes upstream for every conflicting file.
-        #[arg(long, default_value = "theirs")]
+        /// `ours` keeps the local content, `theirs` takes upstream for every conflicting file,
+        /// `ai` merges both sides via the AI provider (same as `--ai`).
+        #[arg(long, default_value = "theirs", value_parser = ["ours", "theirs", "ai"])]
         take: String,
         /// Use AI three-way merge to combine local and upstream changes.
         #[arg(long)]
@@ -1645,7 +1646,7 @@ fn cmd_conflict(ctx: &Ctx, slug: &str, json: bool) -> Result<ExitCode> {
         println!("  {}", file.path);
     }
     println!();
-    println!("resolve with: heron resolve {slug} --take theirs   (or --take ours)");
+    println!("resolve with: heron resolve {slug} --take theirs   (or --take ours, --take ai)");
     Ok(ExitCode::SUCCESS)
 }
 
@@ -1661,7 +1662,7 @@ fn cmd_resolve(
     let cancel = std::sync::atomic::AtomicBool::new(false);
     let mut resolved: Vec<(String, String)> = Vec::with_capacity(payload.files.len());
     for file in &payload.files {
-        let content = if ai {
+        let content = if ai || take == "ai" {
             let suggestion = heron_service::ai::merge_conflict(
                 ctx,
                 slug,
