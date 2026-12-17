@@ -356,6 +356,20 @@ fn outdated_then_upgrade_then_rollback() {
         .list_tags()
         .unwrap();
     assert!(tags.iter().any(|t| t.starts_with("heron-rollback-backup-")));
+
+    // Safety tags are addressable by their exact name — rollback forward into the tag a previous
+    // rollback created, the same way `heron-ai-backup-*` tags must be reachable for ai-optimize.
+    let backup_tag = tags
+        .iter()
+        .find(|t| t.starts_with("heron-rollback-backup-"))
+        .unwrap()
+        .clone();
+    upgrade::rollback(&mut ctx, "wechat-mp", &backup_tag).unwrap();
+    let text = fs::read_to_string(ctx.skill_path("wechat-mp").join("SKILL.md")).unwrap();
+    assert!(
+        text.contains("v2 body"),
+        "rollback to exact backup tag restored the upgraded content: {text}"
+    );
     let _ = remote.tmp;
 }
 

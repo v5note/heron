@@ -403,18 +403,26 @@ pub fn rollback(ctx: &mut Ctx, slug: &str, to: &str) -> Result<String> {
             .into());
     }
     let tags = repo.list_tags()?;
-    let tag = if to.starts_with('v') {
+    // Exact tag names win, so the safety tags the automated flows create — `heron-ai-backup-*`
+    // from ai-optimize, `heron-rollback-backup-*` from a previous rollback — are reachable, not
+    // orphaned by the version-tag convention below.
+    let tag = if tags.iter().any(|t| t == to) {
         to.to_owned()
     } else {
-        format!("v{to}")
+        let versioned = if to.starts_with('v') {
+            to.to_owned()
+        } else {
+            format!("v{to}")
+        };
+        if !tags.iter().any(|t| t == &versioned) {
+            return Err(ErrorCode::RefNotFound
+                .msg()
+                .with("ref", to.to_owned())
+                .with("slug", slug.to_owned())
+                .into());
+        }
+        versioned
     };
-    if !tags.iter().any(|t| t == &tag) {
-        return Err(ErrorCode::RefNotFound
-            .msg()
-            .with("ref", to.to_owned())
-            .with("slug", slug.to_owned())
-            .into());
-    }
     let previous = repo.reset_to(&tag)?;
     ctx.db.write(|tx| {
         event::record(
