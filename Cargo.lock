@@ -1776,14 +1776,18 @@ dependencies = [
  "heron-source",
  "heron-store",
  "heron-vcs",
+ "hex",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tauri",
  "tauri-build",
  "tauri-plugin-autostart",
  "tauri-plugin-opener",
  "tauri-plugin-process",
  "tauri-plugin-updater",
+ "ureq",
+ "uuid",
 ]
 
 [[package]]
