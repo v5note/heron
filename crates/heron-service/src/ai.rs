@@ -320,6 +320,9 @@ pub fn install_apply_with_targets(
     let slug = Slug::derive(&plan.suggested_slug, SlugPolicy::Lenient)?
         .as_str()
         .to_owned();
+    // The preflight and the landing below are one check-then-create: without this lock two Heron
+    // processes both pass `dest.exists()` and race `git init` inside the same half-built directory.
+    let _landing = ctx.skill_landing_lock(&slug)?;
     if skill::get_ci(ctx.db.conn(), &slug)?.is_some() {
         return Err(ErrorCode::SlugConflict.msg().with("slug", slug).into());
     }
@@ -1825,6 +1828,7 @@ pub fn adopt_merged(
     staged_patches: &[StagedPatch],
 ) -> Result<AdoptMergedOutcome> {
     let clean_slug = Slug::derive(slug, SlugPolicy::Lenient)?.as_str().to_owned();
+    let _landing = ctx.skill_landing_lock(&clean_slug)?;
     let dest = ctx.skill_path(&clean_slug);
     std::fs::create_dir_all(&dest).map_err(|e| {
         ErrorCode::Permission
@@ -2596,6 +2600,74 @@ mod tests {
         .unwrap();
         let opt_out = optimize_apply(&mut ctx, &opt_plan).unwrap();
         assert!(Path::new(&opt_out.backup_path).is_file());
+    }
+
+    #[test]
+    fn second_lander_waits_for_the_inflight_landing_instead_of_racing_git_init() {
+        // Two Heron writers landing the same slug used to both pass the `dest.exists()` preflight
+        // and interleave `git init` in one half-built directory, losing the race with a raw
+        // E_INTERNAL ("File exists" from the git template copy).
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().to_path_buf();
+        let mut ctx = test_ctx(&root);
+        let plan_json = r#"{"suggested_slug":"rust-doc-guard","display_name":"Rust Doc Guard","description":"Checks doc comments","summary":"Generated from prompt","warnings":[],"files":[{"rel_path":"SKILL.md","content":"---\nname: rust-doc-guard\ndescription: Checks doc comments\n---\n# Rust Doc Guard\nAlways document public APIs.","rationale":"Main skill"}]}"#;
+        let cancel = AtomicBool::new(false);
+        let plan = install_plan_with_provider(
+            &MockAiProvider::with_responses([plan_json]),
+            "p",
+            None,
+            &cancel,
+            None,
+        )
+        .unwrap();
+
+        // The main thread simulates a first process mid-landing by holding the per-slug lock;
+        // the spawned thread stands in for the second process.
+        let blocker = ctx.skill_landing_lock("rust-doc-guard").unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            let mut ctx2 = test_ctx(&root);
+            tx.send(()).unwrap();
+            let cancel2 = AtomicBool::new(false);
+            let plan2 = install_plan_with_provider(
+                &MockAiProvider::with_responses([plan_json]),
+                "p",
+                None,
+                &cancel2,
+                None,
+            )
+            .unwrap();
+            let started = std::time::Instant::now();
+            let out = install_apply_with_targets(&mut ctx2, &plan2, false, &[]);
+            (out.map(|o| o.slug), started.elapsed())
+        });
+        rx.recv().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(80));
+        assert!(
+            !ctx.skill_path("rust-doc-guard").exists(),
+            "the second lander must not write the store while the first holds the slug"
+        );
+        drop(blocker);
+        let (res, waited) = worker.join().unwrap();
+        assert!(
+            waited >= std::time::Duration::from_millis(50),
+            "the second lander should have blocked on the lock, not landed concurrently"
+        );
+        let slug = res.expect("install succeeds once the lock is released");
+        assert!(ctx.skill_path(&slug).join("SKILL.md").is_file());
+
+        // And a sequential retry now reports a clean conflict instead of corrupting or E_INTERNAL.
+        let err = install_apply_with_targets(&mut ctx, &plan, false, &[]).unwrap_err();
+        assert_eq!(err.code(), heron_core::ErrorCode::SlugConflict.as_str());
+        assert_eq!(
+            skill::list(ctx.db.conn(), false)
+                .unwrap()
+                .iter()
+                .filter(|s| s.slug == "rust-doc-guard")
+                .count(),
+            1,
+            "exactly one row per slug"
+        );
     }
 
     #[test]

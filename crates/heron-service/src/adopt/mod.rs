@@ -343,6 +343,13 @@ pub fn execute(ctx: &mut Ctx, plan: &AdoptPlan, placement: AdoptPlacement) -> Re
         .unwrap_or_else(|| source_md.clone());
     let dest = ctx.skill_path(&slug);
     let duplicate = plan.duplicate_of.is_some();
+    // Serialize the materialize-then-register landing for this slug against other Heron
+    // processes; a de-duplicated adopt writes no store directory, so it needs no claim.
+    let _landing = if duplicate {
+        None
+    } else {
+        Some(ctx.skill_landing_lock(&slug)?)
+    };
 
     // 1) Always back up before the first mutation.
     let backup_dir = ctx.backups_dir().join(format!("adopt-{slug}"));

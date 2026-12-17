@@ -277,6 +277,9 @@ pub(crate) fn upgrade_with_base(
     keep_local: bool,
     merge_base: Option<&str>,
 ) -> Result<UpgradeOutcome> {
+    // Serialize against landing/rollback of the same slug so no other process moves or re-inits the
+    // skill repository between our read and our merge commit.
+    let _landing = ctx.skill_landing_lock(slug)?;
     let dir = ctx.content_path_of(slug);
     if !dir.is_dir() {
         return Err(ErrorCode::NotManaged
@@ -394,6 +397,7 @@ pub(crate) fn upgrade_with_base(
 
 /// Roll back to a previously landed version tag.
 pub fn rollback(ctx: &mut Ctx, slug: &str, to: &str) -> Result<String> {
+    let _landing = ctx.skill_landing_lock(slug)?;
     let dir = ctx.content_path_of(slug);
     let repo = heron_vcs::SkillRepo::open(&dir);
     if !repo.is_repo() {

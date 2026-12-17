@@ -88,6 +88,9 @@ fn trash_path(ctx: &Ctx, slug: &str) -> PathBuf {
 
 /// Execute the plan: retract the links, move the content aside, forget the index rows.
 pub fn apply(ctx: &mut Ctx, plan: &RemovePlan) -> Result<RemoveOutcome> {
+    // Removal and landing must not interleave: a remove that moves the store directory away while
+    // another process is mid-`git init` in it leaves exactly the half-state landing repairs chase.
+    let _landing = ctx.skill_landing_lock(&plan.slug)?;
     let event_id = ctx.db.write(|tx| {
         event::record(
             tx,

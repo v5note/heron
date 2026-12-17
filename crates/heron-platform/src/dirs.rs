@@ -81,6 +81,10 @@ impl Dirs {
     pub fn trash(&self) -> PathBuf {
         self.data.join("trash")
     }
+    /// Lock files serializing cross-process mutations (`heron_platform::lock`).
+    pub fn locks(&self) -> PathBuf {
+        self.data.join("locks")
+    }
     pub fn sources_cache(&self) -> PathBuf {
         self.data.join("sources-cache")
     }

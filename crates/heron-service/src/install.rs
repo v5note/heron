@@ -590,6 +590,8 @@ pub fn install(ctx: &mut Ctx, req: &InstallRequest) -> Result<InstallReport> {
         )
     })?;
     let dest = ctx.skill_path(&preview.slug);
+    // Claim the slug for the whole check-then-rename-then-register landing (see Ctx::skill_landing_lock).
+    let _landing = ctx.skill_landing_lock(&preview.slug)?;
     if dest.exists() {
         let _ = std::fs::remove_dir_all(&staging);
         return Err(ErrorCode::SlugConflict
