@@ -47,8 +47,8 @@ impl DoctorReport {
     }
 }
 
-/// One step of a streamed doctor run: `"detected"`, `"projection"` and `"content"` while the three
-/// loops work, then a single terminal tick whose phase is `"done"` or `"canceled"`.
+/// One step of a streamed doctor run: `"detected"`, `"projection"`, `"content"` and `"legacy"`
+/// while the loops work, then a single terminal tick whose phase is `"done"` or `"canceled"`.
 #[derive(Debug, Clone, Copy)]
 pub struct DoctorTick {
     pub phase: &'static str,
@@ -63,6 +63,10 @@ pub struct DoctorPlan {
     candidates: Vec<heron_store::models::DetectedRow>,
     projections: Vec<heron_store::models::ProjectionRow>,
     skills: Vec<(String, PathBuf)>,
+    /// Legacy command adopts: `(slug, original .md path, store SKILL.md path)`. §8.3 leaves the
+    /// original file in place instead of rewriting it into a link, so the client keeps reading a
+    /// copy that no later store edit touches — doctor must compare the two.
+    legacy: Vec<(String, PathBuf, PathBuf)>,
     backups_dir: PathBuf,
     store_root: PathBuf,
 }
@@ -71,17 +75,43 @@ pub struct DoctorPlan {
 pub fn prepare(ctx: &Ctx) -> Result<DoctorPlan> {
     let candidates = heron_store::repos::detected::list_by_state(ctx.db.conn(), "candidate")?;
     let projections = heron_store::repos::projection::list_all(ctx.db.conn())?;
-    let skills = heron_store::repos::skill::list(ctx.db.conn(), false)?
-        .into_iter()
+    let skill_rows = heron_store::repos::skill::list(ctx.db.conn(), false)?;
+    let skills: Vec<(String, PathBuf)> = skill_rows
+        .iter()
         .map(|s| {
-            let dir = ctx.content_path(&s);
-            (s.slug, dir)
+            let dir = ctx.content_path(s);
+            (s.slug.clone(), dir)
+        })
+        .collect();
+    // Legacy command originals: matched to their adopted skill by observed slug, or failing that
+    // by the file stem, exactly the way the slug was derived at adopt time.
+    let legacy_rows = heron_store::repos::detected::list_all(ctx.db.conn())?
+        .into_iter()
+        .filter(|d| d.kind == "legacy-command")
+        .collect::<Vec<_>>();
+    let legacy: Vec<(String, PathBuf, PathBuf)> = skill_rows
+        .iter()
+        .filter(|s| s.origin == "legacy-command")
+        .filter_map(|s| {
+            let original = legacy_rows.iter().find(|d| {
+                let stem = Path::new(&d.path)
+                    .file_stem()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                d.observed_slug.as_deref() == Some(s.slug.as_str()) || stem == s.slug.as_str()
+            })?;
+            Some((
+                s.slug.clone(),
+                PathBuf::from(&original.path),
+                ctx.content_path(s).join("SKILL.md"),
+            ))
         })
         .collect();
     Ok(DoctorPlan {
         candidates,
         projections,
         skills,
+        legacy,
         backups_dir: ctx.dirs.backups(),
         store_root: ctx.store_root(),
     })
@@ -92,7 +122,8 @@ pub fn execute_plan(
     plan: DoctorPlan,
     hook: &mut dyn FnMut(DoctorTick) -> bool,
 ) -> Result<DoctorReport> {
-    let total = plan.candidates.len() + plan.projections.len() + plan.skills.len();
+    let total =
+        plan.candidates.len() + plan.projections.len() + plan.skills.len() + plan.legacy.len();
 
     let mut issues = Vec::new();
     let mut done = 0usize;
@@ -201,7 +232,36 @@ pub fn execute_plan(
         }
     }
 
-    // 4) Backup directory growth check (read-only).
+    // 4) Legacy command originals that drifted from the store copy. The client loads the plain
+    // `.md` in its commands directory exactly as before, while Heron now edits the store: once the
+    // two differ, the user's agent runs a stale rule and nothing in the UI says so.
+    if !canceled {
+        for (_slug, original, store_md) in &plan.legacy {
+            if original.is_file() {
+                let in_sync = std::fs::read(original)
+                    .ok()
+                    .zip(std::fs::read(store_md).ok())
+                    .is_some_and(|(a, b)| a == b);
+                if !in_sync {
+                    issues.push(Issue {
+                        id: "legacy-command-stale".to_owned(),
+                        severity: Severity::Warn,
+                        subject: original.to_string_lossy().into_owned(),
+                        actions: vec![
+                            "sync-command-file".to_owned(),
+                            "trash-command-file".to_owned(),
+                        ],
+                    });
+                }
+            }
+            if !step(hook, "legacy", &mut done, total, &issues) {
+                canceled = true;
+                break;
+            }
+        }
+    }
+
+    // 5) Backup directory growth check (read-only).
     if !canceled {
         let empty = std::collections::HashSet::new();
         if let Ok(summary) =
@@ -276,6 +336,34 @@ fn parse_mode(raw: &str) -> ProjectionMode {
         "junction" => ProjectionMode::Junction,
         _ => ProjectionMode::Symlink,
     }
+}
+
+/// The `(slug, store SKILL.md)` pair a stale legacy command file belongs to, matched the same way
+/// `prepare` pairs them: observed slug first, file stem as fallback.
+fn legacy_pair_for_path(ctx: &Ctx, subject: &str) -> Result<Option<(String, PathBuf)>> {
+    let rows = heron_store::repos::detected::list_all(ctx.db.conn())?;
+    let Some(row) = rows.iter().find(|d| {
+        d.kind == "legacy-command"
+            && heron_platform::paths::same_path_ci(Path::new(&d.path), Path::new(subject))
+    }) else {
+        return Ok(None);
+    };
+    let stem = Path::new(&row.path)
+        .file_stem()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    for s in heron_store::repos::skill::list(ctx.db.conn(), false)? {
+        if s.origin != "legacy-command" {
+            continue;
+        }
+        if row.observed_slug.as_deref() == Some(s.slug.as_str()) || stem == s.slug.as_str() {
+            return Ok(Some((
+                s.slug.clone(),
+                ctx.content_path(&s).join("SKILL.md"),
+            )));
+        }
+    }
+    Ok(None)
 }
 
 /// Execute one user-confirmed repair action for a reported doctor issue.
@@ -366,6 +454,42 @@ pub fn fix_issue(
             let plan = crate::remove::plan(ctx, drop_slug)?;
             crate::remove::apply(ctx, &plan)?;
             format!("merged:{drop_slug}->{keep}")
+        }
+        ("legacy-command-stale", "sync-command-file") => {
+            let Some((slug, store_md)) = legacy_pair_for_path(ctx, subject)? else {
+                return Ok(DoctorFixOutcome {
+                    issue_id: issue_id.to_owned(),
+                    subject: subject.to_owned(),
+                    action: action.to_owned(),
+                    detail: "already_removed".to_owned(),
+                });
+            };
+            let bytes = std::fs::read(&store_md).map_err(|e| {
+                ErrorCode::Permission
+                    .msg()
+                    .with("path", store_md.display().to_string())
+                    .with("detail", e.to_string())
+            })?;
+            heron_platform::atomic::write_atomic(Path::new(subject), &bytes).map_err(|e| {
+                ErrorCode::Permission
+                    .msg()
+                    .with("path", subject.to_owned())
+                    .with("detail", e.to_string())
+            })?;
+            format!("synced:{slug}")
+        }
+        ("legacy-command-stale", "trash-command-file") => {
+            let path = Path::new(subject);
+            if !path.exists() {
+                return Ok(DoctorFixOutcome {
+                    issue_id: issue_id.to_owned(),
+                    subject: subject.to_owned(),
+                    action: action.to_owned(),
+                    detail: "already_removed".to_owned(),
+                });
+            }
+            crate::detected_ops::move_entry_to_trash(ctx, path)?;
+            "trashed".to_owned()
         }
         _ => {
             return Err(ErrorCode::Internal
@@ -628,6 +752,119 @@ mod tests {
         assert_eq!(ids(&plain), ids(&hooked));
         assert!(!plain.canceled);
         assert_eq!(plain.count(Severity::Error), hooked.count(Severity::Error));
+    }
+
+    #[test]
+    fn stale_legacy_command_original_is_reported_and_fixable() {
+        // §8.3 keeps the command `.md` on disk at adopt. The client keeps loading that plain file
+        // while Heron now edits the store copy — the drift must surface and be repairable.
+        let mut store = Store::new();
+        let ctx = &mut store.ctx;
+        let home_cmd = ctx.dirs.home.join(".claude/commands/wechat-publisher.md");
+        std::fs::create_dir_all(home_cmd.parent().unwrap()).unwrap();
+        let original = "---\ndescription: old\n---\n# Old\n";
+        std::fs::write(&home_cmd, original).unwrap();
+        std::fs::create_dir_all(ctx.store_root().join("wechat-publisher")).unwrap();
+        std::fs::write(ctx.store_root().join("wechat-publisher/SKILL.md"), original).unwrap();
+        ctx.db
+            .write(|tx| {
+                skill::insert(
+                    tx,
+                    &SkillRow {
+                        slug: "wechat-publisher".to_owned(),
+                        display_name: "Wechat".to_owned(),
+                        description: String::new(),
+                        tags: vec![],
+                        status: "active".to_owned(),
+                        origin: "legacy-command".to_owned(),
+                        storage_path: None,
+                        subpath: None,
+                        created_at: String::new(),
+                        updated_at: String::new(),
+                    },
+                )?;
+                detected::upsert(
+                    tx,
+                    &DetectedUpsert {
+                        path: home_cmd.to_string_lossy().into_owned(),
+                        real_path: None,
+                        client_id: Some("claude".to_owned()),
+                        scope: Some("global".to_owned()),
+                        project_path: None,
+                        observed_slug: Some("wechat-publisher".to_owned()),
+                        content_hash: None,
+                        frontmatter_ok: Some(true),
+                        kind: "legacy-command".to_owned(),
+                        mtime_ns: None,
+                        size_bytes: None,
+                    },
+                )
+            })
+            .unwrap();
+
+        // Byte-identical at adopt time: nothing to report.
+        let report = run(ctx).unwrap();
+        assert!(
+            report.issues.iter().all(|i| i.id != "legacy-command-stale"),
+            "a fresh legacy adopt is in sync: {:?}",
+            report.issues
+        );
+
+        // The store moves on (ai-optimize / manual edit); the plain file silently rots.
+        std::fs::write(
+            ctx.store_root().join("wechat-publisher/SKILL.md"),
+            format!("{original}NEW RULE\n"),
+        )
+        .unwrap();
+        let report = run(ctx).unwrap();
+        let issue = report
+            .issues
+            .iter()
+            .find(|i| i.id == "legacy-command-stale")
+            .expect("stale command original must surface");
+        assert_eq!(issue.subject, home_cmd.to_string_lossy());
+        assert_eq!(issue.severity, Severity::Warn);
+
+        // sync-command-file rewrites the plain file from the store and clears the issue.
+        let out = fix_issue(
+            ctx,
+            "legacy-command-stale",
+            &issue.subject,
+            "sync-command-file",
+        )
+        .unwrap();
+        assert_eq!(out.detail, "synced:wechat-publisher");
+        assert_eq!(
+            std::fs::read_to_string(&home_cmd).unwrap(),
+            format!("{original}NEW RULE\n")
+        );
+        assert!(run(ctx)
+            .unwrap()
+            .issues
+            .iter()
+            .all(|i| i.id != "legacy-command-stale"));
+
+        // And the alternative repair moves the stale copy to the trash instead of writing it.
+        std::fs::write(
+            ctx.store_root().join("wechat-publisher/SKILL.md"),
+            format!("{original}AGAIN\n"),
+        )
+        .unwrap();
+        let subject = run(ctx)
+            .unwrap()
+            .issues
+            .iter()
+            .find(|i| i.id == "legacy-command-stale")
+            .unwrap()
+            .subject
+            .clone();
+        let out = fix_issue(ctx, "legacy-command-stale", &subject, "trash-command-file").unwrap();
+        assert_eq!(out.detail, "trashed");
+        assert!(!home_cmd.exists());
+        assert!(std::fs::read_dir(ctx.dirs.trash())
+            .unwrap()
+            .flatten()
+            .any(|e| e.file_name().to_string_lossy().starts_with("detected-")));
     }
 
     #[test]

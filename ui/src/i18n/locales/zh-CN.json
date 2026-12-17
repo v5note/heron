@@ -585,7 +585,8 @@
       "frontmatter-invalid": "frontmatter 无效",
       "store-missing": "存储缺失",
       "duplicate-content": "内容重复",
-      "backups-large": "备份目录占用较多"
+      "backups-large": "备份目录占用较多",
+      "legacy-command-stale": "命令旧副本失联"
     },
     "actionLabels": {
       "reproject": "重新投影",
@@ -596,7 +597,9 @@
       "restore-from-backup": "打开回收站",
       "manage-backups": "管理备份",
       "remove": "移除",
-      "merge": "合并去重"
+      "merge": "合并去重",
+      "sync-command-file": "从库同步",
+      "trash-command-file": "移入回收站"
     },
     "batchReproject": "全部重投 ({n})",
     "batchUnproject": "全部清理 ({n})",

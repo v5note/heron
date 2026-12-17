@@ -585,7 +585,8 @@
       "frontmatter-invalid": "Invalid frontmatter",
       "store-missing": "Store missing",
       "duplicate-content": "Duplicate content",
-      "backups-large": "Backups growing large"
+      "backups-large": "Backups growing large",
+      "legacy-command-stale": "Stale command copy"
     },
     "actionLabels": {
       "reproject": "Reproject",
@@ -596,7 +597,9 @@
       "restore-from-backup": "Open trash",
       "manage-backups": "Manage backups",
       "remove": "Remove",
-      "merge": "Merge"
+      "merge": "Merge",
+      "sync-command-file": "Sync from store",
+      "trash-command-file": "Move to trash"
     },
     "batchReproject": "Reproject all ({n})",
     "batchUnproject": "Clear all ({n})",
