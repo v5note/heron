@@ -974,4 +974,123 @@ mod tests {
         assert!(validate_zip_entry_path("my-skill/SKILL.md").is_ok());
         assert!(validate_zip_entry_path("my-skill/scripts/run.sh").is_ok());
     }
+
+    fn write_zip_to_tmp(bytes: Vec<u8>) -> tempfile::TempDir {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::write(tmp.path().join("archive.zip"), bytes).unwrap();
+        tmp
+    }
+
+    #[test]
+    fn zip_symlink_entries_never_materialize() {
+        // A symlink named SKILL.md pointing at /etc/passwd must not smuggle the target's content
+        // through collection — extraction skips symlink entries entirely.
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let opts = zip::write::SimpleFileOptions::default();
+        zip.add_symlink("evil/SKILL.md", "/etc/passwd", opts)
+            .unwrap();
+        zip.start_file("evil/README.md", opts).unwrap();
+        std::io::Write::write_all(&mut zip, b"# Real file\nOnly this is collected.\n").unwrap();
+        let bytes = zip.finish().unwrap().into_inner();
+        let tmp = write_zip_to_tmp(bytes);
+        let col = collect_zip_archive(&tmp.path().join("archive.zip"), None).unwrap();
+        assert!(col.content.contains("Only this is collected."));
+        assert!(
+            !col.content.contains("root:"),
+            "symlink target leaked into collected content"
+        );
+    }
+
+    #[test]
+    fn zip_bomb_declaring_oversized_uncompressed_content_is_refused() {
+        // 40 MB of zeros compresses to a few KB, so the file-size gate passes; the uncompressed
+        // budget (32 MB) must catch it via the bounded-stream check.
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let opts = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
+        zip.start_file("bomb/SKILL.md", opts).unwrap();
+        std::io::Write::write_all(&mut zip, &vec![0u8; 40 * 1024 * 1024]).unwrap();
+        let bytes = zip.finish().unwrap().into_inner();
+        assert!(
+            bytes.len() < 1024 * 1024,
+            "compressible bomb stays small: {} B",
+            bytes.len()
+        );
+        let tmp = write_zip_to_tmp(bytes);
+        let err = collect_zip_archive(&tmp.path().join("archive.zip"), None).unwrap_err();
+        assert_eq!(err.code(), ErrorCode::SafetyRefused.as_str());
+        assert!(
+            format!("{err:?}").contains("zip_uncompressed_limit_exceeded"),
+            "expected the uncompressed cap, got {err:?}"
+        );
+    }
+
+    #[test]
+    fn zip_entry_count_bomb_is_refused() {
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let opts = zip::write::SimpleFileOptions::default();
+        for i in 0..MAX_ZIP_ENTRIES + 1 {
+            zip.start_file(format!("many/f{i}.md"), opts).unwrap();
+            std::io::Write::write_all(&mut zip, b"x").unwrap();
+        }
+        let bytes = zip.finish().unwrap().into_inner();
+        let tmp = write_zip_to_tmp(bytes);
+        let err = collect_zip_archive(&tmp.path().join("archive.zip"), None).unwrap_err();
+        assert!(
+            format!("{err:?}").contains("zip_too_many_entries"),
+            "expected the entry-count cap, got {err:?}"
+        );
+    }
+
+    #[test]
+    fn zip_backslash_traversal_caught_by_first_pass() {
+        // The escape is only rejected if every entry path is validated *before* extraction; a
+        // real archive with a backslash-named entry must fail with no partial output written.
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let opts = zip::write::SimpleFileOptions::default();
+        zip.start_file("..\\escape\\SKILL.md", opts).unwrap();
+        std::io::Write::write_all(&mut zip, b"evil").unwrap();
+        let bytes = zip.finish().unwrap().into_inner();
+        let tmp = write_zip_to_tmp(bytes);
+        let err = collect_zip_archive(&tmp.path().join("archive.zip"), None).unwrap_err();
+        assert!(
+            format!("{err:?}").contains("zip_slip"),
+            "expected zip_slip rejection, got {err:?}"
+        );
+        assert_eq!(
+            tmp.path().read_dir().unwrap().count(),
+            1,
+            "only the zip was written"
+        );
+    }
+
+    #[test]
+    fn clean_zip_collects_marks_format_and_keeps_origin() {
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let opts = zip::write::SimpleFileOptions::default();
+        zip.add_directory("nice-skill", opts).unwrap();
+        zip.start_file("nice-skill/SKILL.md", opts).unwrap();
+        std::io::Write::write_all(
+            &mut zip,
+            b"---\nname: nice-skill\ndescription: d\n---\n# Nice\nZip body.\n",
+        )
+        .unwrap();
+        zip.start_file("nice-skill/references/a.md", opts).unwrap();
+        std::io::Write::write_all(&mut zip, b"ref a").unwrap();
+        let bytes = zip.finish().unwrap().into_inner();
+        let tmp = write_zip_to_tmp(bytes);
+        let col = collect_zip_archive(
+            &tmp.path().join("archive.zip"),
+            Some("https://example.test/nice.zip".into()),
+        )
+        .unwrap();
+        // Content structure outranks the container: a zip holding one SKILL.md reports `skill-md`;
+        // only repository-shaped archives get relabelled `zip` (see the raw-repo fallback above).
+        assert_eq!(col.origin_format, "skill-md");
+        assert_eq!(
+            col.origin_url.as_deref(),
+            Some("https://example.test/nice.zip")
+        );
+        assert!(col.content.contains("Zip body."));
+    }
 }
