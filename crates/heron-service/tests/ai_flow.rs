@@ -107,6 +107,27 @@ fn optimize_apply_tags_backup_and_rejects_dirty_worktree() {
         tags.iter().any(|t| t.starts_with("heron-ai-backup-")),
         "expected heron-ai-backup-* tag, got {tags:?}"
     );
+
+    // The optimize backup must honour the retention policy: a stale backup sitting in the directory
+    // gets pruned by the next apply once max_count is exceeded.
+    let stale = ctx.dirs.backups().join("ai-optimize-stale-probe");
+    std::fs::create_dir_all(&stale).unwrap();
+    std::fs::write(stale.join("SKILL.md"), "# stale").unwrap();
+    heron_service::backups::set_policy(
+        &mut ctx,
+        &heron_service::backups::BackupRetentionPolicy {
+            max_age_days: None,
+            max_count: Some(1),
+            keep_per_slug: None,
+        },
+    )
+    .unwrap();
+    let out2 = ai::optimize_apply(&mut ctx, &opt_plan).unwrap();
+    assert!(Path::new(&out2.backup_path).is_file(), "new backup kept");
+    assert!(
+        !stale.exists(),
+        "retention policy pruned the stale backup on optimize apply"
+    );
 }
 
 #[test]

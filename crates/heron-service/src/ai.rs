@@ -1123,6 +1123,7 @@ pub fn optimize_apply(ctx: &mut Ctx, plan: &AiOptimizePlan) -> Result<AiOptimize
         )?;
         Ok(())
     })?;
+    let _ = crate::backups::apply_retention_policy(ctx);
 
     Ok(AiOptimizeApplyOutcome {
         slug: plan.slug.clone(),
