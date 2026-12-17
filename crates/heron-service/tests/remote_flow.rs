@@ -374,6 +374,60 @@ fn outdated_then_upgrade_then_rollback() {
 }
 
 #[test]
+fn semver_lane_holds_back_major_jumps() {
+    if !git_available() {
+        return;
+    }
+    let remote = Remote::new("v1 body\n");
+    let env = Env::new();
+    let mut ctx = env.ctx();
+    let req = InstallRequest {
+        input: remote.url(),
+        subpath_override: Some("skills/wechat-mp".into()),
+        ..Default::default()
+    };
+    install::install(&mut ctx, &req).unwrap();
+
+    // A minor move stays inside the default lane.
+    remote.publish("v1.1 body\n", "1.1.0");
+    upgrade::refresh_sources(&ctx).unwrap();
+    assert_eq!(
+        upgrade::outdated(&ctx, PinPolicy::Semver).unwrap()[0].state,
+        UpgradeState::HasUpdate,
+        "same-major updates remain bulk-upgradable"
+    );
+
+    // A major jump is held back by the default lane — but track-ref policy still reports it, and
+    // the pinned candidate must not leak into the `upgrade --all` selection the CLI derives.
+    remote.publish("v2 body\n", "2.0.0");
+    upgrade::refresh_sources(&ctx).unwrap();
+    assert_eq!(
+        upgrade::outdated(&ctx, PinPolicy::Semver).unwrap()[0].state,
+        UpgradeState::Pinned,
+        "cross-major must not sit in the upgradable pool"
+    );
+    assert_eq!(
+        upgrade::outdated(&ctx, PinPolicy::None).unwrap()[0].state,
+        UpgradeState::HasUpdate,
+        "tracking the ref head ignores version lanes"
+    );
+
+    // Explicit intent still crosses the lane.
+    match upgrade::upgrade(&mut ctx, "wechat-mp", true).unwrap() {
+        UpgradeOutcome::Upgraded { .. } => {}
+        other => panic!("expected an explicit major upgrade, got {other:?}"),
+    }
+    let meta = heron_vcs::SkillRepo::open(ctx.skill_path("wechat-mp"))
+        .read_metadata()
+        .unwrap()
+        .unwrap();
+    assert_eq!(meta.baseline.version, "2.0.0");
+    let text = fs::read_to_string(ctx.skill_path("wechat-mp").join("SKILL.md")).unwrap();
+    assert!(text.contains("v2 body"));
+    let _ = remote.tmp;
+}
+
+#[test]
 fn diff_shows_local_edits_and_conflict_payload_carries_both_sides() {
     if !git_available() {
         return;

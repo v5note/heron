@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use serde::Serialize;
 
-use heron_core::{ErrorCode, PinPolicy};
+use heron_core::{ErrorCode, PinPolicy, UpgradeLane};
 use heron_store::repos::{event, skill, source};
 
 use crate::{Ctx, Result};
@@ -79,7 +79,7 @@ pub fn outdated(ctx: &Ctx, pin: PinPolicy) -> Result<Vec<UpgradeCandidate>> {
         let latest = if let Some(cached_latest) = resolved_cache.get(&cache_key) {
             cached_latest.clone()
         } else {
-            let cached = heron_git::CachedRepo::new(&ctx.dirs.sources_cache(), remote);
+            let cached = heron_git::CachedRepo::new(&ctx.dirs.sources_cache(), remote.clone());
             let resolved = cached
                 .resolve(src.ref_name.as_deref())
                 .ok()
@@ -89,6 +89,15 @@ pub fn outdated(ctx: &Ctx, pin: PinPolicy) -> Result<Vec<UpgradeCandidate>> {
         };
         // Local edits may still be uncommitted when we check; compare the working tree.
         let has_local_changes = repo.has_local_changes()? || repo.worktree_differs_from_head()?;
+        let lane_blocks = |commit: &str| {
+            upstream_crosses_major(
+                ctx,
+                &remote,
+                src.subpath.as_deref(),
+                &meta.baseline.version,
+                commit,
+            )
+        };
 
         let state = match (&latest, has_local_changes) {
             (None, _) => UpgradeState::UpstreamGone,
@@ -100,8 +109,11 @@ pub fn outdated(ctx: &Ctx, pin: PinPolicy) -> Result<Vec<UpgradeCandidate>> {
                 }
             }
             (Some(_), true) => UpgradeState::Diverged,
-            (Some(_), false) => {
-                if pin.is_pinned() {
+            (Some(new), false) => {
+                if pin.is_pinned() || pin.lane() == UpgradeLane::SameMajor && lane_blocks(new) {
+                    // The default lane is "same major": a versioned skill whose upstream jumped a
+                    // major must not sit in the bulk-upgradable pool. Explicit `upgrade <slug>`
+                    // still crosses it deliberately.
                     UpgradeState::Pinned
                 } else {
                     UpgradeState::HasUpdate
@@ -114,11 +126,43 @@ pub fn outdated(ctx: &Ctx, pin: PinPolicy) -> Result<Vec<UpgradeCandidate>> {
             state,
             installed: meta.baseline.version.clone(),
             baseline: meta.baseline.commit.clone(),
-            latest,
+            latest: latest.clone(),
             source: Some(src.url.clone()),
         });
     }
     Ok(out)
+}
+
+/// Whether the upstream version at `commit` jumps a major over the recorded baseline. Unknown
+/// upstream versions (no frontmatter version, opaque string, or a repo not in the cache) never
+/// block: commit drift stays reportable as a normal update.
+fn upstream_crosses_major(
+    ctx: &Ctx,
+    remote: &heron_git::RemoteUrl,
+    subpath: Option<&str>,
+    installed_raw: &str,
+    commit: &str,
+) -> bool {
+    let cached = heron_git::CachedRepo::new(&ctx.dirs.sources_cache(), remote.clone());
+    let dir = subpath.unwrap_or("").trim_matches('/');
+    let path = if dir.is_empty() {
+        "SKILL.md".to_owned()
+    } else {
+        format!("{dir}/SKILL.md")
+    };
+    let Ok(text) = cached.read_blob(commit, &path) else {
+        return false;
+    };
+    let (frontmatter, _) = heron_scan::parse_skill_md(text.as_bytes());
+    let Some(raw) = frontmatter.metadata_version() else {
+        return false;
+    };
+    let new_v = heron_core::Version::parse(raw, Some(commit));
+    let old_v = heron_core::Version::parse(installed_raw, None);
+    match (new_v.semver(), old_v.semver()) {
+        (Some(n), Some(o)) => !new_v.is_fallback() && !old_v.is_fallback() && n.major > o.major,
+        _ => false,
+    }
 }
 
 /// Refresh every cached remote referenced by a managed skill.
