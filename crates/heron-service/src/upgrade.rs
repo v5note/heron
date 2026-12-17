@@ -253,6 +253,30 @@ pub enum UpgradeOutcome {
 /// - `false`: hard overwrite — every local edit (uncommitted *and* already-committed) is discarded
 ///   in favour of the upstream snapshot, so nothing ever reports a conflict.
 pub fn upgrade(ctx: &mut Ctx, slug: &str, keep_local: bool) -> Result<UpgradeOutcome> {
+    upgrade_with_base(ctx, slug, keep_local, None)
+}
+
+/// Retry after a manual conflict resolution. The resolved content already combines local and
+/// upstream intent, so the upstream side contributes nothing new. Re-merging against the original
+/// baseline would present the resolution's added lines as competing edits to the same upstream
+/// change and report a fresh conflict on every attempt; using the *resolved upstream commit* as
+/// the merge base makes that merge a clean ours-wins, while still running all of upgrade()'s
+/// bookkeeping (baseline update, version tag, event).
+pub(crate) fn upgrade_after_resolution(
+    ctx: &mut Ctx,
+    slug: &str,
+    upstream: &str,
+) -> Result<UpgradeOutcome> {
+    upgrade_with_base(ctx, slug, true, Some(upstream))
+}
+
+/// `upgrade` with an explicit merge base: `None` uses the recorded baseline commit.
+pub(crate) fn upgrade_with_base(
+    ctx: &mut Ctx,
+    slug: &str,
+    keep_local: bool,
+    merge_base: Option<&str>,
+) -> Result<UpgradeOutcome> {
     let dir = ctx.content_path_of(slug);
     if !dir.is_dir() {
         return Err(ErrorCode::NotManaged
@@ -301,13 +325,14 @@ pub fn upgrade(ctx: &mut Ctx, slug: &str, keep_local: bool) -> Result<UpgradeOut
         repo.discard_worktree_changes()?;
         String::new()
     };
-    // The upstream commit lives in the cache; import it *and the recorded baseline* (a shallow
-    // cache may not carry its parents) so git can see both sides of the merge.
+    // The upstream commit lives in the cache; import it *and the merge base* (a shallow cache may
+    // not carry its parents) so git can see both sides of the merge.
     repo.import_objects(cached.path(), &latest)?;
-    if !meta.baseline.commit.is_empty() {
-        repo.import_objects(cached.path(), &meta.baseline.commit)?;
+    let merge_base = merge_base.unwrap_or(&meta.baseline.commit);
+    if !merge_base.is_empty() {
+        repo.import_objects(cached.path(), merge_base)?;
     }
-    let outcome = repo.merge_from_upstream(&latest, &meta.baseline.commit)?;
+    let outcome = repo.merge_from_upstream(&latest, merge_base)?;
 
     match outcome {
         heron_vcs::MergeOutcome::Clean {

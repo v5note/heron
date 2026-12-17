@@ -401,13 +401,75 @@ fn diff_shows_local_edits_and_conflict_payload_carries_both_sides() {
     match heron_service::diff::resolve(&mut ctx, "wechat-mp", &[("SKILL.md".to_owned(), resolved)])
         .unwrap()
     {
-        UpgradeOutcome::Upgraded { .. } | UpgradeOutcome::Conflicts { .. } => {}
-        other => panic!("unexpected outcome {other:?}"),
+        UpgradeOutcome::Upgraded { .. } => {}
+        other => panic!("expected a clean upgrade after resolution, got {other:?}"),
     }
     let merged = fs::read_to_string(&skill_md).unwrap();
     assert!(
         merged.contains("RESOLVED") || merged.contains("THEIRS"),
         "resolution applied: {merged}"
+    );
+    let _ = remote.tmp;
+}
+
+#[test]
+fn three_way_resolution_terminates_and_keeps_both_sides() {
+    if !git_available() {
+        return;
+    }
+    // Regression: the AI/three-way merge produces a resolution that already *contains* the upstream
+    // change plus the local one. Re-running the upgrade with the original baseline as merge base
+    // presented those added lines as competing edits to the very region the resolution settled, so
+    // every resolve attempt reported a fresh conflict and the skill could never leave the state.
+    let remote = Remote::new("line1\nline2\nline3\nline4\nline5\n");
+    let env = Env::new();
+    let mut ctx = env.ctx();
+    let req = InstallRequest {
+        input: remote.url(),
+        subpath_override: Some("skills/wechat-mp".into()),
+        ..Default::default()
+    };
+    install::install(&mut ctx, &req).unwrap();
+
+    let skill_md = ctx.skill_path("wechat-mp").join("SKILL.md");
+    let text = fs::read_to_string(&skill_md).unwrap();
+    fs::write(&skill_md, text.replace("line5", "MY-EDIT")).unwrap();
+    remote.publish("line1\nline2\nline3\nline4\nTHEIRS\n", "2.0.0");
+    upgrade::refresh_sources(&ctx).unwrap();
+    let payload = heron_service::diff::conflict_payload(&ctx, "wechat-mp").unwrap();
+    let file = payload.files.iter().find(|f| f.path == "SKILL.md").unwrap();
+
+    // A three-way merge keeps both sides: ours was the local edit, theirs the upstream one. The
+    // upstream frontmatter version rides along, as it does in a real merged SKILL.md.
+    let resolved = file
+        .before
+        .clone()
+        .unwrap()
+        .replace("1.0.0", "2.0.0")
+        .replace("MY-EDIT", "MY-EDIT\nTHEIRS");
+    match heron_service::diff::resolve(&mut ctx, "wechat-mp", &[("SKILL.md".to_owned(), resolved)])
+        .unwrap()
+    {
+        UpgradeOutcome::Upgraded { .. } => {}
+        other => panic!("resolution must terminate the conflict, got {other:?}"),
+    }
+    let merged = fs::read_to_string(&skill_md).unwrap();
+    assert!(
+        merged.contains("MY-EDIT") && merged.contains("THEIRS"),
+        "both sides survive the resolution: {merged}"
+    );
+    // The conflict is gone: nothing left to resolve, and the upgrade is recorded.
+    let err = heron_service::diff::conflict_payload(&ctx, "wechat-mp").unwrap_err();
+    assert!(
+        format!("{err:?}").contains("no_conflict_to_resolve"),
+        "conflict state cleared: {err:?}"
+    );
+    let tags = heron_vcs::SkillRepo::open(ctx.skill_path("wechat-mp"))
+        .list_tags()
+        .unwrap();
+    assert!(
+        tags.contains(&"v2.0.0".to_owned()),
+        "version tagged: {tags:?}"
     );
     let _ = remote.tmp;
 }

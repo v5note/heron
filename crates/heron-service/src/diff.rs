@@ -160,6 +160,25 @@ pub fn conflict_payload(ctx: &Ctx, slug: &str) -> Result<ConflictPayload> {
     })
 }
 
+/// The current upstream commit for a managed skill's recorded source, refreshing the cache.
+fn current_upstream(ctx: &Ctx, slug: &str) -> Result<String> {
+    let dir = ctx.content_path_of(slug);
+    let repo = heron_vcs::SkillRepo::open(&dir);
+    let meta = repo
+        .read_metadata()?
+        .ok_or_else(|| ErrorCode::NotManaged.msg().with("slug", slug.to_owned()))?;
+    let source = meta.source.as_ref().ok_or_else(|| {
+        ErrorCode::NotManaged
+            .msg()
+            .with("slug", slug.to_owned())
+            .with("detail", "no_source")
+    })?;
+    let remote = heron_git::RemoteUrl::parse(&source.url)?;
+    let mut cached = heron_git::CachedRepo::new(&ctx.dirs.sources_cache(), remote);
+    cached.ensure()?;
+    Ok(cached.resolve(source.ref_name.as_deref())?.commit)
+}
+
 /// Write the user's resolutions, commit them, and retry the upgrade.
 pub fn resolve(ctx: &mut Ctx, slug: &str, resolved: &[(String, String)]) -> Result<UpgradeOutcome> {
     let dir = ctx.content_path_of(slug);
@@ -170,14 +189,18 @@ pub fn resolve(ctx: &mut Ctx, slug: &str, resolved: &[(String, String)]) -> Resu
             .with("slug", slug.to_owned())
             .into());
     }
+    // Capture the upstream commit *before* touching the worktree: the resolution is authored against
+    // it, and the retry must merge on top of that same revision, not a newer one that appeared meanwhile.
+    let upstream = current_upstream(ctx, slug)?;
     for (path, content) in resolved {
         repo.write_file(path, content)?;
     }
     repo.commit_all("heron: manual conflict resolution")?;
-    // The resolution is now "ours": retrying the upgrade merges upstream on top of it. Keep-local
-    // is forced on here — a manual conflict resolution only exists in the merge mode, so the retry
-    // must preserve the resolved content rather than overwrite it.
-    crate::upgrade::upgrade(ctx, slug, true)
+    // The resolution already blends both sides, so it is the final word on the conflicting files.
+    // Retrying with the resolved upstream commit as the merge base makes the remaining diff a clean
+    // ours-wins fast-forward; keeping the original baseline here would re-flag the very edits the
+    // resolution was built to settle, reporting a fresh conflict on every attempt.
+    crate::upgrade::upgrade_after_resolution(ctx, slug, &upstream)
 }
 
 #[cfg(test)]
