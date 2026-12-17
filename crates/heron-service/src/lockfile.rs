@@ -241,10 +241,20 @@ pub fn apply(ctx: &mut Ctx, lock: &LockFile) -> Result<ImportReport> {
         };
         match crate::install::install(ctx, &request) {
             Ok(_) => report.installed.push(slug.clone()),
-            Err(_) => report.drift.push(Drift {
-                slug: slug.clone(),
-                kind: DriftKind::Missing,
-            }),
+            Err(_) => {
+                // `install` only handles git sources. A lock entry may carry a raw web/zip URL
+                // captured by the AI install path; fall back to the AI pipeline before giving up.
+                let cancel = std::sync::atomic::AtomicBool::new(false);
+                match crate::ai::install_plan(ctx, &entry.source.clone(), None, &cancel, None)
+                    .and_then(|plan| crate::ai::install_apply_with_targets(ctx, &plan, false, &[]))
+                {
+                    Ok(_) => report.installed.push(slug.clone()),
+                    Err(_) => report.drift.push(Drift {
+                        slug: slug.clone(),
+                        kind: DriftKind::Missing,
+                    }),
+                }
+            }
         }
     }
     Ok(report)

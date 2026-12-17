@@ -459,6 +459,17 @@ pub fn install_apply_with_targets(
     // Initialize Per-Skill Git repo with honest local origin (never fake upstream tracking).
     let version = "0.1.0".to_owned();
     let mut meta = heron_vcs::SkillMeta::new(&slug, "local", "", &version);
+    // Record a real remote origin when the plan came from one, so `lock export` can reproduce the
+    // install and `upgrade`/`outdated` know where the content came from (matching `install.rs`).
+    if let Some(url) = plan.origin_url.as_deref() {
+        if !url.is_empty() {
+            meta.source = Some(heron_vcs::repo::MetaSource {
+                url: url.to_owned(),
+                ref_name: None,
+                subpath: None,
+            });
+        }
+    }
     let vrepo = heron_vcs::SkillRepo::open(&dest);
     vrepo.init(&meta)?;
     let head = vrepo.head()?;
