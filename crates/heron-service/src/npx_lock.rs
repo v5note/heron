@@ -126,7 +126,74 @@ fn subpath_of(entry: &LockEntry) -> Option<String> {
     if raw.is_empty() {
         return None;
     }
-    let parent = Path::new(raw).parent()?;
-    let text = parent.to_string_lossy().replace('\\', "/");
+    // Heron's subpath always means "the directory holding SKILL.md" (what install records and what
+    // upgrade fetches blobs from). The installer spells `skillPath` both ways — the skill
+    // directory itself, or its SKILL.md file — so strip the file name only for the second shape.
+    let path = Path::new(raw);
+    let is_entry_file = path
+        .file_name()
+        .is_some_and(|f| f.to_string_lossy().eq_ignore_ascii_case("SKILL.md"));
+    let dir = if is_entry_file { path.parent()? } else { path };
+    let text = dir.to_string_lossy().replace('\\', "/");
     (!text.is_empty() && text != ".").then_some(text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn lock(json: &str, name: &str) -> Option<Upstream> {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(tmp.path().join(name)).unwrap();
+        std::fs::write(
+            tmp.path().join("skills-lock.json"),
+            format!(r#"{{"skills":{{"{name}":{json}}}}}"#),
+        )
+        .unwrap();
+        for_entry(&tmp.path().join(name))
+    }
+
+    #[test]
+    fn skill_path_as_directory_is_kept_whole() {
+        // The shape that lost a level before: upstream layout skills/<slug>, recorded as the dir.
+        let up = lock(
+            r#"{"source":"acme/widgets","sourceType":"github","skillPath":"skills/widgets-pro"}"#,
+            "npx-locked",
+        )
+        .unwrap();
+        assert_eq!(
+            up.url.as_deref(),
+            Some("https://github.com/acme/widgets.git")
+        );
+        assert_eq!(up.subpath.as_deref(), Some("skills/widgets-pro"));
+        assert_eq!(up.installer_hash, None);
+    }
+
+    #[test]
+    fn skill_path_as_entry_file_uses_its_directory() {
+        let up = lock(
+            r#"{"source":"acme/widgets","skillPath":"skills/widgets-pro/SKILL.md","computedHash":"deadbeef"}"#,
+            "npx-locked",
+        )
+        .unwrap();
+        assert_eq!(up.subpath.as_deref(), Some("skills/widgets-pro"));
+        assert_eq!(up.installer_hash.as_deref(), Some("deadbeef"));
+    }
+
+    #[test]
+    fn repo_root_and_unfetchable_sources_produce_no_subpath_or_url() {
+        let root = lock(
+            r#"{"source":"acme/widgets","sourceType":"github","skillPath":"SKILL.md"}"#,
+            "npx-locked",
+        )
+        .unwrap();
+        assert_eq!(root.subpath, None, "repo root is no subpath");
+        let local = lock(
+            r#"{"source":"./bundled/widgets","sourceType":"local"}"#,
+            "npx-locked",
+        )
+        .unwrap();
+        assert_eq!(local.url, None, "a path has no fetchable upstream");
+        assert_eq!(local.via, "skills-lock.json");
+    }
 }

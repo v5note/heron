@@ -225,8 +225,16 @@ fn installer_lockfile_provenance_is_recorded_on_adopt() {
         upstream.url.as_deref(),
         Some("https://github.com/someone/repo.git")
     );
-    assert_eq!(upstream.subpath.as_deref(), Some("skills"));
+    // The binding's subpath names the directory holding SKILL.md inside the upstream repo
+    // (upgrade resolves blobs relative to it), so the recorded skill path survives whole.
+    // It used to be truncated to its parent here, which shipped as a silent upgrade break.
+    assert_eq!(
+        upstream.subpath.as_deref(),
+        Some("skills/wechat-mp"),
+        "subpath must point at the skill directory, not its parent"
+    );
     assert_eq!(plan.suggested, AdoptPlacement::Replace);
+    assert_eq!(upstream.installer_hash.as_deref(), Some("deadbeef"));
 
     adopt::execute(&mut ctx, &plan, AdoptPlacement::Replace).unwrap();
     let rows = binding::get(ctx.db.conn(), "wechat-mp").unwrap();
@@ -236,7 +244,7 @@ fn installer_lockfile_provenance_is_recorded_on_adopt() {
         rows[0].url.as_deref(),
         Some("https://github.com/someone/repo.git")
     );
-    assert_eq!(rows[0].subpath.as_deref(), Some("skills"));
+    assert_eq!(rows[0].subpath.as_deref(), Some("skills/wechat-mp"));
     assert!(
         rows[0].content_hash.is_none(),
         "an installer hash is not a git revision and must not become a merge baseline"
