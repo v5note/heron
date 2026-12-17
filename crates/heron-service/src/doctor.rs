@@ -352,7 +352,7 @@ pub fn fix_issue(
             let drop_slug = drop_slug.trim();
             let drop_projections = projection::list_for_skill(ctx.db.conn(), drop_slug)?;
             for proj in &drop_projections {
-                let _ = crate::project::unproject(ctx, drop_slug, &proj.target_id);
+                let _ = crate::project::unproject(ctx, drop_slug, &proj.target_id, false);
                 let req = crate::project::ProjectRequest {
                     slug: keep.to_owned(),
                     target_id: proj.target_id.clone(),

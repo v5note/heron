@@ -351,7 +351,7 @@ pub fn remove_detected_safe(ctx: &mut Ctx, path: &str) -> Result<RemoveDetectedO
     }
 }
 
-fn move_entry_to_trash(ctx: &Ctx, target_path: &Path) -> Result<PathBuf> {
+pub(crate) fn move_entry_to_trash(ctx: &Ctx, target_path: &Path) -> Result<PathBuf> {
     let raw_name = target_path
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())

@@ -235,11 +235,66 @@ fn project_needs_an_explicit_target_and_verify_reports_visibility() -> Result<()
     assert_eq!(reports.len(), 1);
     assert_eq!(reports[0].visibility, heron_projection::Visibility::Visible);
 
-    project::unproject(&mut ctx, "wechat-mp", "codex:global")?;
+    project::unproject(&mut ctx, "wechat-mp", "codex:global", false)?;
     assert!(!projected.exists());
     assert!(
         ctx.skill_path("wechat-mp").join("SKILL.md").is_file(),
         "store copy survives unproject"
+    );
+    Ok(())
+}
+
+#[test]
+fn drifted_copy_unprojects_to_trash_only_when_forced() -> Result<()> {
+    // Regression: a copy-mode projection the user edited is refused by both `project` (would
+    // overwrite) and `unproject` (would delete), leaving shell `rm -rf` — silent data loss — as
+    // the only escape. `--force` unprojects by moving the drifted directory into the trash.
+    let env = Env::new();
+    env.write_skill(".agents/skills/wechat-mp", "wechat-mp");
+    let mut ctx = env.ctx("cli");
+    env.scan(&mut ctx);
+    let row = find_row(&ctx, "wechat-mp");
+    let plan = adopt::plan(&ctx, &row)?;
+    adopt::execute(&mut ctx, &plan, AdoptPlacement::KeepOriginal)?;
+
+    let req = ProjectRequest {
+        slug: "wechat-mp".into(),
+        target_id: "codex:global".into(),
+        mode: Some(heron_core::ProjectionMode::Copy),
+        link_name: None,
+    };
+    let (plan, request) = project::plan(&ctx, &req)?;
+    project::apply(&mut ctx, &req, &plan, &request)?;
+
+    let projected = env.home.join(".codex").join("skills").join("wechat-mp");
+    let skill_md = projected.join("SKILL.md");
+    fs::write(
+        &skill_md,
+        format!("{}\nmy local edit\n", fs::read_to_string(&skill_md)?),
+    )
+    .unwrap();
+
+    let err = project::unproject(&mut ctx, "wechat-mp", "codex:global", false).unwrap_err();
+    assert_eq!(err.code(), heron_core::ErrorCode::Drifted.as_str());
+
+    project::unproject(&mut ctx, "wechat-mp", "codex:global", true)?;
+    assert!(!projected.exists(), "drifted copy removed from the target");
+    assert_eq!(
+        projection::list_for_skill(ctx.db.conn(), "wechat-mp")?.len(),
+        0
+    );
+    let trashed = fs::read_dir(ctx.dirs.trash())
+        .unwrap()
+        .flatten()
+        .map(|e| e.path().join("SKILL.md"))
+        .filter(|p| p.is_file())
+        .collect::<Vec<_>>();
+    let recovered = trashed
+        .iter()
+        .any(|p| fs::read_to_string(p).unwrap().contains("my local edit"));
+    assert!(
+        recovered,
+        "forced unproject moved the drifted copy into the trash with the user's edit intact"
     );
     Ok(())
 }

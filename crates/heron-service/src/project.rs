@@ -135,7 +135,9 @@ pub fn apply_with_options(
                     let _ = std::fs::create_dir_all(parent);
                 }
                 if std::fs::write(&out_path, adapted.content.as_bytes()).is_ok() {
-                    let h = blake3::hash(adapted.content.as_bytes()).to_hex().to_string();
+                    let h = blake3::hash(adapted.content.as_bytes())
+                        .to_hex()
+                        .to_string();
                     adapted_hash = Some(format!("blake3:{h}"));
                 }
             }
@@ -244,11 +246,11 @@ pub fn apply_with_options(
     })
 }
 
-pub fn unproject(ctx: &mut Ctx, slug: &str, target_id: &str) -> Result<()> {
+pub fn unproject(ctx: &mut Ctx, slug: &str, target_id: &str, force: bool) -> Result<()> {
     let rows = projection::list_for_skill(ctx.db.conn(), slug)?;
     let mut removed = 0;
     for row in rows.into_iter().filter(|p| p.target_id == target_id) {
-        remove_link(ctx, &row)?;
+        remove_link(ctx, &row, force)?;
         removed += 1;
     }
     if removed == 0 {
@@ -267,7 +269,7 @@ pub fn unproject_all(ctx: &mut Ctx, slug: &str) -> Result<Vec<String>> {
     let rows = projection::list_for_skill(ctx.db.conn(), slug)?;
     let mut removed = Vec::with_capacity(rows.len());
     for row in &rows {
-        remove_link(ctx, row)?;
+        remove_link(ctx, row, false)?;
         removed.push(row.path.clone());
     }
     Ok(removed)
@@ -283,16 +285,26 @@ pub fn unproject_target(ctx: &mut Ctx, target_id: &str) -> Result<Vec<String>> {
         .collect::<Vec<ProjectionRow>>();
     let mut removed = Vec::with_capacity(rows.len());
     for row in &rows {
-        remove_link(ctx, row)?;
+        remove_link(ctx, row, false)?;
         removed.push(row.path.clone());
     }
     Ok(removed)
 }
 
-fn remove_link(ctx: &mut Ctx, row: &ProjectionRow) -> Result<()> {
+fn remove_link(ctx: &mut Ctx, row: &ProjectionRow, force: bool) -> Result<()> {
     let mode = mode_of(&row.mode);
     let hash = row.content_hash.as_deref().map(heron_core::Hash::from_hex);
-    heron_projection::apply::remove_projection(&PathBuf::from(&row.path), mode, hash.as_ref())?;
+    let path = PathBuf::from(&row.path);
+    if let Err(e) = heron_projection::apply::remove_projection(&path, mode, hash.as_ref()) {
+        // A drifted copy holds edits that exist nowhere else, so `remove_projection` refuses it by
+        // design. `--force` unblocks the same dead end `project` refuses to overwrite: the whole
+        // directory is moved into the trash instead of deleted, keeping the edits recoverable.
+        let drifted = e.code() == heron_core::ErrorCode::Drifted.as_str();
+        if !(force && drifted) {
+            return Err(e);
+        }
+        crate::detected_ops::move_entry_to_trash(ctx, &path)?;
+    }
     ctx.db.write(|tx| projection::delete(tx, row.id))?;
     Ok(())
 }

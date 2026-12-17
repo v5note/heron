@@ -83,6 +83,9 @@ pub enum Command {
         slug: String,
         #[arg(long)]
         on: Option<String>,
+        /// Remove a drifted copy by moving it to the trash instead of failing.
+        #[arg(long)]
+        force: bool,
     },
     /// Show where skills are projected and whether a client would load them.
     Verify { slug: Option<String> },
@@ -440,7 +443,7 @@ pub fn run() -> Result<ExitCode> {
             dry_run,
             ai_adapt,
         } => cmd_project(&mut ctx, &slug, on, mode, dry_run, ai_adapt, cli.json),
-        Command::Unproject { slug, on } => cmd_unproject(&mut ctx, &slug, on),
+        Command::Unproject { slug, on, force } => cmd_unproject(&mut ctx, &slug, on, force),
         Command::Verify { slug } => cmd_verify(&mut ctx, slug.as_deref(), cli.json),
         Command::Doctor {
             ai_audit,
@@ -818,10 +821,10 @@ fn cmd_project(
     Ok(ExitCode::SUCCESS)
 }
 
-fn cmd_unproject(ctx: &mut Ctx, slug: &str, on: Option<String>) -> Result<ExitCode> {
+fn cmd_unproject(ctx: &mut Ctx, slug: &str, on: Option<String>, force: bool) -> Result<ExitCode> {
     let slug = project::managed_slug(ctx, slug)?;
     let target = resolve_target(ctx, on)?;
-    project::unproject(ctx, &slug, &target)?;
+    project::unproject(ctx, &slug, &target, force)?;
     println!("removed projections of {slug} from {target} (store copy kept)");
     Ok(ExitCode::SUCCESS)
 }

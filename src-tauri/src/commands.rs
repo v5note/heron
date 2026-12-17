@@ -205,7 +205,7 @@ pub(crate) async fn unproject_skill(
     target_id: String,
 ) -> Result<(), Msg> {
     with_ctx_mut(app, move |ctx| {
-        heron_service::project::unproject(ctx, &slug, &target_id)
+        heron_service::project::unproject(ctx, &slug, &target_id, false)
     })
     .await
 }
