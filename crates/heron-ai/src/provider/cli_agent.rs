@@ -181,6 +181,9 @@ impl AiProvider for CliAgentProvider {
             req.system_prompt.trim(),
             req.user_prompt.trim()
         );
+        if std::env::var_os("HERON_DEBUG_PROMPT").is_some() {
+            eprintln!("--- HERON PROMPT BEGIN ---\n{combined_prompt}\n--- HERON PROMPT END ---");
+        }
         let (args, use_stdin) = self.build_args(&combined_prompt);
 
         // Run the CLI inside an isolated empty temporary directory so it cannot inspect

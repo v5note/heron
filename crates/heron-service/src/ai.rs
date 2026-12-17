@@ -2461,7 +2461,30 @@ fn build_hub_catalog(ctx: &Ctx) -> Result<Vec<SkillCatalogEntry>> {
 }
 
 fn load_discovered_snapshot(ctx: &Ctx, detected_path: &str) -> Result<DiscoveredSkillSnapshot> {
-    let row = detected::get(ctx.db.conn(), detected_path)?;
+    // The detected index keys rows by the SKILL.md entry path, but callers (CLI positional
+    // argument, GUI card) may hand us the skill directory. Resolve a directory to its indexed
+    // entry so the client_id and content come from the same row the scan wrote.
+    let resolved: String;
+    let row = match detected::get(ctx.db.conn(), detected_path)? {
+        Some(row) => {
+            resolved = detected_path.to_owned();
+            Some(row)
+        }
+        None => {
+            let trimmed = detected_path.trim_end_matches('/');
+            let entry = format!("{trimmed}/SKILL.md");
+            let found = detected::get(ctx.db.conn(), &entry)?;
+            if found.is_none() {
+                return Err(ErrorCode::NotManaged
+                    .msg()
+                    .with("path", detected_path.to_owned())
+                    .into());
+            }
+            resolved = entry;
+            found
+        }
+    };
+    let detected_path = resolved.as_str();
     let preview = crate::detected_ops::preview_detected(detected_path)?;
     let slug = row
         .as_ref()
@@ -2477,10 +2500,10 @@ fn load_discovered_snapshot(ctx: &Ctx, detected_path: &str) -> Result<Discovered
         .and_then(|r| r.client_id.clone())
         .unwrap_or_else(|| "unknown".to_owned());
     Ok(DiscoveredSkillSnapshot {
-        detected_id: detected_path.to_owned(),
+        detected_id: resolved.clone(),
         slug,
         client_id,
-        path: detected_path.to_owned(),
+        path: resolved,
         content: preview.content,
     })
 }
