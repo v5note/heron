@@ -58,7 +58,9 @@ impl CliAgentProvider {
             let trimmed = model.trim();
             if !trimmed.is_empty() {
                 match self.config.provider {
-                    AiProviderKind::CliClaude | AiProviderKind::CliCodex | AiProviderKind::CliOpencode => {
+                    AiProviderKind::CliClaude
+                    | AiProviderKind::CliCodex
+                    | AiProviderKind::CliOpencode => {
                         args.push("--model".to_owned());
                         args.push(trimmed.to_owned());
                     }

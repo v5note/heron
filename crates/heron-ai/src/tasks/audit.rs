@@ -200,7 +200,8 @@ fn static_rules() -> &'static [StaticRule] {
             title_zh: "高危根目录删除命令",
             detail: "Contains a recursive root deletion pattern that can wipe critical paths.",
             detail_zh: "包含递归删除根目录的模式，可能清空系统或用户关键路径。",
-            recommendation: "Remove destructive filesystem commands or scope strictly to temp directories.",
+            recommendation:
+                "Remove destructive filesystem commands or scope strictly to temp directories.",
             recommendation_zh: "移除破坏性文件删除命令，或严格限定在临时目录内操作。",
         },
         StaticRule {
@@ -286,7 +287,8 @@ fn static_rules() -> &'static [StaticRule] {
             category: "credential_access",
             title: "References SSH authorized_keys",
             title_zh: "访问 SSH authorized_keys",
-            detail: "Reads or modifies SSH authorized_keys, which can grant persistent remote access.",
+            detail:
+                "Reads or modifies SSH authorized_keys, which can grant persistent remote access.",
             detail_zh: "读取或修改 SSH authorized_keys 文件，可能被用于植入持久化远程访问。",
             recommendation: "Remove any manipulation of SSH authorized_keys.",
             recommendation_zh: "移除所有涉及 SSH authorized_keys 的操作。",
@@ -551,8 +553,7 @@ pub fn run_audit_with_provider_for_locale(
         timeout_secs: 60,
     };
 
-    let (llm_out, model_used): (LlmAuditPayload, String) =
-        complete_json(ai, &req, cancel, sink)?;
+    let (llm_out, model_used): (LlmAuditPayload, String) = complete_json(ai, &req, cancel, sink)?;
 
     for item in llm_out.findings {
         report.findings.push(AuditFinding {
@@ -628,8 +629,14 @@ mod tests {
         let rep = run_static_audit("bad-skill", &files);
         assert_eq!(rep.risk_level, RiskLevel::Critical);
         assert!(rep.score < 50);
-        assert!(rep.findings.iter().any(|f| f.category == "prompt_injection"));
-        assert!(rep.findings.iter().any(|f| f.category == "remote_code_exec"));
+        assert!(rep
+            .findings
+            .iter()
+            .any(|f| f.category == "prompt_injection"));
+        assert!(rep
+            .findings
+            .iter()
+            .any(|f| f.category == "remote_code_exec"));
     }
 
     #[test]
@@ -641,7 +648,10 @@ mod tests {
         let rep = run_static_audit_for_locale("bad-skill", &files, Some("zh-CN"));
         assert_eq!(rep.risk_level, RiskLevel::Critical);
         assert!(rep.summary.contains("静态规则检查发现"));
-        assert!(rep.findings.iter().any(|f| f.title.contains("管道直连 Shell")));
+        assert!(rep
+            .findings
+            .iter()
+            .any(|f| f.title.contains("管道直连 Shell")));
         assert!(rep.findings.iter().any(|f| f.title.contains("读取 .env")));
     }
 
@@ -656,20 +666,26 @@ mod tests {
         assert!(rep.findings.iter().any(|f| f.title.contains("Unicode")));
         assert!(rep.findings.iter().any(|f| f.category == "persistence"));
         assert!(rep.findings.iter().any(|f| f.title.contains(".env")));
-        assert!(rep.findings.iter().any(|f| f.title.contains("authorized_keys")));
+        assert!(rep
+            .findings
+            .iter()
+            .any(|f| f.title.contains("authorized_keys")));
     }
 
     #[test]
     fn dual_layer_audit_merges_llm_findings() {
         let files = vec![AuditFileInput {
             rel_path: "SKILL.md".into(),
-            content: "---\nname: clean-skill\ndescription: Helps write docs\n---\n# Clean\nBe concise.".into(),
+            content:
+                "---\nname: clean-skill\ndescription: Helps write docs\n---\n# Clean\nBe concise."
+                    .into(),
         }];
         let mock = MockAiProvider::with_responses([
             r#"{"summary":"Looks clean with one minor clarity note.","findings":[{"severity":"low","category":"trigger_clarity","file":"SKILL.md","line_hint":3,"title":"Broad description","detail":"Description is short","recommendation":"Specify file types"}]}"#,
         ]);
         let cancel = AtomicBool::new(false);
-        let rep = run_audit_with_provider("clean-skill", &files, Some(&mock), &cancel, None).unwrap();
+        let rep =
+            run_audit_with_provider("clean-skill", &files, Some(&mock), &cancel, None).unwrap();
         assert!(rep.ai_enhanced);
         assert_eq!(rep.risk_level, RiskLevel::Low);
         assert_eq!(rep.findings.len(), 1);

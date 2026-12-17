@@ -441,7 +441,10 @@ pub fn run() -> Result<ExitCode> {
         } => cmd_project(&mut ctx, &slug, on, mode, dry_run, ai_adapt, cli.json),
         Command::Unproject { slug, on } => cmd_unproject(&mut ctx, &slug, on),
         Command::Verify { slug } => cmd_verify(&mut ctx, slug.as_deref(), cli.json),
-        Command::Doctor { ai_audit, ai_conflicts } => cmd_doctor(&mut ctx, ai_audit, ai_conflicts, cli.json),
+        Command::Doctor {
+            ai_audit,
+            ai_conflicts,
+        } => cmd_doctor(&mut ctx, ai_audit, ai_conflicts, cli.json),
         Command::Targets => cmd_targets(&ctx, cli.json),
         Command::Install {
             input,
@@ -477,7 +480,12 @@ pub fn run() -> Result<ExitCode> {
         }
         Command::Diff { slug, against } => cmd_diff(&ctx, &slug, against, cli.json),
         Command::Conflict { slug } => cmd_conflict(&ctx, &slug, cli.json),
-        Command::Resolve { slug, take, ai, dry_run } => cmd_resolve(&mut ctx, &slug, &take, ai, dry_run, cli.json),
+        Command::Resolve {
+            slug,
+            take,
+            ai,
+            dry_run,
+        } => cmd_resolve(&mut ctx, &slug, &take, ai, dry_run, cli.json),
         Command::Market { action } => cmd_market(action, cli.json),
         Command::Lock { action } => cmd_lock(&mut ctx, action, cli.json),
         Command::Projects {
@@ -883,13 +891,25 @@ fn cmd_doctor(ctx: &mut Ctx, ai_audit: bool, ai_conflicts: bool, json: bool) -> 
     if let Some(list) = audits {
         println!("\nAI security audits ({}):", list.len());
         for a in &list {
-            println!("  {:<28} {:<10} score={} ({} findings)", a.slug, format!("{:?}", a.risk_level).to_lowercase(), a.score, a.findings.len());
+            println!(
+                "  {:<28} {:<10} score={} ({} findings)",
+                a.slug,
+                format!("{:?}", a.risk_level).to_lowercase(),
+                a.score,
+                a.findings.len()
+            );
         }
     }
     if let Some(list) = conflicts {
         println!("\nAI cross-skill conflicts ({}):", list.len());
         for c in &list {
-            println!("  {} [{}] {}: {}", c.slugs.join(" <-> "), c.severity, c.title, c.detail);
+            println!(
+                "  {} [{}] {}: {}",
+                c.slugs.join(" <-> "),
+                c.severity,
+                c.title,
+                c.detail
+            );
         }
     }
     let code = if report.count(doctor::Severity::Error) > 0 {
@@ -1912,13 +1932,14 @@ fn cmd_ai(ctx: &mut Ctx, action: AiCmd, json: bool) -> Result<ExitCode> {
             } else {
                 println!(
                     "provider={} ok={} latency={}ms {}",
-                    health.provider_id,
-                    health.ok,
-                    health.latency_ms,
-                    health.detail
+                    health.provider_id, health.ok, health.latency_ms, health.detail
                 );
             }
-            Ok(if health.ok { ExitCode::SUCCESS } else { ExitCode::from(1) })
+            Ok(if health.ok {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::from(1)
+            })
         }
         AiCmd::Install {
             input,
@@ -1928,14 +1949,18 @@ fn cmd_ai(ctx: &mut Ctx, action: AiCmd, json: bool) -> Result<ExitCode> {
             yes,
             force_critical,
         } => {
-            let plan = heron_service::ai::install_plan(ctx, &input, as_slug.as_deref(), &cancel, None)?;
+            let plan =
+                heron_service::ai::install_plan(ctx, &input, as_slug.as_deref(), &cancel, None)?;
             if dry_run {
                 if json {
                     println!("{}", serde_json::to_string_pretty(&plan).unwrap());
                 } else {
                     println!("slug   : {}", plan.suggested_slug);
                     println!("format : {}", plan.origin_format);
-                    println!("risk   : {:?} (score {}/100)", plan.audit_preview.risk_level, plan.audit_preview.score);
+                    println!(
+                        "risk   : {:?} (score {}/100)",
+                        plan.audit_preview.risk_level, plan.audit_preview.score
+                    );
                     println!("files  : {} total", plan.files.len());
                 }
                 return Ok(ExitCode::SUCCESS);
@@ -1943,7 +1968,10 @@ fn cmd_ai(ctx: &mut Ctx, action: AiCmd, json: bool) -> Result<ExitCode> {
             if !yes && !json && std::io::IsTerminal::is_terminal(&std::io::stdin()) {
                 println!("slug   : {}", plan.suggested_slug);
                 println!("format : {}", plan.origin_format);
-                println!("risk   : {:?} (score {}/100)", plan.audit_preview.risk_level, plan.audit_preview.score);
+                println!(
+                    "risk   : {:?} (score {}/100)",
+                    plan.audit_preview.risk_level, plan.audit_preview.score
+                );
                 println!("files  : {} total", plan.files.len());
                 eprint!("Install {} into Heron store? [y/N] ", plan.suggested_slug);
                 let mut answer = String::new();
@@ -1954,11 +1982,15 @@ fn cmd_ai(ctx: &mut Ctx, action: AiCmd, json: bool) -> Result<ExitCode> {
                     return Ok(ExitCode::SUCCESS);
                 }
             }
-            let out = heron_service::ai::install_apply_with_targets(ctx, &plan, force_critical, &on)?;
+            let out =
+                heron_service::ai::install_apply_with_targets(ctx, &plan, force_critical, &on)?;
             if json {
                 println!("{}", serde_json::to_string_pretty(&out).unwrap());
             } else {
-                println!("installed {} at {} ({} files, {} tokens)", out.slug, out.path, out.files_written, out.body_tokens);
+                println!(
+                    "installed {} at {} ({} files, {} tokens)",
+                    out.slug, out.path, out.files_written, out.body_tokens
+                );
                 if !out.projected_targets.is_empty() {
                     println!("projected to: {}", out.projected_targets.join(", "));
                 }
@@ -1995,7 +2027,10 @@ fn cmd_ai(ctx: &mut Ctx, action: AiCmd, json: bool) -> Result<ExitCode> {
                 } else {
                     println!("slug   : {}", plan.suggested_slug);
                     println!("title  : {}", plan.display_name);
-                    println!("risk   : {:?} (score {}/100)", plan.audit_preview.risk_level, plan.audit_preview.score);
+                    println!(
+                        "risk   : {:?} (score {}/100)",
+                        plan.audit_preview.risk_level, plan.audit_preview.score
+                    );
                 }
                 return Ok(ExitCode::SUCCESS);
             }
@@ -2019,15 +2054,31 @@ fn cmd_ai(ctx: &mut Ctx, action: AiCmd, json: bool) -> Result<ExitCode> {
                     println!("{}", serde_json::to_string_pretty(&reports).unwrap());
                 } else {
                     for r in &reports {
-                        println!("{:<28} {:<10} score={} findings={}", r.slug, format!("{:?}", r.risk_level).to_lowercase(), r.score, r.findings.len());
+                        println!(
+                            "{:<28} {:<10} score={} findings={}",
+                            r.slug,
+                            format!("{:?}", r.risk_level).to_lowercase(),
+                            r.score,
+                            r.findings.len()
+                        );
                     }
                 }
             } else if let Some(slug) = slug {
-                let report = heron_service::ai::audit_skill(ctx, &slug, !static_only, refresh, &cancel, None)?;
+                let report = heron_service::ai::audit_skill(
+                    ctx,
+                    &slug,
+                    !static_only,
+                    refresh,
+                    &cancel,
+                    None,
+                )?;
                 if json {
                     println!("{}", serde_json::to_string_pretty(&report).unwrap());
                 } else {
-                    println!("{}: {:?} (score {}/100, rules {})", report.slug, report.risk_level, report.score, report.rules_version);
+                    println!(
+                        "{}: {:?} (score {}/100, rules {})",
+                        report.slug, report.risk_level, report.score, report.rules_version
+                    );
                     println!("  {}", report.summary);
                     for f in &report.findings {
                         println!("  - [{:?}] {}: {}", f.severity, f.title, f.detail);
@@ -2043,12 +2094,26 @@ fn cmd_ai(ctx: &mut Ctx, action: AiCmd, json: bool) -> Result<ExitCode> {
             dry_run,
         } => {
             let opt_mode = heron_ai::OptimizeMode::parse(&mode);
-            let plan = heron_service::ai::optimize_plan(ctx, &slug, opt_mode, target_tokens, &cancel, None)?;
+            let plan = heron_service::ai::optimize_plan(
+                ctx,
+                &slug,
+                opt_mode,
+                target_tokens,
+                &cancel,
+                None,
+            )?;
             if dry_run {
                 if json {
                     println!("{}", serde_json::to_string_pretty(&plan).unwrap());
                 } else {
-                    println!("{} [{}]: {} -> {} tokens ({} extracted references)", plan.slug, opt_mode.as_str(), plan.before_tokens, plan.after_tokens, plan.extracted_references.len());
+                    println!(
+                        "{} [{}]: {} -> {} tokens ({} extracted references)",
+                        plan.slug,
+                        opt_mode.as_str(),
+                        plan.before_tokens,
+                        plan.after_tokens,
+                        plan.extracted_references.len()
+                    );
                     for ch in &plan.changes {
                         println!("  - {ch}");
                     }
@@ -2059,7 +2124,10 @@ fn cmd_ai(ctx: &mut Ctx, action: AiCmd, json: bool) -> Result<ExitCode> {
             if json {
                 println!("{}", serde_json::to_string_pretty(&out).unwrap());
             } else {
-                println!("optimized {}: {} -> {} tokens (backup: {})", out.slug, out.before_tokens, out.after_tokens, out.backup_path);
+                println!(
+                    "optimized {}: {} -> {} tokens (backup: {})",
+                    out.slug, out.before_tokens, out.after_tokens, out.backup_path
+                );
             }
             Ok(ExitCode::SUCCESS)
         }
@@ -2071,7 +2139,12 @@ fn cmd_ai(ctx: &mut Ctx, action: AiCmd, json: bool) -> Result<ExitCode> {
                 println!("no semantic matches");
             } else {
                 for h in &hits {
-                    println!("{:<28} {:>3}%  {}", h.slug, (h.score * 100.0).round() as u32, h.reason);
+                    println!(
+                        "{:<28} {:>3}%  {}",
+                        h.slug,
+                        (h.score * 100.0).round() as u32,
+                        h.reason
+                    );
                 }
             }
             Ok(ExitCode::SUCCESS)
@@ -2092,11 +2165,26 @@ fn cmd_ai(ctx: &mut Ctx, action: AiCmd, json: bool) -> Result<ExitCode> {
                     .filter(|r| r.source == "library")
                     .map(|r| r.slug.clone())
                     .collect();
-                let applied = heron_service::ai::recommend_apply(ctx, &path_str, &library_slugs, export_lock)?;
+                let applied = heron_service::ai::recommend_apply(
+                    ctx,
+                    &path_str,
+                    &library_slugs,
+                    export_lock,
+                )?;
                 if json {
-                    println!("{}", serde_json::to_string_pretty(&serde_json::json!({ "report": report, "applied": applied })).unwrap());
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(
+                            &serde_json::json!({ "report": report, "applied": applied })
+                        )
+                        .unwrap()
+                    );
                 } else {
-                    println!("stack: {} (added ~{} tokens)", report.detected_stack.join(", "), report.total_added_tokens);
+                    println!(
+                        "stack: {} (added ~{} tokens)",
+                        report.detected_stack.join(", "),
+                        report.total_added_tokens
+                    );
                     println!("projected: {} item(s)", applied.projected.len());
                     if let Some(lock) = applied.lockfile_path {
                         println!("lockfile: {lock}");
@@ -2105,7 +2193,11 @@ fn cmd_ai(ctx: &mut Ctx, action: AiCmd, json: bool) -> Result<ExitCode> {
             } else if json {
                 println!("{}", serde_json::to_string_pretty(&report).unwrap());
             } else {
-                println!("stack: {} (added ~{} tokens)", report.detected_stack.join(", "), report.total_added_tokens);
+                println!(
+                    "stack: {} (added ~{} tokens)",
+                    report.detected_stack.join(", "),
+                    report.total_added_tokens
+                );
                 for item in &report.recommendations {
                     println!("  [{}] {:<26} {}", item.source, item.slug, item.reason);
                 }
@@ -2113,14 +2205,22 @@ fn cmd_ai(ctx: &mut Ctx, action: AiCmd, json: bool) -> Result<ExitCode> {
             Ok(ExitCode::SUCCESS)
         }
         AiCmd::Index { slugs } => {
-            let filter = if slugs.is_empty() { None } else { Some(slugs.as_slice()) };
+            let filter = if slugs.is_empty() {
+                None
+            } else {
+                Some(slugs.as_slice())
+            };
             let metas = heron_service::ai::enrich_library_meta(ctx, filter, &cancel, None)?;
             if json {
                 println!("{}", serde_json::to_string_pretty(&metas).unwrap());
             } else {
                 println!("enriched/indexed {} skill(s)", metas.len());
                 for m in &metas {
-                    let summary = if !m.summary_zh.is_empty() { &m.summary_zh } else { &m.summary_en };
+                    let summary = if !m.summary_zh.is_empty() {
+                        &m.summary_zh
+                    } else {
+                        &m.summary_en
+                    };
                     println!("  {:<28} {}", m.slug, summary);
                 }
             }
@@ -2139,11 +2239,20 @@ fn cmd_ai(ctx: &mut Ctx, action: AiCmd, json: bool) -> Result<ExitCode> {
                             action: i.action.clone(),
                         })
                         .collect();
-                    let out = heron_service::ai::discover_apply_plan(ctx, &exec_items, &cancel, None)?;
+                    let out =
+                        heron_service::ai::discover_apply_plan(ctx, &exec_items, &cancel, None)?;
                     if json {
                         println!("{}", serde_json::to_string_pretty(&out).unwrap());
                     } else {
-                        println!("merged={} replaced={} liveBind={} removed={} held={} errors={}", out.merged.len(), out.replaced.len(), out.live_bound.len(), out.removed.len(), out.held.len(), out.errors.len());
+                        println!(
+                            "merged={} replaced={} liveBind={} removed={} held={} errors={}",
+                            out.merged.len(),
+                            out.replaced.len(),
+                            out.live_bound.len(),
+                            out.removed.len(),
+                            out.held.len(),
+                            out.errors.len()
+                        );
                     }
                 } else if json {
                     println!("{}", serde_json::to_string_pretty(&plan).unwrap());
@@ -2160,23 +2269,38 @@ fn cmd_ai(ctx: &mut Ctx, action: AiCmd, json: bool) -> Result<ExitCode> {
                 dry_run,
                 apply,
             } => {
-                let paths: Vec<String> = detected::list(ctx.db.conn(), Some("candidate"))?
+                let paths: Vec<String> = detected::list_by_state(ctx.db.conn(), "candidate")?
                     .into_iter()
                     .filter(|r| r.observed_slug.as_deref() == Some(slug.as_str()))
                     .map(|r| r.path)
                     .collect();
-                let plan = heron_service::ai::discover_merge_plan(ctx, &slug, &paths, &cancel, None)?;
+                let plan =
+                    heron_service::ai::discover_merge_plan(ctx, &slug, &paths, &cancel, None)?;
                 if apply && !dry_run {
-                    let out = heron_service::ai::adopt_merged(ctx, &plan.slug, &plan.merged_content, &paths, &[])?;
+                    let out = heron_service::ai::adopt_merged(
+                        ctx,
+                        &plan.slug,
+                        &plan.merged_content,
+                        &paths,
+                        &[],
+                    )?;
                     if json {
                         println!("{}", serde_json::to_string_pretty(&out).unwrap());
                     } else {
-                        println!("merged {} -> {} (replaced {} source(s))", out.slug, out.path, out.sources_replaced);
+                        println!(
+                            "merged {} -> {} (replaced {} source(s))",
+                            out.slug, out.path, out.sources_replaced
+                        );
                     }
                 } else if json {
                     println!("{}", serde_json::to_string_pretty(&plan).unwrap());
                 } else {
-                    println!("merge preview for {} ({} variants): {}", plan.slug, plan.variant_ids.len(), plan.summary);
+                    println!(
+                        "merge preview for {} ({} variants): {}",
+                        plan.slug,
+                        plan.variant_ids.len(),
+                        plan.summary
+                    );
                     for h in &plan.highlights {
                         println!("  - {h}");
                     }
@@ -2199,16 +2323,21 @@ fn cmd_ai(ctx: &mut Ctx, action: AiCmd, json: bool) -> Result<ExitCode> {
                 let targets: Vec<String> = if let Some(p) = path {
                     vec![p]
                 } else {
-                    detected::list(ctx.db.conn(), Some("candidate"))?
+                    detected::list_by_state(ctx.db.conn(), "candidate")?
                         .into_iter()
-                        .filter(|r| agent.as_deref().is_none_or(|a| r.client_id.as_deref() == Some(a)))
+                        .filter(|r| {
+                            agent
+                                .as_deref()
+                                .map_or(true, |a| r.client_id.as_deref() == Some(a))
+                        })
                         .map(|r| r.path)
                         .collect()
                 };
                 let results = if targets.len() <= 1 {
                     let mut out = Vec::new();
                     for p in targets {
-                        if let Ok(s) = heron_service::ai::discover_summarize(ctx, &p, &cancel, None) {
+                        if let Ok(s) = heron_service::ai::discover_summarize(ctx, &p, &cancel, None)
+                        {
                             out.push(s);
                         }
                     }
@@ -2233,7 +2362,7 @@ fn cmd_ai(ctx: &mut Ctx, action: AiCmd, json: bool) -> Result<ExitCode> {
                 let targets: Vec<String> = if let Some(p) = path {
                     vec![p]
                 } else if all {
-                    detected::list(ctx.db.conn(), Some("candidate"))
+                    detected::list_by_state(ctx.db.conn(), "candidate")
                         .unwrap_or_default()
                         .into_iter()
                         .map(|r| r.path)
@@ -2251,7 +2380,12 @@ fn cmd_ai(ctx: &mut Ctx, action: AiCmd, json: bool) -> Result<ExitCode> {
                     println!("{}", serde_json::to_string_pretty(&results).unwrap());
                 } else {
                     for a in &results {
-                        println!("{}: compatible={} ({} issues)", a.slug, a.compatible, a.issues.len());
+                        println!(
+                            "{}: compatible={} ({} issues)",
+                            a.slug,
+                            a.compatible,
+                            a.issues.len()
+                        );
                         if fix_preview {
                             if let Some(patch) = &a.staged_patch {
                                 println!("  staged patch ({}): {}", patch.rel_path, patch.note);

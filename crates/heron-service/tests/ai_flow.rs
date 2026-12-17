@@ -46,7 +46,7 @@ fn universal_install_blocks_critical_unless_forced() {
 
     // Blocked by default
     let blocked = ai::install_apply(&mut ctx, &plan, false).unwrap_err();
-    assert_eq!(blocked.as_msg().code, ErrorCode::AiSafetyBlocked);
+    assert_eq!(blocked.as_msg().code, ErrorCode::AiSafetyBlocked.as_str());
     assert!(!ctx.skill_path("risky-installer").exists());
 
     // Explicit override succeeds
@@ -70,7 +70,7 @@ fn optimize_apply_tags_backup_and_rejects_dirty_worktree() {
     ai::install_apply(&mut ctx, &plan, false).unwrap();
 
     let opt_mock = MockAiProvider::with_responses([
-        r#"{"optimized_skill_md":"---\nname: clean-skill\ndescription: Clean\n---\n# Clean\nConcise rule.","extracted_references":[{"rel_path":"references/details.md","content":"# Details\nExtra notes.","rationale":"Extracted"}],"changes":["Trimmed prose"]}"#,
+        r##"{"optimized_skill_md":"---\nname: clean-skill\ndescription: Clean\n---\n# Clean\nConcise rule.","extracted_references":[{"rel_path":"references/details.md","content":"# Details\nExtra notes.","rationale":"Extracted"}],"changes":["Trimmed prose"]}"##,
     ]);
     let opt_plan = ai::optimize_plan_with_provider(
         &ctx,
@@ -89,7 +89,7 @@ fn optimize_apply_tags_backup_and_rejects_dirty_worktree() {
     std::fs::write(&skill_md, format!("{before}\n# Uncommitted local edit")).unwrap();
 
     let err = ai::optimize_apply(&mut ctx, &opt_plan).unwrap_err();
-    assert_eq!(err.as_msg().code, ErrorCode::DirtyWorktree);
+    assert_eq!(err.as_msg().code, ErrorCode::DirtyWorktree.as_str());
 
     // Restore clean worktree and apply -> must succeed, write backup, extracted ref, and git tag
     std::fs::write(&skill_md, &before).unwrap();
@@ -124,11 +124,17 @@ fn dual_layer_audit_caches_and_reuses_result() {
 
     // First AI-enhanced audit calls the mock provider
     let audit_mock = MockAiProvider::with_responses([
-        r#"{"summary":"Reviewed by AI, looks clean.","findings":[{"severity":"info","category":"quality","file":"SKILL.md","line":1,"detail":"Clear structure","recommendation":"None"}]}"#,
+        r#"{"summary":"Reviewed by AI, looks clean.","findings":[{"severity":"info","category":"quality","file":"SKILL.md","line_hint":1,"title":"Clear structure","detail":"Clear structure","recommendation":"None"}]}"#,
     ]);
-    let first =
-        ai::audit_skill_with_provider(&mut ctx, "audit-demo", Some(&audit_mock), true, &cancel, None)
-            .unwrap();
+    let first = ai::audit_skill_with_provider(
+        &mut ctx,
+        "audit-demo",
+        Some(&audit_mock),
+        true,
+        &cancel,
+        None,
+    )
+    .unwrap();
     assert!(first.ai_enhanced);
     assert_eq!(first.summary, "Reviewed by AI, looks clean.");
 
@@ -166,7 +172,11 @@ fn project_copy_mode_does_not_fail_when_ai_adapt_disabled_and_config_default_is_
         ai::install_plan_with_provider(&install_mock, "proj demo", None, &cancel, None).unwrap();
     ai::install_apply(&mut ctx, &plan, false).unwrap();
 
-    let first_target = target::list(ctx.db.conn()).unwrap().into_iter().next().unwrap();
+    let first_target = target::list(ctx.db.conn())
+        .unwrap()
+        .into_iter()
+        .next()
+        .unwrap();
     let req = project::ProjectRequest {
         slug: "proj-demo".into(),
         target_id: first_target.id.clone(),
@@ -176,5 +186,5 @@ fn project_copy_mode_does_not_fail_when_ai_adapt_disabled_and_config_default_is_
     let (p_plan, p_req) = project::plan(&ctx, &req).unwrap();
     let outcome = project::apply_with_options(&mut ctx, &req, &p_plan, &p_req, false).unwrap();
     assert_eq!(outcome.slug, "proj-demo");
-    assert!(Path::new(&outcome.dest).join("SKILL.md").is_file());
+    assert!(Path::new(&outcome.path).join("SKILL.md").is_file());
 }

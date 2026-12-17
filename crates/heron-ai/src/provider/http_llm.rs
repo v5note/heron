@@ -357,7 +357,10 @@ fn parse_openai_sse<R: std::io::Read>(
             continue;
         }
         if let Ok(v) = serde_json::from_str::<Value>(payload) {
-            if let Some(delta) = v.pointer("/choices/0/delta/content").and_then(|c| c.as_str()) {
+            if let Some(delta) = v
+                .pointer("/choices/0/delta/content")
+                .and_then(|c| c.as_str())
+            {
                 if !delta.is_empty() {
                     out.push_str(delta);
                     if let Some(s) = sink {
@@ -501,7 +504,10 @@ fn map_ureq_result(
         Ok(r) => Ok(r),
         Err(ureq::Error::Status(status, resp)) => {
             let body = resp.into_string().unwrap_or_default();
-            let detail = format!("HTTP {status}: {}", body.chars().take(300).collect::<String>());
+            let detail = format!(
+                "HTTP {status}: {}",
+                body.chars().take(300).collect::<String>()
+            );
             let code = match status {
                 401 | 403 => ErrorCode::AiAuthFailed,
                 429 => ErrorCode::AiRateLimited,
@@ -597,6 +603,6 @@ mod tests {
 
         let cancelled = AtomicBool::new(true);
         let err = parse_ollama_ndjson(ndjson.as_bytes(), &cancelled, None).unwrap_err();
-        assert_eq!(err.as_msg().code, ErrorCode::Cancelled);
+        assert_eq!(err.as_msg().code, ErrorCode::Cancelled.as_str());
     }
 }

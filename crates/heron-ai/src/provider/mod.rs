@@ -8,7 +8,7 @@ use std::sync::atomic::AtomicBool;
 
 use heron_core::{ErrorCode, Result};
 
-use crate::config::{AiConfig, AiProviderKind, CliProviderStatus, ModelTier, ProviderHealth};
+pub use crate::config::{AiConfig, AiProviderKind, CliProviderStatus, ModelTier, ProviderHealth};
 
 pub use cli_agent::{detect_cli_providers, CliAgentProvider};
 pub use http_llm::HttpLlmProvider;

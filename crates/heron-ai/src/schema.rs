@@ -167,8 +167,7 @@ mod tests {
             timeout_secs: 30,
         };
         let cancel = AtomicBool::new(false);
-        let (parsed, _model): (Sample, String) =
-            complete_json(&mock, &req, &cancel, None).unwrap();
+        let (parsed, _model): (Sample, String) = complete_json(&mock, &req, &cancel, None).unwrap();
         assert_eq!(parsed.slug, "repaired-skill");
         assert_eq!(parsed.count, 7);
     }
@@ -189,7 +188,7 @@ mod tests {
         };
         let cancel = AtomicBool::new(false);
         let err = complete_json::<Sample>(&mock, &req, &cancel, None).unwrap_err();
-        assert_eq!(err.as_msg().code, ErrorCode::AiSchemaInvalid);
+        assert_eq!(err.as_msg().code, ErrorCode::AiSchemaInvalid.as_str());
     }
 
     #[test]
@@ -208,6 +207,6 @@ mod tests {
         };
         let cancel = AtomicBool::new(true);
         let err = complete_json::<Sample>(&mock, &req, &cancel, None).unwrap_err();
-        assert_eq!(err.as_msg().code, ErrorCode::Cancelled);
+        assert_eq!(err.as_msg().code, ErrorCode::Cancelled.as_str());
     }
 }

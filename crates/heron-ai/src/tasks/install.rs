@@ -146,7 +146,10 @@ pub fn plan_create_skill_from_project(
     sink: Option<&dyn ProgressSink>,
 ) -> Result<AiInstallPlan> {
     if let Some(s) = sink {
-        s.on_stage("collecting_project", Some(&project_dir.display().to_string()));
+        s.on_stage(
+            "collecting_project",
+            Some(&project_dir.display().to_string()),
+        );
     }
     let project_ctx = crate::fetch::collect_project_context(project_dir)?;
     let extra = extra_requirement
@@ -345,14 +348,9 @@ mod tests {
             r#"{"suggested_slug":"Rust Async Guard","display_name":"Rust Async Guard","description":"Guards against blocking calls in async Rust","summary":"Created from prompt","warnings":[],"files":[{"rel_path":"SKILL.md","content":"---\nname: rust-async-guard\ndescription: Guards async Rust\n---\n# Rules\nNever block tokio threads.","rationale":"Main skill"}]}"#,
         ]);
         let cancel = AtomicBool::new(false);
-        let plan = plan_universal_install(
-            &mock,
-            "Write a Rust async guard skill",
-            None,
-            &cancel,
-            None,
-        )
-        .unwrap();
+        let plan =
+            plan_universal_install(&mock, "Write a Rust async guard skill", None, &cancel, None)
+                .unwrap();
         assert_eq!(plan.suggested_slug, "rust-async-guard");
         assert!(plan.converted_by_ai);
         assert_eq!(plan.files.len(), 1);
@@ -366,6 +364,6 @@ mod tests {
         ]);
         let cancel = AtomicBool::new(false);
         let err = plan_universal_install(&mock, "test", None, &cancel, None).unwrap_err();
-        assert_eq!(err.code, ErrorCode::SafetyRefused);
+        assert_eq!(err.code(), ErrorCode::SafetyRefused.as_str());
     }
 }

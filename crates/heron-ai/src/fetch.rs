@@ -263,7 +263,7 @@ fn collect_web_page(url: &str) -> Result<CollectedSource> {
             .header("content-type")
             .is_some_and(|ct| ct.to_ascii_lowercase().contains("zip"));
     let limit = if is_zip {
-        (MAX_ZIP_BYTES + 1) as u64
+        MAX_ZIP_BYTES + 1
     } else {
         (MAX_WEB_BYTES + 1) as u64
     };
@@ -513,7 +513,10 @@ pub fn collect_project_context(project_dir: &Path) -> Result<String> {
     if !project_dir.is_dir() {
         return Err(ErrorCode::AiSourceFetchFailed
             .msg()
-            .with("detail", format!("not a directory: {}", project_dir.display()))
+            .with(
+                "detail",
+                format!("not a directory: {}", project_dir.display()),
+            )
             .into());
     }
     let candidates = [
@@ -803,7 +806,11 @@ mod tests {
     #[test]
     fn skips_env_files_in_local_dir() {
         let tmp = tempfile::tempdir().unwrap();
-        std::fs::write(tmp.path().join(".env"), "OPENAI_API_KEY=sk-1234567890abcdef").unwrap();
+        std::fs::write(
+            tmp.path().join(".env"),
+            "OPENAI_API_KEY=sk-1234567890abcdef",
+        )
+        .unwrap();
         std::fs::write(tmp.path().join(".cursorrules"), "Always use strict types.").unwrap();
         let col = collect_local_dir(tmp.path()).unwrap();
         assert_eq!(col.origin_format, "cursorrules");

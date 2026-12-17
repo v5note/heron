@@ -390,7 +390,9 @@ pub fn run_discover_static_prescan(item: &DiscoveredSkillSnapshot) -> Vec<Discov
         if let Some(end_idx) = rest.find("\n---") {
             let fm = &rest[..end_idx];
             let has_name = fm.lines().any(|l| l.trim_start().starts_with("name:"));
-            let has_desc = fm.lines().any(|l| l.trim_start().starts_with("description:"));
+            let has_desc = fm
+                .lines()
+                .any(|l| l.trim_start().starts_with("description:"));
             has_name && has_desc
         } else {
             false
@@ -402,8 +404,11 @@ pub fn run_discover_static_prescan(item: &DiscoveredSkillSnapshot) -> Vec<Discov
         issues.push(DiscoverCompatIssue {
             severity: "medium".to_owned(),
             kind: "missing_frontmatter".to_owned(),
-            detail: "Missing or incomplete YAML frontmatter (requires `name` and `description`).".to_owned(),
-            suggestion: "Add standard YAML frontmatter (`name` and `description`) at the top of SKILL.md.".to_owned(),
+            detail: "Missing or incomplete YAML frontmatter (requires `name` and `description`)."
+                .to_owned(),
+            suggestion:
+                "Add standard YAML frontmatter (`name` and `description`) at the top of SKILL.md."
+                    .to_owned(),
         });
     }
 
@@ -663,8 +668,7 @@ pub fn plan_discover_action_plan(
         timeout_secs: 90,
     };
 
-    let (raw, model_used): (RawDiscoverPlan, String) =
-        complete_json(provider, &req, cancel, sink)?;
+    let (raw, model_used): (RawDiscoverPlan, String) = complete_json(provider, &req, cancel, sink)?;
     let client_lookup: std::collections::HashMap<&str, &str> = discovered
         .iter()
         .map(|d| (d.detected_id.as_str(), d.client_id.as_str()))

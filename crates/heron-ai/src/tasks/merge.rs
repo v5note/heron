@@ -42,6 +42,7 @@ fn default_confidence() -> f32 {
     0.8
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn plan_conflict_merge(
     provider: &dyn AiProvider,
     slug: &str,
@@ -75,8 +76,7 @@ pub fn plan_conflict_merge(
         timeout_secs: 120,
     };
 
-    let (raw, model_used): (RawMergeOutput, String) =
-        complete_json(provider, &req, cancel, sink)?;
+    let (raw, model_used): (RawMergeOutput, String) = complete_json(provider, &req, cancel, sink)?;
 
     Ok(AiMergeSuggestion {
         merged_content: raw.merged_content,

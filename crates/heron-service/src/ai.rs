@@ -8,19 +8,18 @@ use std::path::Path;
 use std::sync::atomic::AtomicBool;
 
 use heron_ai::{
-    build_provider, build_provider_for_probe, cache_rules_version_for_locale,
-    compute_content_hash, detect_cli_providers, plan_adapt_for_client, plan_conflict_merge,
-    plan_create_skill, plan_create_skill_from_project, plan_detect_conflicts,
-    plan_discover_action_plan, plan_discover_audit, plan_discover_dedup, plan_discover_merge,
-    plan_discover_summarize, plan_discover_summarize_batch, plan_enrich_skills,
-    plan_optimize_skill, plan_project_recommendations, plan_semantic_search,
-    plan_universal_install, resolve_api_key, run_audit_with_provider_for_locale, store_api_key,
-    validate_generated_rel_path, AiAdaptOutput, AiConfig, AiInstallPlan, AiMergeSuggestion,
-    AiOptimizePlan, AiProjectRecommendReport, AiProvider, AiProviderKind, AiSemanticHit,
-    AiSkillConflict, AuditFileInput, AuditReport, CliProviderStatus, DiscoverActionPlan,
-    DiscoverAiSummary, DiscoverCompatAudit, DiscoverDedupReport, DiscoverMergePlan,
-    DiscoveredSkillSnapshot, OptimizeMode, ProgressSink, ProviderHealth, RiskLevel,
-    SkillCatalogEntry, StagedPatch, AUDIT_RULES_VERSION,
+    build_provider, build_provider_for_probe, cache_rules_version_for_locale, compute_content_hash,
+    detect_cli_providers, plan_adapt_for_client, plan_conflict_merge, plan_create_skill,
+    plan_create_skill_from_project, plan_detect_conflicts, plan_discover_action_plan,
+    plan_discover_audit, plan_discover_dedup, plan_discover_merge, plan_discover_summarize,
+    plan_discover_summarize_batch, plan_enrich_skills, plan_optimize_skill,
+    plan_project_recommendations, plan_semantic_search, plan_universal_install, resolve_api_key,
+    run_audit_with_provider_for_locale, store_api_key, validate_generated_rel_path, AiAdaptOutput,
+    AiConfig, AiInstallPlan, AiMergeSuggestion, AiOptimizePlan, AiProjectRecommendReport,
+    AiProvider, AiProviderKind, AiSemanticHit, AiSkillConflict, AuditFileInput, AuditReport,
+    CliProviderStatus, DiscoverActionPlan, DiscoverAiSummary, DiscoverCompatAudit,
+    DiscoverDedupReport, DiscoverMergePlan, DiscoveredSkillSnapshot, OptimizeMode, ProgressSink,
+    ProviderHealth, RiskLevel, SkillCatalogEntry, StagedPatch, AUDIT_RULES_VERSION,
 };
 use heron_core::{ErrorCode, ProjectionMode, Slug, SlugPolicy};
 use heron_projection::estimate_body_tokens;
@@ -184,8 +183,7 @@ pub fn set_config(ctx: &mut Ctx, mut cfg: AiConfig, api_key: Option<&str>) -> Re
     )?;
     ctx.db
         .kv_set("ai.cli.model", cfg.cli_model.as_deref().unwrap_or(""))?;
-    let extra_json =
-        serde_json::to_string(&cfg.cli_extra_args).unwrap_or_else(|_| "[]".to_owned());
+    let extra_json = serde_json::to_string(&cfg.cli_extra_args).unwrap_or_else(|_| "[]".to_owned());
     ctx.db.kv_set("ai.cli.extra_args", &extra_json)?;
     ctx.db
         .kv_set("ai.http.base_url", cfg.http_base_url.trim())?;
@@ -334,7 +332,12 @@ pub fn install_apply_with_targets(
     // P0.1: Standard Git SKILL.md repo shortcut — delegate to native `crate::install::install`
     // so the skill keeps full upstream Git tracking (`heron upgrade` / `heron diff` / rollback).
     if !plan.converted_by_ai {
-        if let Some(url) = plan.origin_url.as_deref().map(str::trim).filter(|u| !u.is_empty()) {
+        if let Some(url) = plan
+            .origin_url
+            .as_deref()
+            .map(str::trim)
+            .filter(|u| !u.is_empty())
+        {
             let native_req = crate::install::InstallRequest {
                 input: url.to_owned(),
                 ref_override: None,
@@ -614,9 +617,7 @@ pub fn prepare_skill_audit(
 
     let mut cached_report = None;
     if !force_refresh {
-        if let Some(cached) =
-            ai_repo::get_audit_cache(ctx.db.conn(), &content_hash, &cache_ver)?
-        {
+        if let Some(cached) = ai_repo::get_audit_cache(ctx.db.conn(), &content_hash, &cache_ver)? {
             let cached_is_ai = cached.provider_model != "static";
             if !want_ai || cached_is_ai {
                 if let Ok(findings) =
@@ -652,13 +653,8 @@ pub fn prepare_skill_audit(
     })
 }
 
-pub fn save_skill_audit_cache(
-    ctx: &mut Ctx,
-    report: &AuditReport,
-    cache_ver: &str,
-) -> Result<()> {
-    let findings_json =
-        serde_json::to_string(&report.findings).unwrap_or_else(|_| "[]".to_owned());
+pub fn save_skill_audit_cache(ctx: &mut Ctx, report: &AuditReport, cache_ver: &str) -> Result<()> {
+    let findings_json = serde_json::to_string(&report.findings).unwrap_or_else(|_| "[]".to_owned());
     let model_label = report
         .model_used
         .clone()
@@ -913,8 +909,9 @@ pub fn merge_conflict_with_provider(
         });
     }
 
-    let suggestion =
-        plan_conflict_merge(provider, slug, rel_path, base, local, upstream, cancel, sink)?;
+    let suggestion = plan_conflict_merge(
+        provider, slug, rel_path, base, local, upstream, cancel, sink,
+    )?;
 
     let preserved_local_json =
         serde_json::to_string(&suggestion.preserved_local).unwrap_or_else(|_| "[]".to_owned());
@@ -1107,7 +1104,10 @@ pub fn optimize_apply(ctx: &mut Ctx, plan: &AiOptimizePlan) -> Result<AiOptimize
             ctx.actor,
             "ai_optimize",
             Some(&plan.slug),
-            Some(&format!("{} -> {} tokens", plan.before_tokens, after_tokens)),
+            Some(&format!(
+                "{} -> {} tokens",
+                plan.before_tokens, after_tokens
+            )),
             false,
         )?;
         Ok(())
@@ -1373,10 +1373,14 @@ pub fn extract_project_fingerprint(root: &Path) -> (Vec<String>, String) {
     if let Ok(raw) = std::fs::read_to_string(root.join("pyproject.toml")) {
         let mut deps = Vec::new();
         for line in raw.lines() {
-            let trimmed = line.trim().trim_matches(|c| c == '"' || c == '\'' || c == ',');
+            let trimmed = line
+                .trim()
+                .trim_matches(|c| c == '"' || c == '\'' || c == ',');
             if let Some(name) = trimmed.split(['>', '<', '=', '~', ' ', '[']).next() {
                 if !name.is_empty()
-                    && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+                    && name
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
                     && (line.contains(">=") || line.contains("==") || line.contains("~="))
                     && !deps.iter().any(|d: &String| d == name)
                 {
@@ -1537,7 +1541,14 @@ pub fn adapt_for_client(
 
     let cfg = get_config(ctx)?;
     let provider = build_provider(&cfg)?;
-    let out = plan_adapt_for_client(provider.as_ref(), slug, target_client, &content, cancel, sink)?;
+    let out = plan_adapt_for_client(
+        provider.as_ref(),
+        slug,
+        target_client,
+        &content,
+        cancel,
+        sink,
+    )?;
     if let Ok(payload) = serde_json::to_string(&out) {
         let _ = ctx.db.write(|tx| {
             ai_repo::upsert_discover_cache(
@@ -1571,12 +1582,9 @@ pub fn discover_summarize(
     let snap = load_discovered_snapshot(ctx, detected_path)?;
     let hash = blake3::hash(snap.content.as_bytes()).to_hex().to_string();
 
-    if let Some(cached) = ai_repo::get_discover_cache(
-        ctx.db.conn(),
-        &hash,
-        "summary",
-        DISCOVER_PROMPT_VERSION,
-    )? {
+    if let Some(cached) =
+        ai_repo::get_discover_cache(ctx.db.conn(), &hash, "summary", DISCOVER_PROMPT_VERSION)?
+    {
         if let Ok(parsed) = serde_json::from_str::<DiscoverAiSummary>(&cached.payload_json) {
             return Ok(parsed);
         }
@@ -1620,12 +1628,9 @@ pub fn discover_summarize_batch(
 
     for snap in &snaps {
         let hash = blake3::hash(snap.content.as_bytes()).to_hex().to_string();
-        if let Ok(Some(row)) = ai_repo::get_discover_cache(
-            ctx.db.conn(),
-            &hash,
-            "summary",
-            DISCOVER_PROMPT_VERSION,
-        ) {
+        if let Ok(Some(row)) =
+            ai_repo::get_discover_cache(ctx.db.conn(), &hash, "summary", DISCOVER_PROMPT_VERSION)
+        {
             if let Ok(parsed) = serde_json::from_str::<DiscoverAiSummary>(&row.payload_json) {
                 cached_map.insert(snap.detected_id.clone(), parsed);
                 continue;
@@ -1807,9 +1812,7 @@ pub fn adopt_merged(
     source_paths: &[String],
     staged_patches: &[StagedPatch],
 ) -> Result<AdoptMergedOutcome> {
-    let clean_slug = Slug::derive(slug, SlugPolicy::Lenient)?
-        .as_str()
-        .to_owned();
+    let clean_slug = Slug::derive(slug, SlugPolicy::Lenient)?.as_str().to_owned();
     let dest = ctx.skill_path(&clean_slug);
     std::fs::create_dir_all(&dest).map_err(|e| {
         ErrorCode::Permission
@@ -1947,41 +1950,41 @@ pub fn adopt_merged(
     for p in source_paths {
         let src_dir = source_dir_of(p);
         let row = detected::get(ctx.db.conn(), p).ok().flatten();
-        let is_legacy = row
-            .as_ref()
-            .is_some_and(|r| r.kind == "legacy-command");
+        let is_legacy = row.as_ref().is_some_and(|r| r.kind == "legacy-command");
 
-        if !is_legacy && src_dir.exists() && !heron_platform::paths::same_path_ci(&src_dir, &dest) {
-            if heron_platform::link::replace_dir_with_link(&dest, &src_dir, link_mode).is_ok() {
-                sources_replaced += 1;
-                if let Ok(Some(managed_target)) = target::find_for_path(ctx.db.conn(), &src_dir) {
-                    let link_name = format!(
-                        "{}@{}",
-                        managed_target.kind,
-                        heron_platform::paths::project_key(&src_dir)
-                    );
-                    let _ = ctx.db.write(|tx| {
-                        projection::insert(
-                            tx,
-                            &ProjectionRow {
-                                slug: clean_slug.clone(),
-                                target_id: managed_target.id.clone(),
-                                link_name,
-                                path: src_dir.to_string_lossy().to_string(),
-                                mode: match link_mode {
-                                    ProjectionMode::Junction => "junction",
-                                    _ => "symlink",
-                                }
-                                .to_owned(),
-                                version: None,
-                                content_hash: None,
-                                inode_kind: Some("symlink".to_owned()),
-                                ..Default::default()
-                            },
-                        )?;
-                        Ok(())
-                    });
-                }
+        if !is_legacy
+            && src_dir.exists()
+            && !heron_platform::paths::same_path_ci(&src_dir, &dest)
+            && heron_platform::link::replace_dir_with_link(&dest, &src_dir, link_mode).is_ok()
+        {
+            sources_replaced += 1;
+            if let Ok(Some(managed_target)) = target::find_for_path(ctx.db.conn(), &src_dir) {
+                let link_name = format!(
+                    "{}@{}",
+                    managed_target.kind,
+                    heron_platform::paths::project_key(&src_dir)
+                );
+                let _ = ctx.db.write(|tx| {
+                    projection::insert(
+                        tx,
+                        &ProjectionRow {
+                            slug: clean_slug.clone(),
+                            target_id: managed_target.id.clone(),
+                            link_name,
+                            path: src_dir.to_string_lossy().to_string(),
+                            mode: match link_mode {
+                                ProjectionMode::Junction => "junction",
+                                _ => "symlink",
+                            }
+                            .to_owned(),
+                            version: None,
+                            content_hash: None,
+                            inode_kind: Some("symlink".to_owned()),
+                            ..Default::default()
+                        },
+                    )?;
+                    Ok(())
+                });
             }
         }
         let _ = ctx.db.write(|tx| {
@@ -2066,11 +2069,13 @@ pub fn discover_apply_plan(
             replace_paths.extend(paths);
             continue;
         }
-        match discover_merge_plan(ctx, &slug, &paths, cancel, sink).and_then(|plan| {
-            adopt_merged(ctx, &plan.slug, &plan.merged_content, &paths, &[])
-        }) {
+        match discover_merge_plan(ctx, &slug, &paths, cancel, sink)
+            .and_then(|plan| adopt_merged(ctx, &plan.slug, &plan.merged_content, &paths, &[]))
+        {
             Ok(res) => out.merged.push(res.slug),
-            Err(e) => out.errors.push(format!("merge {slug}: {}", e.as_msg().code)),
+            Err(e) => out
+                .errors
+                .push(format!("merge {slug}: {}", e.as_msg().code)),
         }
     }
 
@@ -2112,7 +2117,9 @@ pub fn discover_apply_plan(
     for path in remove_paths {
         match crate::detected_ops::remove_detected_safe(ctx, &path) {
             Ok(_) => out.removed.push(path),
-            Err(e) => out.errors.push(format!("remove {path}: {}", e.as_msg().code)),
+            Err(e) => out
+                .errors
+                .push(format!("remove {path}: {}", e.as_msg().code)),
         }
     }
 
@@ -2263,15 +2270,13 @@ pub fn enrich_library_meta(
 
 /// Pass through any cached Discover AI summary/tags into `ai_skill_meta` when a discovered
 /// skill is adopted into the Hub, avoiding redundant LLM calls (design §3.7).
-pub(crate) fn pass_through_discover_summary(
-    ctx: &mut Ctx,
-    slug: &str,
-    skill_md_content: &str,
-) {
+pub(crate) fn pass_through_discover_summary(ctx: &mut Ctx, slug: &str, skill_md_content: &str) {
     if skill_md_content.trim().is_empty() {
         return;
     }
-    let content_hash = blake3::hash(skill_md_content.as_bytes()).to_hex().to_string();
+    let content_hash = blake3::hash(skill_md_content.as_bytes())
+        .to_hex()
+        .to_string();
     let Ok(Some(cached)) = ai_repo::get_discover_cache(
         ctx.db.conn(),
         &content_hash,
@@ -2343,15 +2348,25 @@ fn find_cached_discover_summary(
         }
     }
     for p in source_paths {
-        if let Ok(preview) = crate::detected_ops::preview_detected(p) {
-            let h = blake3::hash(preview.content.as_bytes()).to_hex().to_string();
-            if let Ok(Some(cached)) = ai_repo::get_discover_cache(
-                ctx.db.conn(),
-                &h,
-                "summary",
-                DISCOVER_PROMPT_VERSION,
-            ) {
-                if let Ok(parsed) = serde_json::from_str::<DiscoverAiSummary>(&cached.payload_json) {
+        // Source paths may point at the skill directory; resolve to its SKILL.md entry so the
+        // preview hash matches what discover_summarize stored (it hashes the SKILL.md content).
+        let entry = {
+            let path = Path::new(p);
+            if path.is_dir() {
+                path.join("SKILL.md")
+            } else {
+                path.to_path_buf()
+            }
+        };
+        if let Ok(preview) = crate::detected_ops::preview_detected(&entry.to_string_lossy()) {
+            let h = blake3::hash(preview.content.as_bytes())
+                .to_hex()
+                .to_string();
+            if let Ok(Some(cached)) =
+                ai_repo::get_discover_cache(ctx.db.conn(), &h, "summary", DISCOVER_PROMPT_VERSION)
+            {
+                if let Ok(parsed) = serde_json::from_str::<DiscoverAiSummary>(&cached.payload_json)
+                {
                     return Some(parsed);
                 }
             }
@@ -2369,7 +2384,9 @@ fn source_dir_of(detected_path: &str) -> std::path::PathBuf {
     if p.file_name()
         .is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case("SKILL.md"))
     {
-        p.parent().map(Path::to_path_buf).unwrap_or_else(|| p.to_path_buf())
+        p.parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| p.to_path_buf())
     } else {
         p.to_path_buf()
     }
@@ -2507,13 +2524,17 @@ mod tests {
         cfg.http_model_fast = "qwen2.5:7b".into();
         let saved = set_config(&mut ctx, cfg, None).unwrap();
         assert!(saved.enabled);
-        assert_eq!(get_config(&ctx).unwrap().provider, AiProviderKind::HttpOllama);
+        assert_eq!(
+            get_config(&ctx).unwrap().provider,
+            AiProviderKind::HttpOllama
+        );
 
         let mock = MockAiProvider::with_responses([
             r#"{"suggested_slug":"rust-doc-guard","display_name":"Rust Doc Guard","description":"Checks doc comments","summary":"Generated from prompt","warnings":[],"files":[{"rel_path":"SKILL.md","content":"---\nname: rust-doc-guard\ndescription: Checks doc comments\n---\n# Rust Doc Guard\nAlways document public APIs.","rationale":"Main skill"}]}"#,
         ]);
         let cancel = AtomicBool::new(false);
-        let plan = install_plan_with_provider(&mock, "Check rust docs", None, &cancel, None).unwrap();
+        let plan =
+            install_plan_with_provider(&mock, "Check rust docs", None, &cancel, None).unwrap();
         let applied = install_apply(&mut ctx, &plan, false).unwrap();
         assert_eq!(applied.slug, "rust-doc-guard");
         assert!(ctx.skill_path("rust-doc-guard").join("SKILL.md").is_file());
@@ -2546,10 +2567,19 @@ mod tests {
     fn merge_conflict_cache_preserves_metadata() {
         let tmp = tempfile::tempdir().unwrap();
         let mut ctx = test_ctx(tmp.path());
+        // ai_conflict_suggestion.slug references skill(slug): the conflict merge only ever runs
+        // for skills already managed in the store, so seed one first.
+        let install_mock = MockAiProvider::with_responses([
+            r#"{"suggested_slug":"demo","display_name":"Demo","description":"Demo skill","summary":"s","warnings":[],"files":[{"rel_path":"SKILL.md","content":"---\nname: demo\ndescription: Demo skill\n---\n# Demo\nBody"}]}"#,
+        ]);
+        let cancel = AtomicBool::new(false);
+        let install_plan =
+            install_plan_with_provider(&install_mock, "demo", None, &cancel, None).unwrap();
+        install_apply(&mut ctx, &install_plan, false).unwrap();
+
         let mock = MockAiProvider::with_responses([
             r#"{"merged_content":"line1\nlocal\nupstream","summary":"Merged cleanly","preserved_local":["kept local rule"],"adopted_upstream":["added upstream rule"],"confidence":0.92}"#,
         ]);
-        let cancel = AtomicBool::new(false);
         let first = merge_conflict_with_provider(
             &mut ctx,
             &mock,
@@ -2617,14 +2647,9 @@ mod tests {
         let rec_mock = MockAiProvider::with_responses([
             r#"{"recommendations":[{"slug":"rust-helper","title":"Rust Helper","source":"library","reason":"Matches Cargo.toml","matched_signals":["Rust","tokio"],"create_prompt":null}]}"#,
         ]);
-        let rep = recommend_project_with_provider(
-            &ctx,
-            &rec_mock,
-            proj.to_str().unwrap(),
-            &cancel,
-            None,
-        )
-        .unwrap();
+        let rep =
+            recommend_project_with_provider(&ctx, &rec_mock, proj.to_str().unwrap(), &cancel, None)
+                .unwrap();
         assert_eq!(rep.recommendations.len(), 1);
         assert!(rep.total_added_tokens > 0);
     }
@@ -2671,7 +2696,8 @@ mod tests {
         let patch = StagedPatch {
             rel_path: "SKILL.md".into(),
             original_content: orig_md.into(),
-            patched_content: "---\nname: my-skill\ndescription: patched\n---\n# Patched\nClean".into(),
+            patched_content: "---\nname: my-skill\ndescription: patched\n---\n# Patched\nClean"
+                .into(),
             note: "Fixed frontmatter".into(),
         };
         let out = adopt_merged(
@@ -2733,8 +2759,12 @@ mod tests {
         let conflict_mock = MockAiProvider::with_responses([
             r#"{"conflicts":[{"kind":"trigger_overlap","severity":"warn","slugs":["skill-a","skill-b"],"title":"Overlap","detail":"Same trigger","suggestion":"Merge them"}]}"#,
         ]);
-        let conflicts = doctor_conflicts_with_provider(&ctx, &conflict_mock, &cancel, None).unwrap();
+        let conflicts =
+            doctor_conflicts_with_provider(&ctx, &conflict_mock, &cancel, None).unwrap();
         assert_eq!(conflicts.len(), 1);
-        assert_eq!(conflicts[0].target_id.as_deref(), Some(first_target.as_str()));
+        assert_eq!(
+            conflicts[0].target_id.as_deref(),
+            Some(first_target.as_str())
+        );
     }
 }

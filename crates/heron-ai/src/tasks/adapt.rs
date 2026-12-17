@@ -68,8 +68,7 @@ pub fn plan_adapt_for_client(
         timeout_secs: 90,
     };
 
-    let (raw, model_used): (RawAdaptOutput, String) =
-        complete_json(provider, &req, cancel, sink)?;
+    let (raw, model_used): (RawAdaptOutput, String) = complete_json(provider, &req, cancel, sink)?;
     let candidate_rel = if raw.rel_path.trim().is_empty() {
         default_rel
     } else {

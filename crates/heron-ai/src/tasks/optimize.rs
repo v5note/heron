@@ -69,6 +69,7 @@ struct RawExtractedRef {
     rationale: String,
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn plan_optimize_skill(
     provider: &dyn AiProvider,
     slug: &str,

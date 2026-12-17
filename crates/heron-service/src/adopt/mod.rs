@@ -444,7 +444,7 @@ pub fn execute(ctx: &mut Ctx, plan: &AdoptPlan, placement: AdoptPlacement) -> Re
         })?;
         // Pass through any cached Discover AI summary/tags to ai_skill_meta (design §3.8.3).
         if let Ok(skill_md_content) = std::fs::read_to_string(dest.join("SKILL.md")) {
-            let _ = crate::ai::pass_through_discover_summary(ctx, &slug, &skill_md_content);
+            crate::ai::pass_through_discover_summary(ctx, &slug, &skill_md_content);
         }
     }
 

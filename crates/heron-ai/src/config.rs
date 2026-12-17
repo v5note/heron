@@ -297,7 +297,13 @@ fn windows_cred_path(account: &str) -> Option<std::path::PathBuf> {
         .map(std::path::PathBuf::from)?;
     let safe_acct: String = account
         .chars()
-        .map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' })
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
+                c
+            } else {
+                '_'
+            }
+        })
         .collect();
     Some(
         base.join("Heron")
