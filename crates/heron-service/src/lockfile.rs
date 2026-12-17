@@ -196,6 +196,25 @@ pub fn diff(ctx: &Ctx, lock: &LockFile) -> Result<Vec<Drift>> {
 
 /// Reproduce a lock: install whatever is missing, report what drifts.
 pub fn apply(ctx: &mut Ctx, lock: &LockFile) -> Result<ImportReport> {
+    apply_with_ai_fallback(ctx, lock, &ai_fallback_plan)
+}
+
+/// AI pipeline used by [`apply`] for lock entries whose source is a raw web/zip URL the git-only
+/// installer cannot handle: build a plan from the URL, then apply it like `ai install` does.
+fn ai_fallback_plan(ctx: &mut Ctx, source: &str) -> Result<()> {
+    let cancel = std::sync::atomic::AtomicBool::new(false);
+    crate::ai::install_plan(ctx, source, None, &cancel, None)
+        .and_then(|plan| crate::ai::install_apply_with_targets(ctx, &plan, false, &[]))
+        .map(|_| ())
+}
+
+/// Core of [`apply`] with the AI fallback injectable, so tests can drive it without a network or
+/// a real provider.
+pub fn apply_with_ai_fallback(
+    ctx: &mut Ctx,
+    lock: &LockFile,
+    ai_fallback: &dyn Fn(&mut Ctx, &str) -> Result<()>,
+) -> Result<ImportReport> {
     let mut report = ImportReport {
         installed: Vec::new(),
         up_to_date: Vec::new(),
@@ -244,10 +263,7 @@ pub fn apply(ctx: &mut Ctx, lock: &LockFile) -> Result<ImportReport> {
             Err(_) => {
                 // `install` only handles git sources. A lock entry may carry a raw web/zip URL
                 // captured by the AI install path; fall back to the AI pipeline before giving up.
-                let cancel = std::sync::atomic::AtomicBool::new(false);
-                match crate::ai::install_plan(ctx, &entry.source.clone(), None, &cancel, None)
-                    .and_then(|plan| crate::ai::install_apply_with_targets(ctx, &plan, false, &[]))
-                {
+                match ai_fallback(ctx, &entry.source.clone()) {
                     Ok(_) => report.installed.push(slug.clone()),
                     Err(_) => report.drift.push(Drift {
                         slug: slug.clone(),
@@ -268,6 +284,8 @@ pub fn content_hash(dir: &Path) -> Result<Hash> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use heron_platform::dirs::Dirs;
+    use heron_store::db::Db;
 
     #[test]
     fn lock_roundtrips_through_disk() {
@@ -315,5 +333,157 @@ mod tests {
         .unwrap();
         let err = read(&path).unwrap_err();
         assert_eq!(err.code(), "E_INTERNAL");
+    }
+
+    /// A lock entry carrying a raw web URL (as the AI install path records) is not installable by
+    /// the git-only pipeline; `apply` must fall back to the AI pipeline and land the skill.
+    /// The fallback is injected, so no network or provider is needed.
+    #[test]
+    fn apply_falls_back_to_ai_pipeline_for_web_sources() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dirs = Dirs::resolve_with_override("heron-lock-ai", Some(tmp.path())).unwrap();
+        dirs.ensure().unwrap();
+        let db = Db::open(&dirs.db_path()).unwrap();
+        let mut ctx = Ctx::new(dirs, db, "cli");
+        crate::clients::bootstrap(&mut ctx.db, tmp.path()).unwrap();
+
+        let source_url = "https://raw.githubusercontent.com/example/repo/main/SKILL.md".to_owned();
+        let install_via_ai = |ctx: &mut Ctx, source: &str| -> Result<()> {
+            assert_eq!(source, source_url);
+            // Mirror what install_plan + install_apply produce for a web-sourced plan: write the
+            // skill and record the remote origin so lock export stays reproducible.
+            let dest = ctx.skill_path("web-sourced");
+            std::fs::create_dir_all(&dest).unwrap();
+            std::fs::write(
+                dest.join("SKILL.md"),
+                "---\nname: web-sourced\ndescription: From lock apply\n---\n# Web Sourced\nBody",
+            )
+            .unwrap();
+            let mut meta = heron_vcs::SkillMeta::new("web-sourced", "local", "", "0.1.0");
+            meta.source = Some(heron_vcs::repo::MetaSource {
+                url: source.to_owned(),
+                ref_name: None,
+                subpath: None,
+            });
+            let vrepo = heron_vcs::SkillRepo::open(&dest);
+            vrepo.init(&meta).unwrap();
+            Ok(())
+        };
+
+        let mut skills = BTreeMap::new();
+        skills.insert(
+            "web-sourced".to_owned(),
+            LockSkill {
+                // Non-git URL: crate::install::install rejects it, triggering the AI fallback.
+                source: source_url.clone(),
+                ref_name: None,
+                subpath: None,
+                commit: None,
+                version: None,
+                content_hash: None,
+                projection: None,
+            },
+        );
+        let lock = LockFile {
+            lockfile_version: LOCK_VERSION,
+            generated_by: "heron-test".into(),
+            targets: vec![],
+            skills,
+        };
+
+        let report = apply_with_ai_fallback(&mut ctx, &lock, &install_via_ai).unwrap();
+        assert_eq!(report.installed, vec!["web-sourced"]);
+        assert!(report.drift.is_empty());
+        assert!(
+            ctx.content_path_of("web-sourced")
+                .join("SKILL.md")
+                .is_file(),
+            "AI fallback must install the skill content"
+        );
+
+        // The recorded metadata must carry the remote URL so a future lock export stays reproducible.
+        let meta = heron_vcs::SkillRepo::open(&ctx.content_path_of("web-sourced"))
+            .read_metadata()
+            .unwrap()
+            .unwrap();
+        assert_eq!(meta.source.unwrap().url, source_url);
+    }
+
+    /// A fallback failure must be reported as drift, never crash the whole apply.
+    #[test]
+    fn apply_reports_failed_fallback_as_drift() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dirs = Dirs::resolve_with_override("heron-lock-fail", Some(tmp.path())).unwrap();
+        dirs.ensure().unwrap();
+        let db = Db::open(&dirs.db_path()).unwrap();
+        let mut ctx = Ctx::new(dirs, db, "cli");
+        crate::clients::bootstrap(&mut ctx.db, tmp.path()).unwrap();
+
+        let mut skills = BTreeMap::new();
+        skills.insert(
+            "unrestorable".to_owned(),
+            LockSkill {
+                source: "https://gone.example/skill.md".into(),
+                ref_name: None,
+                subpath: None,
+                commit: None,
+                version: None,
+                content_hash: None,
+                projection: None,
+            },
+        );
+        let lock = LockFile {
+            lockfile_version: LOCK_VERSION,
+            generated_by: "heron-test".into(),
+            targets: vec![],
+            skills,
+        };
+
+        let fail = |_ctx: &mut Ctx, _source: &str| -> Result<()> {
+            Err(ErrorCode::AiSourceFetchFailed
+                .msg()
+                .with("detail", "gone")
+                .into())
+        };
+        let report = apply_with_ai_fallback(&mut ctx, &lock, &fail).unwrap();
+        assert!(report.installed.is_empty());
+        assert_eq!(report.drift.len(), 1);
+        assert_eq!(report.drift[0].slug, "unrestorable");
+    }
+
+    /// A missing local-only entry stays reported as drift: there is nothing to reinstall from.
+    #[test]
+    fn apply_reports_local_source_as_drift() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dirs = Dirs::resolve_with_override("heron-lock-drift", Some(tmp.path())).unwrap();
+        dirs.ensure().unwrap();
+        let db = Db::open(&dirs.db_path()).unwrap();
+        let mut ctx = Ctx::new(dirs, db, "cli");
+        crate::clients::bootstrap(&mut ctx.db, tmp.path()).unwrap();
+
+        let mut skills = BTreeMap::new();
+        skills.insert(
+            "only-local".to_owned(),
+            LockSkill {
+                source: "local".into(),
+                ref_name: None,
+                subpath: None,
+                commit: None,
+                version: None,
+                content_hash: Some("blake3:whatever".into()),
+                projection: None,
+            },
+        );
+        let lock = LockFile {
+            lockfile_version: LOCK_VERSION,
+            generated_by: "heron-test".into(),
+            targets: vec![],
+            skills,
+        };
+
+        let report = apply(&mut ctx, &lock).unwrap();
+        assert!(report.installed.is_empty());
+        assert_eq!(report.drift.len(), 1);
+        assert_eq!(report.drift[0].slug, "only-local");
     }
 }
