@@ -206,19 +206,22 @@ pub fn search_sitemap(base: &str, xml: &str, query: &str, limit: usize) -> Vec<M
         let Some((owner, repo, skill)) = adapter.parse_skill_url(url) else {
             continue;
         };
-        let haystack = format!("{owner}/{repo}/{skill}").to_lowercase();
+        let key_path = format!("{owner}/{repo}/{skill}");
+        let haystack = key_path.to_lowercase();
         if !needle.is_empty() && !haystack.contains(&needle) {
             continue;
         }
         items.push(MarketItem {
             market: "skills_sh".to_owned(),
-            key: format!("{owner}/{repo}/{skill}"),
+            key: key_path.clone(),
             name: skill.clone(),
             owner: Some(owner),
             summary: format!("{repo} · {skill}"),
             version: None,
             downloads: None,
-            url: url.to_owned(),
+            // Never echo the raw `<loc>`: it is remote-controlled. Rebuilt from the parsed
+            // segments, the page URL can only ever sit on the market's own base.
+            url: page_url(base, None, &key_path),
         });
         if items.len() >= limit {
             break;
@@ -309,11 +312,10 @@ impl MarketAdapter for ClawHub {
                 };
                 MarketItem {
                     market: "clawhub".to_owned(),
-                    url: format!(
-                        "{}{}",
-                        self.base,
-                        r.canonical_url
-                            .unwrap_or_else(|| format!("/{key}/skills/{}", r.slug))
+                    url: page_url(
+                        &self.base,
+                        r.canonical_url.as_deref(),
+                        &format!("{key}/skills/{}", r.slug),
                     ),
                     key,
                     name: if r.display_name.is_empty() {
@@ -527,6 +529,23 @@ pub fn adapter(id: &str) -> Result<Box<dyn MarketAdapter>> {
     }
 }
 
+/// Pin a market page URL to the market's own origin. A remote-supplied canonical path is only
+/// honored when it is an absolute path on the same host (`/x`, never `//host/x` or a bare
+/// `evil.com/x`, which string concatenation would graft onto the base as a lookalike host);
+/// anything else falls back to the locally built path.
+pub fn page_url(base: &str, canonical: Option<&str>, fallback_path: &str) -> String {
+    match canonical {
+        Some(c)
+            if c.starts_with('/')
+                && !c.starts_with("//")
+                && c.chars().all(|ch| !ch.is_whitespace() && ch >= '\u{21}') =>
+        {
+            format!("{base}{c}")
+        }
+        _ => format!("{base}/{fallback_path}"),
+    }
+}
+
 fn urlencode(input: &str) -> String {
     input
         .chars()
@@ -730,6 +749,51 @@ mod tests {
         assert_eq!(urlencode("a b"), "a%20b");
         assert_eq!(urlencode("wechat-mp"), "wechat-mp");
         assert_eq!(urlencode("原型"), "%E5%8E%9F%E5%9E%8B");
+    }
+
+    #[test]
+    fn page_url_pins_the_result_to_the_market_origin() {
+        let base = "https://clawhub.ai";
+        // Absolute same-host paths are honored as-is.
+        assert_eq!(
+            page_url(base, Some("/a/b?q=1"), "fb"),
+            "https://clawhub.ai/a/b?q=1"
+        );
+        // Everything that could graft a different host onto the base falls back instead:
+        // bare host, protocol-relative, scheme, and whitespace/control tricks that end
+        // up parsed differently by openers.
+        for hostile in [
+            "evil.example/x",
+            "//evil.example/x",
+            "https://evil.example",
+            " http://evil.example",
+            "/a\u{0}b",
+        ] {
+            assert_eq!(
+                page_url(base, Some(hostile), "pkg/skills/s"),
+                "https://clawhub.ai/pkg/skills/s",
+                "{hostile} must not survive as the page URL"
+            );
+        }
+        assert_eq!(
+            page_url(base, None, "pkg/skills/s"),
+            "https://clawhub.ai/pkg/skills/s"
+        );
+    }
+
+    #[test]
+    fn sitemap_page_urls_never_echo_raw_loc() {
+        // A protocol-relative loc parses as three segments; the built URL must still sit on base.
+        let xml = "<urlset><url><loc>//evil.example/a/b</loc></url></urlset>";
+        let items = search_sitemap("https://www.skills.sh", xml, "", 10);
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].url, "https://www.skills.sh/evil.example/a/b");
+        assert!(items[0].url.starts_with("https://www.skills.sh/"));
+
+        // And an absolute same-base loc loses nothing beyond normalization.
+        let xml2 = "<urlset><url><loc>https://www.skills.sh/o/r/s</loc></url></urlset>";
+        let items2 = search_sitemap("https://www.skills.sh", xml2, "", 10);
+        assert_eq!(items2[0].url, "https://www.skills.sh/o/r/s");
     }
 
     #[test]
