@@ -161,8 +161,35 @@ pub fn validate_remote_url(url: &str) -> Result<()> {
             .into());
     }
 
+    // No legitimate public hostname carries numeric-encoding quirks (`0x…`, bare integers, or
+    // leading-zero octets). getaddrinfo still resolves many of them via inet_aton semantics, so
+    // reject the whole class outright before per-address checks can miss a variant.
+    let numeric_quirk = host.starts_with("0x")
+        || host.starts_with("0X")
+        || (host.len() > 1
+            && host.starts_with('0')
+            && host.bytes().all(|b| b.is_ascii_digit() || b == b'.'))
+        || (host.bytes().all(|b| b.is_ascii_digit()) && host.len() >= 7);
+    if numeric_quirk {
+        return Err(ErrorCode::SafetyRefused
+            .msg()
+            .with("path", trimmed)
+            .with("reason", "ssrf_blocked_host")
+            .into());
+    }
+
     if let Ok(ip) = host.parse::<std::net::IpAddr>() {
         if is_forbidden_ip(ip) {
+            return Err(ErrorCode::SafetyRefused
+                .msg()
+                .with("path", trimmed)
+                .with("reason", "ssrf_blocked_ip")
+                .into());
+        }
+    } else if let Some(ip) = parse_obfuscated_ipv4(&host) {
+        // getaddrinfo/ureq resolve non-dotted forms (integer, hex, octal) as IPv4 via inet_aton
+        // semantics, so `http://2130706433/` reaches 127.0.0.1 while std's parser rejects it.
+        if is_forbidden_ip(std::net::IpAddr::V4(ip)) {
             return Err(ErrorCode::SafetyRefused
                 .msg()
                 .with("path", trimmed)
@@ -200,6 +227,89 @@ fn is_forbidden_ipv4(v4: std::net::Ipv4Addr) -> bool {
         || v4.is_broadcast()
         || v4.is_multicast()
         || (octets[0] == 100 && (octets[1] & 0xc0) == 64) // 100.64.0.0/10 CGNAT
+}
+
+/// Decode the non-dotted IPv4 forms that `getaddrinfo` (and therefore the HTTP stack) accepts via
+/// `inet_aton` semantics but Rust's `IpAddr` parser rejects: decimal integer (`2130706433`),
+/// hex (`0x7f000001`, `0x7f.0.0.1`), octal (`0177.0.0.1`) and mixed-radix shorthand (`127.1`).
+/// Returns `None` for anything that is not such an address, so normal hostnames still resolve
+/// through DNS. When in doubt this must return `Some` — a false "looks like an IP" on a weird
+/// hostname only risks blocking, never a bypass.
+fn parse_obfuscated_ipv4(host: &str) -> Option<std::net::Ipv4Addr> {
+    // Digits, dots, and hex/octal prefixes only — reject anything else outright so a hostname
+    // like `0x7f.evil.com` can never smuggle a numeric interpretation past DNS.
+    if host.is_empty()
+        || !host
+            .chars()
+            .all(|c| c.is_ascii_hexdigit() || c == '.' || c == 'x' || c == 'X')
+    {
+        return None;
+    }
+    if host.ends_with('.') {
+        return None;
+    }
+
+    // Pure integer: decimal, or hex/octal with an explicit radix prefix.
+    if !host.contains('.') {
+        let value = if let Some(hex) = host.strip_prefix("0x").or_else(|| host.strip_prefix("0X")) {
+            u32::from_str_radix(hex, 16).ok()
+        } else if host.len() > 1 && host.starts_with('0') {
+            u32::from_str_radix(&host[1..], 8).ok()
+        } else {
+            host.parse::<u32>().ok()
+        };
+        return value.map(std::net::Ipv4Addr::from);
+    }
+
+    // Dotted shorthand. inet_aton accepts 1-4 parts; the last part may itself be hex/octal and
+    // carries the remaining bytes. Decimal dotted quad (4 parts) was already handled by the
+    // IpAddr parse above, so reaching here means at least one part is non-standard.
+    let parts: Vec<&str> = host.split('.').collect();
+    if parts.len() > 4 {
+        return None;
+    }
+    let parse_part = |p: &str| -> Option<u32> {
+        if let Some(hex) = p.strip_prefix("0x").or_else(|| p.strip_prefix("0X")) {
+            // "0x" alone parses as 0 under inet_aton; empty hex means zero.
+            if hex.is_empty() {
+                return Some(0);
+            }
+            u32::from_str_radix(hex, 16).ok()
+        } else if p.len() > 1 && p.starts_with('0') {
+            u32::from_str_radix(&p[1..], 8).ok()
+        } else {
+            // inet_aton falls back to hex for bare hex digits ("AB" = 171); treat any failure
+            // conservatively — we are only called on hosts std cannot parse as an IP anyway.
+            p.parse::<u32>()
+                .ok()
+                .or_else(|| u32::from_str_radix(p, 16).ok())
+        }
+    };
+    let nums: Vec<u32> = parts
+        .iter()
+        .map(|p| parse_part(p))
+        .collect::<Option<Vec<_>>>()?;
+
+    // Last part may be a 0-24 bit number embedding the trailing octets; the leading parts
+    // always fill octets from the left.
+    let last = *nums.last().unwrap();
+    let lead = &nums[..nums.len() - 1];
+    if lead.iter().any(|v| *v > 255) || last > 0xFF_FFFF {
+        return None;
+    }
+    let last_bytes = [(last >> 16) & 0xFF, (last >> 8) & 0xFF, last & 0xFF];
+    let tail = 4 - lead.len();
+    let mut octets = [0u8; 4];
+    for (i, v) in lead.iter().enumerate() {
+        octets[i] = *v as u8;
+    }
+    let start = 4 - tail;
+    for (i, b) in last_bytes[3 - tail..].iter().enumerate() {
+        octets[start + i] = *b as u8;
+    }
+    Some(std::net::Ipv4Addr::new(
+        octets[0], octets[1], octets[2], octets[3],
+    ))
 }
 
 fn collect_git_repo(url: &str) -> Result<CollectedSource> {
@@ -776,6 +886,42 @@ pub fn validate_generated_rel_path(rel_path: &str) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ssrf_blocks_obfuscated_loopback_forms() {
+        for url in [
+            "http://2130706433/x",
+            "http://0x7f000001/x",
+            "http://0X7F000001/x",
+            "http://0x7f.0.0.1/x",
+            "http://0177.0.0.1/x",
+            "http://127.1/x",
+            "http://127.0.1/x",
+            "http://3232235521/x", // 192.168.0.1
+            "http://10.1/x",
+            "http://0x.AB.0x.1/x", // weird hex parts resolve via inet_aton too
+        ] {
+            assert!(validate_remote_url(url).is_err(), "must block {url}");
+        }
+        // Public hostname forms must stay allowed.
+        assert!(validate_remote_url("https://github.com/anthropics").is_ok());
+        assert!(validate_remote_url("https://modelscope.cn/x.git").is_ok());
+    }
+
+    #[test]
+    fn parse_obfuscated_ipv4_decodes_inet_aton_forms() {
+        let p = parse_obfuscated_ipv4;
+        assert_eq!(p("2130706433"), Some([127, 0, 0, 1].into()));
+        assert_eq!(p("0x7f000001"), Some([127, 0, 0, 1].into()));
+        assert_eq!(p("0x7f.0.0.1"), Some([127, 0, 0, 1].into()));
+        assert_eq!(p("0177.0.0.1"), Some([127, 0, 0, 1].into()));
+        assert_eq!(p("127.1"), Some([127, 0, 0, 1].into()));
+        assert_eq!(p("127.0.1"), Some([127, 0, 0, 1].into()));
+        assert_eq!(p("3232235521"), Some([192, 168, 0, 1].into()));
+        assert_eq!(p("10.1"), Some([10, 0, 0, 1].into()));
+        assert_eq!(p("example.com"), None);
+        assert_eq!(p("0x7f.evil.com"), None);
+    }
 
     #[test]
     fn rejects_path_traversal_and_git_paths() {
