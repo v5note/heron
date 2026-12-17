@@ -402,7 +402,7 @@ mod tests {
         );
 
         // The recorded metadata must carry the remote URL so a future lock export stays reproducible.
-        let meta = heron_vcs::SkillRepo::open(&ctx.content_path_of("web-sourced"))
+        let meta = heron_vcs::SkillRepo::open(ctx.content_path_of("web-sourced"))
             .read_metadata()
             .unwrap()
             .unwrap();
