@@ -11,6 +11,19 @@ use heron_store::repos::{client, projection, target, visibility};
 
 use crate::{Ctx, Result};
 
+/// For copy-mode projections: does the landed copy still match the store?
+///
+/// `Stale` means the copy still matches what Heron projected — the *store* moved on (typically an
+/// upgrade), so a plain re-project syncs it. `Modified` means the copy itself was edited on the
+/// client side and re-projecting would discard those edits.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CopyState {
+    Current,
+    Stale,
+    Modified,
+}
+
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct VerifyReport {
     pub slug: String,
@@ -18,6 +31,9 @@ pub struct VerifyReport {
     pub path: String,
     pub mode: String,
     pub visibility: Visibility,
+    /// `None` for link/junction/pointer modes, whose landing is live by construction.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copy_state: Option<CopyState>,
 }
 
 /// One step of a streamed verify pass: phase `"checking"` once per projection row, then a single
@@ -74,6 +90,7 @@ pub fn cached(ctx: &Ctx) -> Result<Vec<VerifyReport>> {
                 path: row.path,
                 mode: row.mode,
                 visibility,
+                copy_state: None,
             }
         })
         .collect())
@@ -87,6 +104,7 @@ pub struct VerifyPlan {
     clients: Vec<ClientRow>,
     prev: Vec<VisibilityRow>,
     session_rescan: HashSet<String>,
+    store_paths: HashMap<String, PathBuf>,
     checked_at: String,
 }
 
@@ -104,12 +122,17 @@ pub fn prepare(ctx: &Ctx, slug: Option<&str>) -> Result<VerifyPlan> {
         .filter(|c| c.rescan.as_deref() == Some("session"))
         .map(|c| c.id)
         .collect();
+    let store_paths: HashMap<String, PathBuf> = rows
+        .iter()
+        .map(|r| (r.slug.clone(), ctx.content_path_of(&r.slug)))
+        .collect();
     Ok(VerifyPlan {
         rows,
         targets,
         clients,
         prev,
         session_rescan,
+        store_paths,
         checked_at: now_iso(),
     })
 }
@@ -177,6 +200,30 @@ pub fn execute_plan(
                 },
             };
 
+        // Copy landings are snapshots, not live views: compare the landed directory with the
+        // store so an upgrade that left the copy behind finally surfaces somewhere the user looks.
+        let copy_state = if row.mode == "copy" && resolves {
+            let opts = heron_scan::FingerprintOptions::default();
+            let copy = heron_scan::fingerprint::fingerprint_dir(&path, &opts).ok();
+            let store = plan
+                .store_paths
+                .get(&row.slug)
+                .and_then(|p| heron_scan::fingerprint::fingerprint_dir(p, &opts).ok());
+            match (copy, store) {
+                (Some(c), Some(s)) => Some(if c.hash.as_str() == s.hash.as_str() {
+                    CopyState::Current
+                } else if row.content_hash.as_deref() == Some(c.hash.as_str()) {
+                    // The copy still matches the projection point: the store moved on.
+                    CopyState::Stale
+                } else {
+                    CopyState::Modified
+                }),
+                _ => None,
+            }
+        } else {
+            None
+        };
+
         let visibility = classify(&VerifyInput {
             path,
             scan_paths,
@@ -207,6 +254,7 @@ pub fn execute_plan(
             path: row.path,
             mode: row.mode,
             visibility,
+            copy_state,
         });
         done += 1;
         if !hook(VerifyTick {
@@ -592,5 +640,47 @@ mod tests {
             }
         );
         assert_eq!(by_slug["charlie"], Visibility::Unknown);
+    }
+
+    #[test]
+    fn copy_projections_report_stale_and_modified_states() {
+        let mut store = Store::new();
+        let copy = {
+            let row = projection::list_for_skill(store.ctx.db.conn(), "alpha")
+                .unwrap()
+                .remove(0);
+            PathBuf::from(row.path)
+        };
+        fs::write(copy.join("SKILL.md"), "v1\n").unwrap();
+        let store_dir = store.ctx.content_path_of("alpha");
+        fs::create_dir_all(&store_dir).unwrap();
+        fs::write(store_dir.join("SKILL.md"), "v1\n").unwrap();
+        let recorded = heron_scan::fingerprint::fingerprint_default(&copy).unwrap();
+        store
+            .ctx
+            .db
+            .write(|tx| {
+                tx.conn()
+                    .execute(
+                        "UPDATE projection SET mode = 'copy', content_hash = ?1 WHERE slug = 'alpha'",
+                        [recorded.as_str()],
+                    )
+                    .map_err(heron_store::sql_err)?;
+                Ok(())
+            })
+            .unwrap();
+
+        let reports = verify(&mut store.ctx, Some("alpha")).unwrap();
+        assert_eq!(reports[0].copy_state, Some(CopyState::Current));
+
+        // The store is upgraded ahead; the copy still sits at the projected point.
+        fs::write(store_dir.join("SKILL.md"), "v2\n").unwrap();
+        let reports = verify(&mut store.ctx, Some("alpha")).unwrap();
+        assert_eq!(reports[0].copy_state, Some(CopyState::Stale));
+
+        // Editing the copy itself is a different warning: re-projecting would discard it.
+        fs::write(copy.join("SKILL.md"), "v1 + my client-side edit\n").unwrap();
+        let reports = verify(&mut store.ctx, Some("alpha")).unwrap();
+        assert_eq!(reports[0].copy_state, Some(CopyState::Modified));
     }
 }

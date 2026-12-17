@@ -840,12 +840,18 @@ fn cmd_verify(ctx: &mut Ctx, slug: Option<&str>, json: bool) -> Result<ExitCode>
         return Ok(ExitCode::SUCCESS);
     }
     for report in &reports {
+        let stale_suffix = match report.copy_state {
+            Some(heron_service::verify::CopyState::Stale) => " [copy older than store: re-project]",
+            Some(heron_service::verify::CopyState::Modified) => " [copy edited locally]",
+            _ => "",
+        };
         println!(
-            "{:<28} {:<16} {:<9} {}",
+            "{:<28} {:<16} {:<9} {}{}",
             report.slug,
             report.target_id,
             report.mode,
-            verify::describe(&report.visibility)
+            verify::describe(&report.visibility),
+            stale_suffix
         );
     }
     Ok(ExitCode::SUCCESS)
