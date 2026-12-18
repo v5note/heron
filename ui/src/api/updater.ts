@@ -98,3 +98,15 @@ export async function installUpdate(
   await relaunch();
   return true;
 }
+
+/** Check for a newer release, download & install it if present, then relaunch. */
+export async function checkAndInstallUpdate(
+  onProgress?: (downloaded: number, total: number | null) => void,
+): Promise<boolean> {
+  const proxy = await resolveUpdaterProxy();
+  const update = await check(proxy ? { proxy } : undefined);
+  await releasePendingUpdate();
+  if (!update) return false; // 204 No Content：当前已是最新版本
+  pendingUpdate = update;
+  return installUpdate(onProgress);
+}
