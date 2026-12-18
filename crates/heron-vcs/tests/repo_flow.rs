@@ -221,3 +221,73 @@ fn local_changes_are_detected_against_the_baseline() {
     let changed = repo.changed_since_baseline().unwrap();
     assert!(changed.iter().any(|p| p == "notes.md"), "got {changed:?}");
 }
+
+#[test]
+fn write_file_keeps_every_write_inside_the_checkout() {
+    if !git_available() {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = repo(tmp.path());
+
+    for bad in [
+        "../escaped.md",
+        "a/../../escaped.md",
+        "/tmp/abs-escaped.md",
+        "./SKILL.md/../..",
+        ".git/hooks/pre-commit",
+        "C:\\\\ads-escaped.md",
+        "",
+    ] {
+        let err = repo
+            .write_file(bad, "payload")
+            .expect_err("{bad} must be refused");
+        assert_eq!(err.code(), "E_PERMISSION", "{bad} must be refused");
+    }
+    assert!(
+        !tmp.path().parent().unwrap().join("escaped.md").exists(),
+        "a refused write must not touch disk"
+    );
+    assert!(
+        !tmp.path().join(".git/hooks/pre-commit").exists(),
+        "no hook may be planted"
+    );
+
+    repo.write_file("references/guide.md", "inside")
+        .expect("a plain relative path is writable");
+    assert_eq!(
+        fs::read_to_string(tmp.path().join("references/guide.md")).unwrap(),
+        "inside"
+    );
+    repo.write_file("a..b.md", "dotted").unwrap();
+    assert!(tmp.path().join("a..b.md").is_file());
+}
+
+#[test]
+fn staged_rename_reports_the_new_path_only() {
+    if !git_available() {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = repo(tmp.path());
+    fs::write(tmp.path().join("notes.md"), "keep").unwrap();
+    let sha = repo.commit_all("heron: with file").unwrap();
+    let mut meta = repo.read_metadata().unwrap().unwrap();
+    meta.baseline.commit = repo.rev_parse(&format!("{sha}^")).unwrap();
+    repo.write_metadata(&meta).unwrap();
+    let _ = repo.commit_all("heron: baseline");
+
+    let status = std::process::Command::new("git")
+        .args(["mv", "notes.md", "renamed.md"])
+        .current_dir(tmp.path())
+        .status()
+        .unwrap();
+    assert!(status.success());
+
+    let changed = repo.changed_since_baseline().unwrap();
+    assert!(changed.iter().any(|p| p == "renamed.md"), "got {changed:?}");
+    assert!(
+        changed.iter().all(|p| !p.contains(" -> ")),
+        "rename arrow must not leak into paths: {changed:?}"
+    );
+}

@@ -239,11 +239,8 @@ impl SkillRepo {
 
     /// Create or move an arbitrary named Git tag (e.g. `heron-ai-backup-<ts>`).
     pub fn tag_named(&self, tag: &str, commit: &str) -> Result<()> {
-        self.git.run_checked(
-            &self.root,
-            &["tag", "-f", tag, commit],
-            ErrorCode::Internal,
-        )?;
+        self.git
+            .run_checked(&self.root, &["tag", "-f", tag, commit], ErrorCode::Internal)?;
         Ok(())
     }
 
@@ -306,7 +303,13 @@ impl SkillRepo {
             if out.ok() {
                 for line in out.stdout.lines() {
                     if line.len() > 3 {
-                        let path = line[3..].trim().trim_matches('"').to_owned();
+                        let raw = line[3..].trim().trim_matches('"').to_owned();
+                        // A staged rename prints `old -> new`; only the new path exists on disk,
+                        // so that is the one diff and change lists can read back.
+                        let path = match raw.rsplit_once(" -> ") {
+                            Some((_, new)) => new.trim_matches('"').to_owned(),
+                            None => raw,
+                        };
                         if !path.is_empty() && !paths.contains(&path) {
                             paths.push(path);
                         }
@@ -354,6 +357,17 @@ impl SkillRepo {
 
     /// Write `path` with `content` and commit it (used after a manual conflict resolution).
     pub fn write_file(&self, path: &str, content: &str) -> Result<()> {
+        // The path reaches us through IPC (the conflict editor's resolved list), so it is not
+        // trusted input: keep every write inside the checkout, and never inside `.git` — a
+        // planted hook file would run as code on the next git call.
+        if !safe_rel_path(path) {
+            return Err(heron_core::HeronError::from(
+                ErrorCode::Permission
+                    .msg()
+                    .with("path", path.to_owned())
+                    .with("detail", "path_escapes_repo"),
+            ));
+        }
         let target = self.root.join(path);
         if let Some(parent) = target.parent() {
             std::fs::create_dir_all(parent).map_err(|e| {
@@ -443,6 +457,19 @@ impl SkillRepo {
             .run_checked(&self.root, &["clean", "-q", "-fd"], ErrorCode::Internal)?;
         Ok(())
     }
+}
+
+/// A repository-relative path that is safe to materialize: no absolute form, no traversal,
+/// no drive/ADS colon, no `.git` segment, and nothing odd in any component.
+fn safe_rel_path(path: &str) -> bool {
+    let norm = path.replace('\\', "/");
+    if norm.is_empty() || norm.starts_with('/') || norm.contains(':') {
+        return false;
+    }
+    std::path::Path::new(&norm).components().all(|c| match c {
+        std::path::Component::Normal(seg) => seg != ".git",
+        _ => false,
+    })
 }
 
 fn first_line(text: &str) -> String {
