@@ -70,7 +70,40 @@
         </p>
 
         <div class="hero-actions">
-          <a class="btn primary lg" href="#download" data-i18n="hero.ctaPrimary">下载 v0.2.1 桌面端</a>
+          <div class="dl-split" id="kfDownloadSplit">
+            <a
+              id="kf-download-btn"
+              class="btn primary lg dl-split-main"
+              href="https://kingfisher-api.v5ai.xin/v1/releases/heron/download/latest/darwin-aarch64"
+            >
+              <svg class="dl-icon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                <polyline points="7 10 12 15 17 10" />
+                <line x1="12" y1="15" x2="12" y2="3" />
+              </svg>
+              <span id="kf-download-label">下载 Heron</span>
+            </a>
+            <button
+              id="kf-download-toggle"
+              class="btn primary lg dl-split-toggle"
+              type="button"
+              aria-haspopup="menu"
+              aria-expanded="false"
+              aria-controls="kf-download-menu"
+              aria-label="选择其他平台版本"
+            >
+              <svg class="dl-chevron" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="6 9 12 15 18 9" />
+              </svg>
+            </button>
+            <div class="dl-menu" id="kf-download-menu" role="menu" aria-label="选择下载平台">
+              <div class="dl-menu-head" data-i18n="dl.menuTitle">选择平台版本</div>
+              <div class="dl-menu-list" id="kf-download-list"></div>
+              <div class="dl-menu-foot">
+                <a href="https://github.com/v5note/heron/releases/latest" target="_blank" rel="noopener" role="menuitem" data-i18n="dl.allReleases">所有版本与校验文件 (GitHub Releases) ↗</a>
+              </div>
+            </div>
+          </div>
           <a class="btn ghost lg" href="#video" data-i18n="hero.ctaVideo">▶ 观看 24s 宣传片</a>
           <button class="btn code-pill lg mono copy-btn" type="button" data-copy="heron adopt --all --dry-run">
             <span>$ heron adopt --all --dry-run</span>
@@ -404,25 +437,38 @@
         </div>
 
         <div class="dl-grid">
-          <a class="dl-card" href="https://github.com/v5note/heron/releases/latest" target="_blank" rel="noopener">
-            <div class="dl-os">macOS</div>
+          <div class="dl-card" data-os-group="darwin">
+            <div class="dl-os">
+              <span>macOS</span>
+              <span class="os-match-badge mono" data-i18n="dl.currentOs">当前系统</span>
+            </div>
             <div class="dl-files mono">Heron_0.2.1_aarch64.dmg<br />Heron_0.2.1_x64.dmg</div>
             <div class="dl-req" data-i18n="dl.macReq">Apple Silicon &amp; Intel · macOS 12+</div>
-            <span class="dl-cta" data-i18n="dl.btn">前往 Releases 下载 →</span>
-          </a>
+            <div class="dl-cta-row">
+              <a class="dl-cta" href="https://kingfisher-api.v5ai.xin/v1/releases/heron/download/latest/darwin-aarch64" data-kf-platform="darwin-aarch64" data-i18n="dl.macArm">Apple Silicon →</a>
+              <a class="dl-cta secondary" href="https://github.com/v5note/heron/releases/latest" data-kf-platform="darwin-x86_64" data-i18n="dl.macIntel">Intel x64 →</a>
+            </div>
+          </div>
 
-          <a class="dl-card" href="https://github.com/v5note/heron/releases/latest" target="_blank" rel="noopener">
-            <div class="dl-os">Windows</div>
+          <a class="dl-card" data-os-group="windows" href="https://github.com/v5note/heron/releases/latest" data-kf-platform="windows-x86_64">
+            <div class="dl-os">
+              <span>Windows</span>
+              <span class="os-match-badge mono" data-i18n="dl.currentOs">当前系统</span>
+            </div>
             <div class="dl-files mono">Heron_0.2.1_x64-setup.exe</div>
             <div class="dl-req" data-i18n="dl.winReq">Windows 10 1803+ · 内置 WebView2</div>
-            <span class="dl-cta" data-i18n="dl.btn">前往 Releases 下载 →</span>
+            <span class="dl-cta" data-i18n="dl.btnDirect">立即下载 →</span>
           </a>
 
-          <a class="dl-card" href="https://github.com/v5note/heron/releases/latest" target="_blank" rel="noopener">
-            <div class="dl-os">Linux <span class="new-badge mono">NEW</span></div>
+          <a class="dl-card" data-os-group="linux" href="https://github.com/v5note/heron/releases/latest" data-kf-platform="linux-x86_64">
+            <div class="dl-os">
+              <span>Linux</span>
+              <span class="new-badge mono">NEW</span>
+              <span class="os-match-badge mono" data-i18n="dl.currentOs">当前系统</span>
+            </div>
             <div class="dl-files mono">Heron_0.2.1_amd64.AppImage<br />heron_0.2.1_amd64.deb</div>
             <div class="dl-req" data-i18n="dl.linuxReq">x64 · WebKitGTK 4.1 &amp; GTK 3</div>
-            <span class="dl-cta" data-i18n="dl.btn">前往 Releases 下载 →</span>
+            <span class="dl-cta" data-i18n="dl.btnDirect">立即下载 →</span>
           </a>
         </div>
 

@@ -199,9 +199,15 @@
       'cli.t1': 'Quick Adopt',
       'cli.t2': '3-Way Upgrade',
       'cli.t3': 'Team Lockfile',
+      'dl.menuTitle': 'Choose platform',
+      'dl.allReleases': 'All releases & checksums (GitHub Releases) ↗',
+      'dl.currentOs': 'Your OS',
+      'dl.macArm': 'Apple Silicon →',
+      'dl.macIntel': 'Intel x64 →',
       'dl.macReq': 'Apple Silicon & Intel · macOS 12+',
       'dl.winReq': 'Windows 10 1803+ · Built-in WebView2',
       'dl.linuxReq': 'x64 · WebKitGTK 4.1 & GTK 3',
+      'dl.btnDirect': 'Download Now →',
       'dl.btn': 'Download on Releases →',
       'dl.note': 'Prerequisite: <strong>Git 2.38+</strong>. On first launch, right-click → Open on macOS or click "More info → Run anyway" on Windows. All in-app updates are cryptographically verified via <strong>minisign</strong> (<a href="https://github.com/v5note/heron/blob/main/docs/SIGNING.md" target="_blank" rel="noopener">Signing Docs</a>).',
       'footer.sub': 'MIT Open Source · One Git-versioned source of truth for Agent Skills',
@@ -299,6 +305,7 @@
     updateFlow();
     updateCli();
     updateVideoNote();
+    updateDownloadUI();
   }
 
   // Event listeners
@@ -370,9 +377,194 @@
     btn.addEventListener('click', () => copyText(btn.dataset.copy));
   });
 
+  // Smart Platform Download (Kingfisher Release API)
+  const KF_DOWNLOAD_BASE = 'https://kingfisher-api.v5ai.xin/v1/releases/heron/download/latest';
+  const KF_QS = '';
+  const KF_PREFER_UNIVERSAL = false;
+  const KF_PLATFORMS = [
+    {
+      id: 'darwin-aarch64',
+      group: 'darwin',
+      zhName: 'macOS Apple Silicon',
+      enName: 'macOS Apple Silicon',
+      zhBtn: '下载 Heron (macOS Apple Silicon)',
+      enBtn: 'Download Heron (macOS Apple Silicon)',
+      sub: 'Apple M1–M4 · .dmg',
+    },
+    {
+      id: 'darwin-x86_64',
+      group: 'darwin',
+      zhName: 'macOS Intel',
+      enName: 'macOS Intel',
+      zhBtn: '下载 Heron (macOS Intel)',
+      enBtn: 'Download Heron (macOS Intel)',
+      sub: 'Intel x64 · .dmg',
+    },
+    {
+      id: 'windows-x86_64',
+      group: 'windows',
+      zhName: 'Windows x64',
+      enName: 'Windows x64',
+      zhBtn: '下载 Heron (Windows x64)',
+      enBtn: 'Download Heron (Windows x64)',
+      sub: 'Windows 10/11 · setup.exe',
+    },
+    {
+      id: 'linux-x86_64',
+      group: 'linux',
+      zhName: 'Linux x64',
+      enName: 'Linux x64',
+      zhBtn: '下载 Heron (Linux x64)',
+      enBtn: 'Download Heron (Linux x64)',
+      sub: 'x86_64 · AppImage',
+    },
+  ];
+  const KF_PLATFORM_MAP = Object.fromEntries(KF_PLATFORMS.map((p) => [p.id, p]));
+  let detectedPlatform = null;
+  let selectedPlatform = 'darwin-aarch64';
+
+  function platformUrl(id) {
+    return `${KF_DOWNLOAD_BASE}/${id}${KF_QS}`;
+  }
+
+  async function detectPlatform() {
+    if (navigator.userAgentData && navigator.userAgentData.getHighEntropyValues) {
+      try {
+        const info = await navigator.userAgentData.getHighEntropyValues(['platform', 'architecture']);
+        const p = (info.platform || '').toLowerCase();
+        const a = (info.architecture || '').toLowerCase();
+        if (p.includes('mac')) {
+          return KF_PREFER_UNIVERSAL ? 'darwin-universal' : (a === 'arm' ? 'darwin-aarch64' : 'darwin-x86_64');
+        }
+        if (p.includes('win')) return 'windows-x86_64';
+        if (p.includes('linux')) return 'linux-x86_64';
+      } catch {}
+    }
+    const ua = navigator.userAgent.toLowerCase();
+    if (ua.includes('android') || ua.includes('iphone') || ua.includes('ipad')) return null;
+    if (ua.includes('mac os x') || ua.includes('macintosh')) {
+      return KF_PREFER_UNIVERSAL ? 'darwin-universal' : 'darwin-aarch64';
+    }
+    if (ua.includes('windows')) return 'windows-x86_64';
+    if (ua.includes('linux')) return 'linux-x86_64';
+    return null;
+  }
+
+  function setMenuOpen(open) {
+    const split = document.getElementById('kfDownloadSplit');
+    const toggle = document.getElementById('kf-download-toggle');
+    if (!split || !toggle) return;
+    split.classList.toggle('open', open);
+    toggle.setAttribute('aria-expanded', String(open));
+  }
+
+  function updateDownloadUI() {
+    const btn = document.getElementById('kf-download-btn');
+    const labelEl = document.getElementById('kf-download-label');
+    const toggle = document.getElementById('kf-download-toggle');
+    const list = document.getElementById('kf-download-list');
+    const current = KF_PLATFORM_MAP[selectedPlatform] || KF_PLATFORMS[0];
+
+    if (btn && current) {
+      btn.href = platformUrl(current.id);
+    }
+    if (labelEl && current) {
+      labelEl.textContent = lang === 'zh' ? current.zhBtn : current.enBtn;
+    }
+    if (toggle) {
+      toggle.setAttribute('aria-label', lang === 'zh' ? '选择其他平台版本' : 'Choose another platform');
+    }
+
+    if (list) {
+      list.innerHTML = '';
+      KF_PLATFORMS.forEach((p) => {
+        const a = document.createElement('a');
+        a.className = `dl-option${p.id === selectedPlatform ? ' active' : ''}`;
+        a.href = platformUrl(p.id);
+        a.setAttribute('role', 'menuitem');
+        a.dataset.platform = p.id;
+
+        const info = document.createElement('span');
+        info.className = 'dl-option-info';
+        const name = document.createElement('span');
+        name.className = 'dl-option-name';
+        name.textContent = lang === 'zh' ? p.zhName : p.enName;
+        const sub = document.createElement('span');
+        sub.className = 'dl-option-sub mono';
+        sub.textContent = p.sub;
+        info.append(name, sub);
+
+        const meta = document.createElement('span');
+        meta.className = 'dl-option-meta';
+        if (detectedPlatform && p.id === detectedPlatform) {
+          const badge = document.createElement('span');
+          badge.className = 'dl-option-badge';
+          badge.textContent = lang === 'zh' ? '当前系统' : 'Detected';
+          meta.appendChild(badge);
+        }
+        meta.insertAdjacentHTML(
+          'beforeend',
+          '<svg class="dl-option-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12" /></svg>'
+        );
+
+        a.append(info, meta);
+        a.addEventListener('click', () => {
+          selectedPlatform = p.id;
+          updateDownloadUI();
+          setMenuOpen(false);
+        });
+        list.appendChild(a);
+      });
+    }
+
+    // Hydrate bottom download cards & highlight detected OS
+    document.querySelectorAll('[data-kf-platform]').forEach((el) => {
+      const pid = el.dataset.kfPlatform;
+      if (pid) el.setAttribute('href', platformUrl(pid));
+    });
+    const activeGroup = detectedPlatform && KF_PLATFORM_MAP[detectedPlatform]
+      ? KF_PLATFORM_MAP[detectedPlatform].group
+      : null;
+    document.querySelectorAll('.dl-card[data-os-group]').forEach((card) => {
+      card.classList.toggle('detected', Boolean(activeGroup && card.dataset.osGroup === activeGroup));
+    });
+  }
+
+  const dlToggle = document.getElementById('kf-download-toggle');
+  if (dlToggle) {
+    dlToggle.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const split = document.getElementById('kfDownloadSplit');
+      setMenuOpen(!split.classList.contains('open'));
+    });
+  }
+  document.addEventListener('click', (e) => {
+    const split = document.getElementById('kfDownloadSplit');
+    if (split && split.classList.contains('open') && !split.contains(e.target)) {
+      setMenuOpen(false);
+    }
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      const split = document.getElementById('kfDownloadSplit');
+      if (split && split.classList.contains('open')) {
+        setMenuOpen(false);
+        dlToggle?.focus();
+      }
+    }
+  });
+
   // Init
   updateShowcase();
   updateFlow();
   updateCli();
   updateVideoNote();
+  updateDownloadUI();
+  detectPlatform().then((platform) => {
+    if (platform && KF_PLATFORM_MAP[platform]) {
+      detectedPlatform = platform;
+      selectedPlatform = platform;
+      updateDownloadUI();
+    }
+  });
 })();
