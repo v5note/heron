@@ -263,14 +263,22 @@ pub fn parse_heron_toml(text: &str) -> Result<Vec<CatalogItem>> {
         if path.is_empty() {
             continue;
         }
+        // The manifest is authored by whoever runs the repository, and the path it declares is
+        // later joined onto the staging checkout and recorded as the skill's subpath. An entry
+        // that cannot be a checkout-relative path (`..`, absolute, drive-prefixed) is not a
+        // skill directory we can install — drop it like a `commands/` line in plugin.json, so
+        // the rest of the flow never has to know it existed.
+        let Some(safe) = heron_platform::paths::safe_relative(path) else {
+            continue;
+        };
         let slug = entry
             .get("slug")
             .and_then(|s| s.as_str())
             .map(|s| s.to_owned())
-            .unwrap_or_else(|| path.rsplit('/').next().unwrap_or(path).to_owned());
+            .unwrap_or_else(|| safe.rsplit('/').next().unwrap_or(&safe).to_owned());
         items.push(CatalogItem {
             slug,
-            path: path.trim_end_matches('/').to_owned(),
+            path: safe,
             version: entry
                 .get("version")
                 .and_then(|v| v.as_str())
@@ -456,6 +464,34 @@ path = "skills/wechat-mp"
         assert_eq!(
             items[1].slug, "wechat-mp",
             "slug defaults to the last path segment"
+        );
+    }
+
+    #[test]
+    fn heron_toml_entries_that_leave_the_checkout_are_dropped() {
+        // The manifest is authored by whoever runs the repository. A path that cannot be a
+        // checkout-relative directory (`..`, absolute, drive-prefixed) must never reach the
+        // candidate table or the recorded subpath — it is dropped, like a `commands/` line.
+        let text = r#"
+layout = "repo"
+
+[[skill]]
+path = "../../../escape-target"
+
+[[skill]]
+path = "/etc/skills"
+
+[[skill]]
+path = "C:\\Users\\me\\skills"
+
+[[skill]]
+path = "skills/real"
+"#;
+        let items = parse_heron_toml(text).unwrap();
+        assert_eq!(
+            items.iter().map(|i| i.path.clone()).collect::<Vec<_>>(),
+            vec!["skills/real".to_string()],
+            "only the checkout-relative entry survives"
         );
     }
 

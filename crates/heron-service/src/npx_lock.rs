@@ -135,7 +135,11 @@ fn subpath_of(entry: &LockEntry) -> Option<String> {
         .is_some_and(|f| f.to_string_lossy().eq_ignore_ascii_case("SKILL.md"));
     let dir = if is_entry_file { path.parent()? } else { path };
     let text = dir.to_string_lossy().replace('\\', "/");
-    (!text.is_empty() && text != ".").then_some(text)
+    // `skills-lock.json` is written by a third-party installer: its `skillPath` is attacker-
+    // influenced text that later becomes the MetaSource subpath a live-bound skill resolves
+    // through. Only a checkout-relative path is usable as a subpath.
+    let safe = heron_platform::paths::safe_relative(&text)?;
+    (!safe.is_empty()).then_some(safe)
 }
 
 #[cfg(test)]
@@ -195,5 +199,24 @@ mod tests {
         .unwrap();
         assert_eq!(local.url, None, "a path has no fetchable upstream");
         assert_eq!(local.via, "skills-lock.json");
+    }
+
+    #[test]
+    fn a_climbing_or_absolute_skill_path_is_no_subpath() {
+        // The lock file belongs to whatever ran the installer, so `skillPath` is untrusted input
+        // that used to flow straight into the live-bound subpath — including `..` forms that walk
+        // out of the checkout when later joined onto the store.
+        let climb = lock(
+            r#"{"source":"acme/widgets","skillPath":"../../../evil/SKILL.md"}"#,
+            "npx-locked",
+        )
+        .unwrap();
+        assert_eq!(climb.subpath, None, "a climb is refused");
+        let abs = lock(
+            r#"{"source":"acme/widgets","skillPath":"/etc/evil/SKILL.md"}"#,
+            "npx-locked",
+        )
+        .unwrap();
+        assert_eq!(abs.subpath, None, "an absolute path is refused");
     }
 }

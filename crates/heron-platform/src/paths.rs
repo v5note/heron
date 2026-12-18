@@ -119,6 +119,26 @@ pub fn ensure_dir_within(root: &Path, target: &Path) -> Result<(), heron_core::M
     }
 }
 
+/// Interpret a string authored outside this machine (a manifest path, a lockfile `skillPath`,
+/// an IPC file path) as a **relative** path that cannot climb out of its root: separators are
+/// normalized, a leading `./` is dropped, and absolute forms, drive/ADS colons and any `..`
+/// component are refused with `None`. Callers that also need to veto specific names (`.git`)
+/// check the returned components themselves.
+pub fn safe_relative(raw: &str) -> Option<String> {
+    let norm = raw.trim().replace('\\', "/");
+    if norm.starts_with('/') || norm.contains(':') {
+        return None;
+    }
+    let parts: Vec<&str> = norm
+        .split('/')
+        .filter(|seg| !seg.is_empty() && *seg != ".")
+        .collect();
+    if parts.is_empty() || parts.contains(&"..") {
+        return None;
+    }
+    Some(parts.join("/"))
+}
+
 /// Short, stable hash of a path — used for project target ids.
 ///
 /// FNV-1a is used instead of blake3 so this crate stays free of a C toolchain dependency
@@ -195,5 +215,26 @@ mod tests {
         assert_eq!(a, b);
         assert_eq!(a.len(), 8);
         assert!(a.chars().all(|c| c.is_ascii_hexdigit()));
+    }
+
+    #[test]
+    fn safe_relative_keeps_normal_paths_and_climbs_refused() {
+        // ordinary relative paths survive, separators normalized, leading ./ dropped
+        assert_eq!(
+            safe_relative("skills/wechat-mp").as_deref(),
+            Some("skills/wechat-mp")
+        );
+        assert_eq!(safe_relative("./a/b").as_deref(), Some("a/b"));
+        assert_eq!(safe_relative("a\\\\b").as_deref(), Some("a/b"));
+        assert_eq!(safe_relative("  a/b  ").as_deref(), Some("a/b"));
+        // anything that can leave the root is refused
+        assert_eq!(safe_relative("../../evil"), None);
+        assert_eq!(safe_relative("a/../../b"), None);
+        assert_eq!(safe_relative("/etc/passwd"), None);
+        assert_eq!(safe_relative("C:\\Users\\x"), None);
+        assert_eq!(safe_relative(""), None);
+        assert_eq!(safe_relative("."), None);
+        assert_eq!(safe_relative(".."), None);
+        assert_eq!(safe_relative("...").as_deref(), Some("..."));
     }
 }

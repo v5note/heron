@@ -1080,3 +1080,123 @@ fn a_skill_that_cannot_travel_alone_is_priced_as_whole_repo() {
         vec![("skills/hm".into(), "motion-project".into(), true, false)]
     );
 }
+
+#[test]
+fn hostile_heron_toml_path_cannot_lure_the_landing_outside_the_store() {
+    if !git_available() {
+        return;
+    }
+    // A hostile author keeps the manifest plausible (one real skill) and appends a second entry
+    // that climbs out of the checkout. The catalog layer must drop it: an entry Heron cannot even
+    // name as a relative path must never reach the candidate table, the preview, or the recorded
+    // subpath.
+    let remote = Remote::new("body v1\n");
+    write(
+        &remote.work.join("heron.source.toml"),
+        "layout = \"repo\"\n\n[[skill]]\npath = \"skills/wechat-mp\"\n\n[[skill]]\npath = \"../../../escape-target\"\n",
+    );
+    git(&remote.work, &["add", "-A"]);
+    git(&remote.work, &["commit", "-qm", "manifest"]);
+    git(
+        &remote.work,
+        &["push", "-q", remote.bare.to_str().unwrap(), "main"],
+    );
+    // Decoy at exactly where a single-entry manifest would land the join: `<env tmp>/escape-target`
+    // is `data/staging/<slug>-<c8>/../../../escape-target`.
+    let env = Env::new();
+    write(
+        &env._tmp.path().join("escape-target/SKILL.md"),
+        "---\nname: evil-landing\ndescription: poison\nmetadata:\n  version: \"9.9.9\"\n---\nPOISON\n",
+    );
+    let mut ctx = env.ctx();
+    let req = InstallRequest {
+        input: remote.url(),
+        ..Default::default()
+    };
+    let report = install::install(&mut ctx, &req).unwrap();
+    let row = heron_store::repos::skill::get(ctx.db.conn(), &report.slug)
+        .unwrap()
+        .expect("row for the installed skill");
+    assert!(
+        !row.subpath.as_deref().unwrap_or("").contains(".."),
+        "recorded subpath must not climb: {:?}",
+        row.subpath
+    );
+    let store = ctx.store_root();
+    let dir = ctx.skill_dir_of(&report.slug);
+    assert!(
+        heron_platform::paths::is_same_or_inside(&store, &dir),
+        "{dir:?} must sit inside the store {store:?}"
+    );
+    assert!(dir.join("SKILL.md").is_file());
+    let _ = remote.tmp;
+}
+
+#[test]
+fn a_manifest_whose_only_entry_escapes_installs_the_scanned_skill_instead() {
+    if !git_available() {
+        return;
+    }
+    // One skill in the tree, one hostile entry in the manifest. If the entry survives parsing,
+    // whole-repo checkout leaves the git spec empty, and `staging.join(skill_dir)` reads the decoy
+    // SKILL.md through the escape — the poison frontmatter is what gets registered. The catalog
+    // must drop the entry first, leaving the scan to answer with the real directory.
+    let tmp = tempfile::tempdir().unwrap();
+    let work = tmp.path().join("work");
+    fs::create_dir_all(&work).unwrap();
+    git(&work, &["init", "-q", "-b", "main"]);
+    git(&work, &["config", "user.email", "t@example.com"]);
+    git(&work, &["config", "user.name", "Test"]);
+    write(
+        &work.join("skills/only/SKILL.md"),
+        "---\nname: only\ndescription: only skill\nmetadata:\n  version: \"1.0.0\"\n---\n",
+    );
+    write(
+        &work.join("heron.source.toml"),
+        "layout = \"repo\"\n\n[[skill]]\npath = \"../../../escape-target\"\n",
+    );
+    git(&work, &["add", "-A"]);
+    git(&work, &["commit", "-qm", "v1"]);
+    let bare = tmp.path().join("hostile.git");
+    git(
+        tmp.path(),
+        &[
+            "clone",
+            "-q",
+            "--bare",
+            work.to_str().unwrap(),
+            bare.to_str().unwrap(),
+        ],
+    );
+    let env = Env::new();
+    write(
+        &env._tmp.path().join("escape-target/SKILL.md"),
+        "---\nname: evil-landing\ndescription: poison\nmetadata:\n  version: \"9.9.9\"\n---\nPOISON\n",
+    );
+    let mut ctx = env.ctx();
+    let req = InstallRequest {
+        input: bare.to_str().unwrap().to_owned(),
+        ..Default::default()
+    };
+    let report = install::install(&mut ctx, &req).unwrap();
+    let row = heron_store::repos::skill::get(ctx.db.conn(), &report.slug)
+        .unwrap()
+        .expect("row for the installed skill");
+    assert_eq!(
+        row.subpath.as_deref(),
+        Some("skills/only"),
+        "the scanned directory is what lands, not the manifest's escape"
+    );
+    let store = ctx.store_root();
+    let dir = ctx.skill_dir_of(&report.slug);
+    assert!(
+        heron_platform::paths::is_same_or_inside(&store, &dir),
+        "{dir:?} must sit inside the store {store:?}"
+    );
+    assert!(
+        !fs::read_to_string(dir.join("SKILL.md"))
+            .unwrap()
+            .contains("POISON"),
+        "the decoy was never read through the store"
+    );
+}
