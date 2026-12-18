@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use heron_core::{ErrorCode, Hash};
+use heron_core::{ErrorCode, Hash, HeronError, Slug};
 use serde::{Deserialize, Serialize};
 
 use crate::{Ctx, Result};
@@ -155,6 +155,21 @@ pub fn read(path: &Path) -> Result<LockFile> {
             .with("detail", "lockfile_newer_than_heron")
             .with("found", lock.lockfile_version.to_string())
             .into());
+    }
+    // Skill keys arrive from another machine. A `../../escape` key would make `diff`/`apply`
+    // fingerprint directories outside the store, so reject anything that is not the canonical
+    // slug form Heron's own export produces (`Slug::parse_exact` fails on both renormalization
+    // and platform hazards).
+    for slug in lock.skills.keys() {
+        Slug::parse_exact(slug).map_err(|_| {
+            HeronError::from(
+                ErrorCode::CatalogParse
+                    .msg()
+                    .with("file", LOCK_FILE_NAME)
+                    .with("slug", slug.clone())
+                    .with("detail", "lockfile_slug_not_canonical"),
+            )
+        })?;
     }
     Ok(lock)
 }
@@ -320,6 +335,38 @@ mod tests {
             lock.skills["wechat-mp"].source
         );
         assert_eq!(back.targets[0].kind, "claude");
+    }
+
+    #[test]
+    fn non_canonical_slug_keys_are_rejected_at_the_boundary() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join(LOCK_FILE_NAME);
+        for (label, body) in [
+            (
+                "traversal",
+                r#"{"lockfileVersion":1,"generatedBy":"x","skills":{"../../escape":{"source":"local","contentHash":null}}}"#,
+            ),
+            (
+                "uppercase",
+                r#"{"lockfileVersion":1,"generatedBy":"x","skills":{"WeChat-MP":{"source":"local","contentHash":null}}}"#,
+            ),
+            (
+                "empty",
+                r#"{"lockfileVersion":1,"generatedBy":"x","skills":{"":{"source":"local","contentHash":null}}}"#,
+            ),
+            (
+                "reserved",
+                r#"{"lockfileVersion":1,"generatedBy":"x","skills":{"con":{"source":"local","contentHash":null}}}"#,
+            ),
+        ] {
+            std::fs::write(&path, body).unwrap();
+            let err = read(&path).unwrap_err();
+            assert_eq!(
+                err.code(),
+                "E_CATALOG_PARSE",
+                "{label} key must be rejected"
+            );
+        }
     }
 
     #[test]
