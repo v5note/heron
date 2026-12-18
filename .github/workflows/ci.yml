@@ -201,11 +201,11 @@ jobs:
             esac
             if [[ "$(uname -s)" == MINGW* ]]; then
               bin="target/$target/release/heron.exe"
-              out="dist/heron_${VERSION}_${arch}-${os}.zip"
+              out="dist/heron-cli_${VERSION}_${arch}-${os}.zip"
               pwsh -NoProfile -Command "Compress-Archive -Path '$bin' -DestinationPath '$out'"
             else
               bin="target/$target/release/heron"
-              out="dist/heron_${VERSION}_${arch}-${os}.tar.gz"
+              out="dist/heron-cli_${VERSION}_${arch}-${os}.tar.gz"
               tar -C "target/$target/release" -czf "$out" heron
             fi
             ls -la "$out"
@@ -360,10 +360,10 @@ jobs:
               *)                 os=linux ;;
             esac
             if [[ "$(uname -s)" == MINGW* ]]; then
-              out="heron_${VERSION}_${arch}-${os}.zip"
+              out="heron-cli_${VERSION}_${arch}-${os}.zip"
               pwsh -NoProfile -Command "Compress-Archive -Path 'target/$target/release/heron.exe' -DestinationPath '$out'"
             else
-              out="heron_${VERSION}_${arch}-${os}.tar.gz"
+              out="heron-cli_${VERSION}_${arch}-${os}.tar.gz"
               tar -C "target/$target/release" -czf "$out" heron
             fi
             files+=("$out")

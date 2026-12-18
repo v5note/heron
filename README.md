@@ -308,10 +308,10 @@ The v0.2.0 desktop application adopts a **native macOS-style three-pane layout**
 
 | Platform | Archive | Contents |
 |---|---|---|
-| macOS (Apple Silicon) | `heron_0.3.0_aarch64-macos.tar.gz` | `heron` |
-| macOS (Intel) | `heron_0.3.0_x86_64-macos.tar.gz` | `heron` |
-| Windows x64 | `heron_0.3.0_x86_64-windows.zip` | `heron.exe` |
-| Linux x64 (glibc ≥ 2.35) | `heron_0.3.0_x86_64-linux.tar.gz` | `heron` |
+| macOS (Apple Silicon) | `heron-cli_0.3.0_aarch64-macos.tar.gz` | `heron` |
+| macOS (Intel) | `heron-cli_0.3.0_x86_64-macos.tar.gz` | `heron` |
+| Windows x64 | `heron-cli_0.3.0_x86_64-windows.zip` | `heron.exe` |
+| Linux x64 (glibc ≥ 2.35) | `heron-cli_0.3.0_x86_64-linux.tar.gz` | `heron` |
 
 ### 2. Install
 
@@ -319,7 +319,7 @@ The v0.2.0 desktop application adopts a **native macOS-style three-pane layout**
 
 ```bash
 mkdir -p ~/.local/bin
-curl -fsSL https://github.com/v5note/heron/releases/download/v0.3.0/heron_0.3.0_aarch64-macos.tar.gz \
+curl -fsSL https://github.com/v5note/heron/releases/download/v0.3.0/heron-cli_0.3.0_aarch64-macos.tar.gz \
   | tar -xz -C ~/.local/bin
 export PATH="$HOME/.local/bin:$PATH"   # append to ~/.zshrc or ~/.bashrc to persist
 ```
@@ -333,7 +333,7 @@ export PATH="$HOME/.local/bin:$PATH"   # append to ~/.zshrc or ~/.bashrc to pers
 ```powershell
 $dir = "$env:LOCALAPPDATA\Programs\heron"
 New-Item -ItemType Directory -Force $dir | Out-Null
-Invoke-WebRequest https://github.com/v5note/heron/releases/download/v0.3.0/heron_0.3.0_x86_64-windows.zip -OutFile "$env:TEMP\heron.zip"
+Invoke-WebRequest https://github.com/v5note/heron/releases/download/v0.3.0/heron-cli_0.3.0_x86_64-windows.zip -OutFile "$env:TEMP\heron.zip"
 Expand-Archive "$env:TEMP\heron.zip" -DestinationPath $dir
 [Environment]::SetEnvironmentVariable('Path', [Environment]::GetEnvironmentVariable('Path', 'User') + ";$dir", 'User')
 ```
