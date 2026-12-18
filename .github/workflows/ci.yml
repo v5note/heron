@@ -192,13 +192,20 @@ jobs:
             echo "::group::cargo build -p heron-cli --target $target"
             cargo build --release --locked -p heron-cli --target "$target"
             echo "::endgroup::"
+            # Friendlier than the raw Rust triple (no vendor field, no libc suffix).
+            arch="${target%%-*}"
+            case "$target" in
+              *-apple-darwin)    os=macos ;;
+              *-pc-windows-msvc) os=windows ;;
+              *)                 os=linux ;;
+            esac
             if [[ "$(uname -s)" == MINGW* ]]; then
               bin="target/$target/release/heron.exe"
-              out="dist/heron_${VERSION}_${target}.zip"
+              out="dist/heron_${VERSION}_${arch}-${os}.zip"
               pwsh -NoProfile -Command "Compress-Archive -Path '$bin' -DestinationPath '$out'"
             else
               bin="target/$target/release/heron"
-              out="dist/heron_${VERSION}_${target}.tar.gz"
+              out="dist/heron_${VERSION}_${arch}-${os}.tar.gz"
               tar -C "target/$target/release" -czf "$out" heron
             fi
             ls -la "$out"
@@ -345,11 +352,18 @@ jobs:
             echo "::group::cargo build -p heron-cli --target $target"
             cargo build --release --locked -p heron-cli --target "$target"
             echo "::endgroup::"
+            # Friendlier than the raw Rust triple (no vendor field, no libc suffix).
+            arch="${target%%-*}"
+            case "$target" in
+              *-apple-darwin)    os=macos ;;
+              *-pc-windows-msvc) os=windows ;;
+              *)                 os=linux ;;
+            esac
             if [[ "$(uname -s)" == MINGW* ]]; then
-              out="heron_${VERSION}_${target}.zip"
+              out="heron_${VERSION}_${arch}-${os}.zip"
               pwsh -NoProfile -Command "Compress-Archive -Path 'target/$target/release/heron.exe' -DestinationPath '$out'"
             else
-              out="heron_${VERSION}_${target}.tar.gz"
+              out="heron_${VERSION}_${arch}-${os}.tar.gz"
               tar -C "target/$target/release" -czf "$out" heron
             fi
             files+=("$out")
