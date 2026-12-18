@@ -445,9 +445,25 @@ code, .mono { font-family: "JetBrains Mono", "SF Mono", Menlo, monospace; }
 .hero-actions {
   margin-top: 32px;
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  align-items: center;
   justify-content: center;
-  gap: 12px;
+  gap: 10px;
+}
+.hero-actions .btn.lg {
+  height: 46px;
+  padding: 0 16px;
+  font-size: 14.5px;
+}
+.hero-actions .dl-split-main {
+  padding: 0 14px 0 16px;
+}
+.hero-actions .dl-split-toggle {
+  padding: 0 12px;
+}
+.hero-actions .btn.code-pill {
+  padding: 0 12px 0 14px;
+  font-size: 13px;
 }
 
 .metrics-bar {
@@ -1061,7 +1077,7 @@ code, .mono { font-family: "JetBrains Mono", "SF Mono", Menlo, monospace; }
   position: absolute;
   top: calc(100% + 10px);
   left: 0;
-  min-width: 310px;
+  min-width: 340px;
   max-width: calc(100vw - 36px);
   padding: 8px;
   border-radius: 16px;
@@ -1095,20 +1111,49 @@ code, .mono { font-family: "JetBrains Mono", "SF Mono", Menlo, monospace; }
 .dl-option {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 9px 11px;
+  gap: 6px;
+  padding: 4px;
   border-radius: 10px;
   color: var(--ink);
   transition: background 0.14s ease;
 }
-.dl-option:hover,
-.dl-option:focus-visible {
+.dl-option:hover {
   background: var(--surface-2);
-  outline: none;
 }
 .dl-option.active {
   background: var(--surface-2);
+}
+.dl-option-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 5px 7px;
+  border-radius: 8px;
+}
+.dl-option-main:focus-visible {
+  outline: 2px solid var(--highlight);
+  outline-offset: -1px;
+}
+.dl-option-cli {
+  flex-shrink: 0;
+  padding: 5px 9px;
+  border-radius: 7px;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--dim);
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  transition: color 0.14s ease, border-color 0.14s ease, background 0.14s ease;
+}
+.dl-option-cli:hover,
+.dl-option-cli:focus-visible {
+  color: var(--accent-ink);
+  background: var(--accent);
+  border-color: var(--accent);
+  outline: none;
 }
 .dl-option-info {
   display: flex;
@@ -1443,6 +1488,7 @@ code, .mono { font-family: "JetBrains Mono", "SF Mono", Menlo, monospace; }
 /* Responsive */
 @media (max-width: 1024px) {
   .nav-links { display: none; }
+  .hero-actions { flex-wrap: wrap; }
   .ai-grid { grid-template-columns: repeat(2, 1fr); }
   .ai-safety-bar { grid-template-columns: repeat(2, 1fr); }
   .topo-grid { grid-template-columns: 1fr; gap: 16px; }

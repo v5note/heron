@@ -105,6 +105,17 @@
               </div>
             </div>
           </div>
+          <a
+            id="kf-cli-btn"
+            class="btn ghost lg"
+            href="https://kingfisher-api.v5ai.xin/v1/releases/heron/download/latest/darwin-aarch64?artifact_type=cli"
+          >
+            <svg class="dl-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="4 17 10 11 4 5" />
+              <line x1="12" y1="19" x2="20" y2="19" />
+            </svg>
+            <span id="kf-cli-label">下载 CLI</span>
+          </a>
           <a class="btn ghost lg" href="#ai" data-i18n="hero.ctaAi">探索 Heron AI</a>
           <button class="btn code-pill lg mono copy-btn" type="button" data-copy="heron adopt --all --dry-run">
             <span>$ heron adopt --all --dry-run</span>
@@ -548,33 +559,41 @@
               <span>macOS</span>
               <span class="os-match-badge mono" data-i18n="dl.currentOs">当前系统</span>
             </div>
-            <div class="dl-files mono">Heron_0.3.0_aarch64.dmg<br />Heron_0.3.0_x64.dmg</div>
+            <div class="dl-files mono">Heron_0.3.0_aarch64.dmg · x64.dmg<br />heron-cli_0.3.0_aarch64-macos.tar.gz</div>
             <div class="dl-req" data-i18n="dl.macReq">Apple Silicon &amp; Intel · macOS 12+</div>
             <div class="dl-cta-row">
               <a class="dl-cta" href="https://kingfisher-api.v5ai.xin/v1/releases/heron/download/latest/darwin-aarch64" data-kf-platform="darwin-aarch64" data-i18n="dl.macArm">Apple Silicon →</a>
               <a class="dl-cta secondary" href="https://github.com/v5note/heron/releases/latest" data-kf-platform="darwin-x86_64" data-i18n="dl.macIntel">Intel x64 →</a>
+              <a class="dl-cta secondary" href="https://kingfisher-api.v5ai.xin/v1/releases/heron/download/latest/darwin-aarch64?artifact_type=cli" data-kf-cli-platform="darwin-aarch64" data-i18n="dl.cliMacArm">ARM64 CLI →</a>
+              <a class="dl-cta secondary" href="#download" data-kf-cli-platform="darwin-x86_64" data-i18n="dl.cliMacIntel">Intel CLI →</a>
             </div>
           </div>
 
-          <a class="dl-card" data-os-group="windows" href="https://github.com/v5note/heron/releases/latest" data-kf-platform="windows-x86_64">
+          <div class="dl-card" data-os-group="windows">
             <div class="dl-os">
               <span>Windows</span>
               <span class="os-match-badge mono" data-i18n="dl.currentOs">当前系统</span>
             </div>
-            <div class="dl-files mono">Heron_0.3.0_x64-setup.exe</div>
+            <div class="dl-files mono">Heron_0.3.0_x64-setup.exe<br />heron-cli_0.3.0_x86_64-windows.zip</div>
             <div class="dl-req" data-i18n="dl.winReq">Windows 10 1803+ · 内置 WebView2</div>
-            <span class="dl-cta" data-i18n="dl.btnDirect">立即下载 →</span>
-          </a>
+            <div class="dl-cta-row">
+              <a class="dl-cta" href="https://github.com/v5note/heron/releases/latest" data-kf-platform="windows-x86_64" data-i18n="dl.btnDirect">立即下载 →</a>
+              <a class="dl-cta secondary" href="https://kingfisher-api.v5ai.xin/v1/releases/heron/download/latest/windows-x86_64?artifact_type=cli" data-kf-cli-platform="windows-x86_64" data-i18n="dl.cliWin">Windows CLI →</a>
+            </div>
+          </div>
 
-          <a class="dl-card" data-os-group="linux" href="https://github.com/v5note/heron/releases/latest" data-kf-platform="linux-x86_64">
+          <div class="dl-card" data-os-group="linux">
             <div class="dl-os">
               <span>Linux</span>
               <span class="os-match-badge mono" data-i18n="dl.currentOs">当前系统</span>
             </div>
-            <div class="dl-files mono">Heron_0.3.0_amd64.AppImage<br />heron_0.3.0_amd64.deb</div>
+            <div class="dl-files mono">Heron_0.3.0_amd64.AppImage<br />heron_0.3.0_amd64.deb<br />heron-cli_0.3.0_x86_64-linux.tar.gz</div>
             <div class="dl-req" data-i18n="dl.linuxReq">x64 · WebKitGTK 4.1 &amp; GTK 3</div>
-            <span class="dl-cta" data-i18n="dl.btnDirect">立即下载 →</span>
-          </a>
+            <div class="dl-cta-row">
+              <a class="dl-cta" href="https://github.com/v5note/heron/releases/latest" data-kf-platform="linux-x86_64" data-i18n="dl.btnDirect">立即下载 →</a>
+              <a class="dl-cta secondary" href="https://kingfisher-api.v5ai.xin/v1/releases/heron/download/latest/linux-x86_64?artifact_type=cli" data-kf-cli-platform="linux-x86_64" data-i18n="dl.cliLinux">Linux CLI →</a>
+            </div>
+          </div>
         </div>
 
         <p class="dl-footnote" data-i18n-html="dl.note">

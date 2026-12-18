@@ -238,6 +238,10 @@
       'dl.linuxReq': 'x64 · WebKitGTK 4.1 & GTK 3',
       'dl.btnDirect': 'Download Now →',
       'dl.btn': 'Download on Releases →',
+      'dl.cliMacArm': 'ARM64 CLI →',
+      'dl.cliMacIntel': 'Intel CLI →',
+      'dl.cliWin': 'Windows CLI →',
+      'dl.cliLinux': 'Linux CLI →',
       'dl.note': 'Prerequisite: <strong>Git 2.38+</strong>. On first launch, right-click → Open on macOS or click "More info → Run anyway" on Windows. From v0.3.0 onward, updates download silently in the background via Kingfisher and are verified with <strong>minisign</strong> (<a href="https://github.com/v5note/heron/blob/main/docs/SIGNING.md" target="_blank" rel="noopener">Signing Docs</a>).',
       'footer.sub': 'MIT Open Source · AI-powered single source of truth for Agent Skills',
     },
@@ -409,6 +413,7 @@
   // Smart Platform Download (Kingfisher Release API)
   const KF_DOWNLOAD_BASE = 'https://kingfisher-api.v5ai.xin/v1/releases/heron/download/latest';
   const KF_QS = '';
+  const KF_CLI_QS = '?artifact_type=cli';
   const KF_PREFER_UNIVERSAL = false;
   const KF_PLATFORMS = [
     {
@@ -456,6 +461,10 @@
     return `${KF_DOWNLOAD_BASE}/${id}${KF_QS}`;
   }
 
+  function cliUrl(id) {
+    return `${KF_DOWNLOAD_BASE}/${id}${KF_CLI_QS}`;
+  }
+
   async function detectPlatform() {
     if (navigator.userAgentData && navigator.userAgentData.getHighEntropyValues) {
       try {
@@ -500,6 +509,19 @@
     if (labelEl && current) {
       labelEl.textContent = lang === 'zh' ? current.zhBtn : current.enBtn;
     }
+    const cliBtn = document.getElementById('kf-cli-btn');
+    const cliLabelEl = document.getElementById('kf-cli-label');
+    if (cliBtn && current) {
+      cliBtn.href = cliUrl(current.id);
+      const fullCliTitle = lang === 'zh'
+        ? `下载 Heron CLI (${current.zhName})`
+        : `Download Heron CLI (${current.enName})`;
+      cliBtn.title = fullCliTitle;
+      cliBtn.setAttribute('aria-label', fullCliTitle);
+    }
+    if (cliLabelEl) {
+      cliLabelEl.textContent = lang === 'zh' ? '下载 CLI' : 'Download CLI';
+    }
     if (toggle) {
       toggle.setAttribute('aria-label', lang === 'zh' ? '选择其他平台版本' : 'Choose another platform');
     }
@@ -507,8 +529,11 @@
     if (list) {
       list.innerHTML = '';
       KF_PLATFORMS.forEach((p) => {
+        const row = document.createElement('div');
+        row.className = `dl-option${p.id === selectedPlatform ? ' active' : ''}`;
+
         const a = document.createElement('a');
-        a.className = `dl-option${p.id === selectedPlatform ? ' active' : ''}`;
+        a.className = 'dl-option-main';
         a.href = platformUrl(p.id);
         a.setAttribute('role', 'menuitem');
         a.dataset.platform = p.id;
@@ -542,7 +567,25 @@
           updateDownloadUI();
           setMenuOpen(false);
         });
-        list.appendChild(a);
+
+        const cliLink = document.createElement('a');
+        cliLink.className = 'dl-option-cli mono';
+        cliLink.href = cliUrl(p.id);
+        cliLink.setAttribute('role', 'menuitem');
+        cliLink.textContent = 'CLI';
+        const cliTitle = lang === 'zh'
+          ? `下载 Heron CLI (${p.zhName})`
+          : `Download Heron CLI (${p.enName})`;
+        cliLink.title = cliTitle;
+        cliLink.setAttribute('aria-label', cliTitle);
+        cliLink.addEventListener('click', () => {
+          selectedPlatform = p.id;
+          updateDownloadUI();
+          setMenuOpen(false);
+        });
+
+        row.append(a, cliLink);
+        list.appendChild(row);
       });
     }
 
@@ -550,6 +593,10 @@
     document.querySelectorAll('[data-kf-platform]').forEach((el) => {
       const pid = el.dataset.kfPlatform;
       if (pid) el.setAttribute('href', platformUrl(pid));
+    });
+    document.querySelectorAll('[data-kf-cli-platform]').forEach((el) => {
+      const pid = el.dataset.kfCliPlatform;
+      if (pid) el.setAttribute('href', cliUrl(pid));
     });
     const activeGroup = detectedPlatform && KF_PLATFORM_MAP[detectedPlatform]
       ? KF_PLATFORM_MAP[detectedPlatform].group
