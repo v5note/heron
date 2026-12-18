@@ -386,12 +386,11 @@ pub fn content_hash(dir: &Path) -> Result<Hash> {
     Ok(heron_scan::fingerprint_dir(dir, &FingerprintOptions::default())?.hash)
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use std::fs;
 
-    #[cfg(unix)]
     #[test]
     fn copy_tree_keeps_symlinks_so_the_copy_hashes_like_the_source() {
         // `fingerprint_dir` counts every link's target string as content (never following it),
@@ -439,7 +438,6 @@ mod tests {
         );
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_cyclic_link_is_recreated_not_walked() {
         // The keep_links fallback used to recurse through a refused directory link with keep_links

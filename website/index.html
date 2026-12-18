@@ -3,10 +3,10 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Heron 苍鹭 v0.2 — Agent Skill，只留一份就够了</title>
-  <meta name="description" content="Heron 苍鹭是一款跨平台本地 Agent Skill 管理器（Rust + Tauri 2）。扫描 13 款 AI 编码客户端与自定义 Agent，收拢至受 Git 管理的单一真实源，通过关系星图按需投影，并以三方合并安全升级。" />
-  <meta property="og:title" content="Heron 苍鹭 — Agent Skill 的单一真实源" />
-  <meta property="og:description" content="把散落在 Claude Code、Cursor、Codex、Trae、Copilot 等 13 款 AI 客户端里的 Agent Skill 收拢成一份 Git 真实源。" />
+  <title>Heron 苍鹭 v0.3 — AI 驱动的 Agent Skill 单一真实源</title>
+  <meta name="description" content="Heron 苍鹭是一款跨平台本地 Agent Skill 管理器（Rust + Tauri 2）。全新 v0.3 引入 Heron AI 能力层，提供 AI 万能安装、双层安全审计、AI 三路冲突合并、Token 优化与项目推荐；扫描 13 款 AI 编码客户端与自定义 Agent，收拢至受 Git 管理的单一真实源。" />
+  <meta property="og:title" content="Heron 苍鹭 v0.3 — AI 驱动的 Agent Skill 单一真实源" />
+  <meta property="og:description" content="新增 Heron AI：AI 安装、双层安全审计、三路冲突合并、Token 瘦身与项目推荐。把散落在 13 款 AI 客户端里的 Skill 收拢成一份 Git 真实源。" />
   <meta property="og:image" content="./assets/promo-cover-landscape.png" />
   <link rel="icon" type="image/png" href="./assets/heron-icon.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -21,10 +21,11 @@
       <a href="#" class="brand">
         <span class="brand-mark"><img src="./assets/heron-icon.png" alt="Heron" /></span>
         <span class="brand-title" data-i18n="brand.name">Heron 苍鹭</span>
-        <span class="ver-pill mono">v0.2.1</span>
+        <span class="ver-pill mono">v0.3.0</span>
       </a>
 
       <nav class="nav-links" aria-label="Primary">
+        <a href="#ai" class="nav-ai-link"><span class="nav-ai-dot" aria-hidden="true"></span><span data-i18n="nav.ai">Heron AI</span></a>
         <a href="#video" data-i18n="nav.video">宣传片</a>
         <a href="#topology" data-i18n="nav.topology">一源拓扑</a>
         <a href="#features" data-i18n="nav.features">核心能力</a>
@@ -58,7 +59,7 @@
       <div class="wrap hero-inner">
         <div class="hero-badge mono">
           <span class="live-dot"></span>
-          <span data-i18n="hero.badge">v0.2.1 已发布 · Rust + Tauri 2 · macOS / Windows / Linux</span>
+          <span data-i18n="hero.badge">v0.3.0 已发布 · 新增 Heron AI · macOS / Windows / Linux</span>
         </div>
 
         <h1 class="hero-title" data-i18n-html="hero.title">
@@ -66,7 +67,7 @@
         </h1>
 
         <p class="hero-lead" data-i18n-html="hero.lead">
-          扫描本机 <strong>13 款 AI 编码客户端</strong>与自定义 Agent，去重收拢至 <code>~/.heron/skills/</code> 单一 Git 真实源；在<strong>关系星图</strong>中按需单向投影，以三方合并安全升级。
+          扫描本机 <strong>13 款 AI 编码客户端</strong>与自定义 Agent，收拢至 <code>~/.heron/skills/</code> 单一 Git 真实源；全新内置 <strong>Heron AI</strong>，提供万能安装、双层安全审计、AI 三路冲突合并与 Token 优化。
         </p>
 
         <div class="hero-actions">
@@ -104,7 +105,7 @@
               </div>
             </div>
           </div>
-          <a class="btn ghost lg" href="#video" data-i18n="hero.ctaVideo">▶ 观看 24s 宣传片</a>
+          <a class="btn ghost lg" href="#ai" data-i18n="hero.ctaAi">探索 Heron AI</a>
           <button class="btn code-pill lg mono copy-btn" type="button" data-copy="heron adopt --all --dry-run">
             <span>$ heron adopt --all --dry-run</span>
             <span class="copy-hint" data-i18n="common.copy">复制</span>
@@ -121,16 +122,16 @@
             <div class="metric-label" data-i18n="metrics.l2">内置 AI 客户端 + 自定义 Agent</div>
           </div>
           <div class="metric">
-            <div class="metric-val mono" data-i18n="metrics.v3">6 大市场</div>
-            <div class="metric-label" data-i18n="metrics.l3">统一检索、收藏与 Git 直装</div>
+            <div class="metric-val mono" data-i18n="metrics.v3">Heron AI</div>
+            <div class="metric-label" data-i18n="metrics.l3">安装 · 审计 · 三路合并 · 优化</div>
           </div>
           <div class="metric">
-            <div class="metric-val mono">5–15 MB</div>
-            <div class="metric-label" data-i18n="metrics.l4">原生安装包 · 零运行时依赖</div>
+            <div class="metric-val mono" data-i18n="metrics.v4">6 大市场</div>
+            <div class="metric-label" data-i18n="metrics.l4">统一检索、收藏与 Git 直装</div>
           </div>
         </div>
 
-        <!-- Real v0.2.0 Desktop App Showcase -->
+        <!-- Desktop App Showcase -->
         <div class="app-stage">
           <div class="app-toolbar">
             <div class="app-tabs" id="viewTabs" role="tablist">
@@ -146,23 +147,127 @@
           </div>
 
           <div class="app-window">
-            <img id="shotImg" src="./assets/v2-graph-light.webp" alt="Heron v0.2.0 Desktop Interface" />
+            <img id="shotImg" src="./assets/v2-graph-light.webp" alt="Heron Desktop Interface" />
           </div>
 
           <div class="app-foot">
             <span id="shotDesc">以彩色贝塞尔连线直观展示每个 Skill 与本机 Agent 的映射关系，支持焦点过滤与逐项开关。</span>
-            <span class="mono foot-tag" data-i18n="showcase.note">v0.2.0 实机截图 · 随顶栏浅/深色自动切换</span>
+            <span class="mono foot-tag" data-i18n="showcase.note">桌面端实机截图 · 随顶栏浅/深色自动切换</span>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- Section 1: Promo Video Theater -->
-    <section id="video" class="sec-band">
+    <!-- Section 1: Heron AI Capability Layer -->
+    <section id="ai" class="sec-band">
+      <div class="wrap">
+        <div class="sec-head">
+          <div class="kicker kicker-ai mono">01 · HERON AI · NEW IN v0.3</div>
+          <h2 class="sec-title" data-i18n="ai.title">Heron AI：可控、可审计、可回滚的 AI 技能助手</h2>
+          <p class="sec-desc" data-i18n-html="ai.desc">新增只读 <code>heron-ai</code> 能力层，接入 HTTP LLM 与本地 CLI Agent。所有写盘操作严格遵循 <strong>Plan → Preview → Apply</strong>，未配置 AI 时 100% 保留原生本地工作流。</p>
+        </div>
+
+        <div class="ai-grid">
+          <article class="ai-card">
+            <div class="ai-card-head">
+              <span class="ai-icon" aria-hidden="true">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.8H20l-4.9 3.6 1.9 5.8L12 14.6 7 18.2l1.9-5.8L4 8.8h6.1z"/></svg>
+              </span>
+              <span class="ai-pill-tag mono">INSTALL &amp; CREATE</span>
+            </div>
+            <h3 data-i18n="ai.c1Title">万能 AI 安装与生成</h3>
+            <p data-i18n-html="ai.c1Desc">从自然语言、网页 URL、Zip 压缩包或本地项目目录生成标准 Skill；安装前展示风险评分、同名冲突与 Token 估算，支持按客户端做 AI 格式适配并记录进 <code>heron.lock</code>。</p>
+            <div class="ai-cmd mono"><code>$ heron ai install &lt;url|zip|prompt&gt;</code></div>
+          </article>
+
+          <article class="ai-card">
+            <div class="ai-card-head">
+              <span class="ai-icon" aria-hidden="true">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M9 12l2 2 4-4"/></svg>
+              </span>
+              <span class="ai-pill-tag mono">SECURITY AUDIT</span>
+            </div>
+            <h3 data-i18n="ai.c2Title">双层安全审计与冲突体检</h3>
+            <p data-i18n-html="ai.c2Desc">静态规则引擎（隐藏 Unicode、shell 启动文件、<code>.env</code>、<code>authorized_keys</code>）结合 LLM 深度审计，支持安装后自动审计、中英文独立缓存，并在 Doctor 中检测和停用跨技能触发冲突。</p>
+            <div class="ai-cmd mono"><code>$ heron ai audit --all</code></div>
+          </article>
+
+          <article class="ai-card">
+            <div class="ai-card-head">
+              <span class="ai-icon" aria-hidden="true">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M13 6h3a2 2 0 0 1 2 2v7"/><line x1="6" y1="9" x2="6" y2="21"/></svg>
+              </span>
+              <span class="ai-pill-tag mono">3-WAY AI MERGE</span>
+            </div>
+            <h3 data-i18n="ai.c3Title">AI 三路冲突合并</h3>
+            <p data-i18n-html="ai.c3Desc">上游升级与本地提示词定制发生冲突时，基于 <code>base / ours / theirs</code> 智能融合双方改动，清晰列出保留/采纳清单、未决事项与置信度，支持预览后再落盘。</p>
+            <div class="ai-cmd mono"><code>$ heron resolve &lt;slug&gt; --take ai</code></div>
+          </article>
+
+          <article class="ai-card">
+            <div class="ai-card-head">
+              <span class="ai-icon" aria-hidden="true">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+              </span>
+              <span class="ai-pill-tag mono">TOKEN OPTIMIZE</span>
+            </div>
+            <h3 data-i18n="ai.c4Title">Token 瘦身与技能优化</h3>
+            <p data-i18n-html="ai.c4Desc">提供 <code>light / balanced / aggressive</code> 三档瘦身，自动抽离冗余参考文档并展示前后 Token 对比；应用前强制校验工作区干净，自动创建备份并执行保留策略。</p>
+            <div class="ai-cmd mono"><code>$ heron ai optimize &lt;slug&gt; --dry-run</code></div>
+          </article>
+
+          <article class="ai-card">
+            <div class="ai-card-head">
+              <span class="ai-icon" aria-hidden="true">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+              </span>
+              <span class="ai-pill-tag mono">SEMANTIC &amp; INBOX</span>
+            </div>
+            <h3 data-i18n="ai.c5Title">智能摘要与发现页收拢闭环</h3>
+            <p data-i18n-html="ai.c5Desc">批量补全双语摘要、标签与意图短语接入 <code>⌘K</code> 语义搜索；发现页自动生成 <code>merge / replace / liveBind / remove / hold</code> 采纳计划，支持暂存修复补丁随收拢一键应用。</p>
+            <div class="ai-cmd mono"><code>$ heron ai discover plan --dry-run</code></div>
+          </article>
+
+          <article class="ai-card">
+            <div class="ai-card-head">
+              <span class="ai-icon" aria-hidden="true">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>
+              </span>
+              <span class="ai-pill-tag mono">STACK RECOMMEND</span>
+            </div>
+            <h3 data-i18n="ai.c6Title">项目技术栈推荐</h3>
+            <p data-i18n-html="ai.c6Desc">基于项目依赖指纹识别技术栈，从公共库与市场精准推荐契合的 Skill 并估算新增 Token 预算，支持一键投影到目标项目并导出 <code>heron.lock</code>。</p>
+            <div class="ai-cmd mono"><code>$ heron ai recommend --dir . --apply</code></div>
+          </article>
+        </div>
+
+        <div class="ai-safety-bar">
+          <div class="ai-pillar">
+            <div class="ai-pillar-title" data-i18n="ai.p1Title">双提供方 · 流式可取消</div>
+            <div class="ai-pillar-desc" data-i18n="ai.p1Desc">支持 HTTP LLM 与本地 CLI Agent（可选模型、只读沙箱），流式回调进度并按进程组安全取消。</div>
+          </div>
+          <div class="ai-pillar">
+            <div class="ai-pillar-title" data-i18n="ai.p2Title">Plan → Preview → Apply</div>
+            <div class="ai-pillar-desc" data-i18n="ai.p2Desc">AI 仅生成只读建议方案，所有写入均需用户预览确认，并自动备份与 Git 留痕。</div>
+          </div>
+          <div class="ai-pillar">
+            <div class="ai-pillar-title" data-i18n="ai.p3Title">系统凭据库 + 自动脱敏</div>
+            <div class="ai-pillar-desc" data-i18n="ai.p3Desc">Keychain / secret-tool / DPAPI 存密钥；出站提示词自动脱敏 Token、裸 JWT 与 AWS 密钥。</div>
+          </div>
+          <div class="ai-pillar">
+            <div class="ai-pillar-title" data-i18n="ai.p4Title">SSRF 与归档攻击防护</div>
+            <div class="ai-pillar-desc" data-i18n="ai.p4Desc">拦截内网/云元数据/混淆 IPv4，纯 Rust 解压 Zip 校验软链、路径穿越与 32MB 炸弹上限。</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 2: Promo Video Theater -->
+    <section id="video" class="sec-plain">
       <div class="wrap">
         <div class="sec-head split-head">
           <div>
-            <div class="kicker mono">01 · PRODUCT FILM</div>
+            <div class="kicker mono">02 · PRODUCT FILM</div>
             <h2 class="sec-title" data-i18n="video.title">24 秒看懂 Heron，48 秒完整巡礼</h2>
             <p class="sec-desc" data-i18n="video.desc">从散落重复的隐藏目录，到一键收拢、关系星图投影、6 大市场安装与三方合并升级，全流程实机演示。</p>
           </div>
@@ -191,11 +296,11 @@
       </div>
     </section>
 
-    <!-- Section 2: Interactive Single-Source Topology -->
-    <section id="topology" class="sec-plain">
+    <!-- Section 3: Interactive Single-Source Topology -->
+    <section id="topology" class="sec-band">
       <div class="wrap">
         <div class="sec-head">
-          <div class="kicker mono">02 · SINGLE-SOURCE TOPOLOGY</div>
+          <div class="kicker mono">03 · SINGLE-SOURCE TOPOLOGY</div>
           <h2 class="sec-title" data-i18n="topo.title">一源多投：看清磁盘上真正发生了什么</h2>
           <p class="sec-desc" data-i18n="topo.desc">点击切换「收拢 / 分发 / 升级」，直观查看散落目录、单一真实源与 13 款 AI 客户端之间的单向数据流。</p>
         </div>
@@ -222,7 +327,7 @@
                 <span class="pill-tag warn" data-i18n="topo.l2Tag">重复副本</span>
               </div>
               <div class="topo-node mono" id="l3">
-                <span data-i18n="topo.l3Name">GitHub · 6 大市场</span>
+                <span data-i18n="topo.l3Name">GitHub · 6 大市场 · AI</span>
                 <span class="pill-tag info" data-i18n="topo.l3Tag">上游</span>
               </div>
             </div>
@@ -269,11 +374,11 @@
       </div>
     </section>
 
-    <!-- Section 3: Deep Feature Showcase (Alternating Splits) -->
-    <section id="features" class="sec-band">
+    <!-- Section 4: Deep Feature Showcase (Alternating Splits) -->
+    <section id="features" class="sec-plain">
       <div class="wrap">
         <div class="sec-head">
-          <div class="kicker mono">03 · DESIGNED FOR REAL WORKFLOWS</div>
+          <div class="kicker mono">04 · DESIGNED FOR REAL WORKFLOWS</div>
           <h2 class="sec-title" data-i18n="feat.title">围绕真实工程痛点打磨的每一处细节</h2>
         </div>
 
@@ -295,21 +400,21 @@
             </div>
           </article>
 
-          <!-- Feature 2: 3-Way Git Merge & Lockfile -->
+          <!-- Feature 2: 3-Way Git Merge & AI Conflict Resolve -->
           <article class="feature-row reverse">
             <div class="feature-copy">
-              <span class="feat-eyebrow mono">PER-SKILL GIT · 3-WAY MERGE</span>
-              <h3 data-i18n="feat.f2Title">三方合并安全升级，本地提示词改动绝不丢失</h3>
-              <p data-i18n-html="feat.f2Desc">每个纳管的 Skill 都是独立 Git 仓库（main 工作分支 + upstream 上游镜像 + v* 版本标签）。升级通过 <code>git merge-tree --write-tree</code> 在内存中完成三方合并，绝不污染工作区；遇冲突进入逐文件可视化合并，并随时支持 <code>heron rollback</code> 一键回滚。</p>
+              <span class="feat-eyebrow mono">PER-SKILL GIT · AI 3-WAY MERGE</span>
+              <h3 data-i18n="feat.f2Title">三方合并 + AI 冲突融合，本地提示词绝不丢失</h3>
+              <p data-i18n-html="feat.f2Desc">每个纳管的 Skill 都是独立 Git 仓库（main 工作分支 + upstream 上游镜像 + v* 版本标签）。升级通过 <code>git merge-tree --write-tree</code> 在内存中完成三方合并；遇冲突可一键调用 <strong>AI 三路合并</strong>（<code>resolve --take ai</code>）或可视化逐文件裁决，并随时支持 <code>heron rollback</code> 精确按 tag 回滚。</p>
               <ul class="feat-list">
-                <li data-i18n="feat.f2p1">v0.2.0 后台异步检查更新，流式推送进度且随时可取消</li>
-                <li data-i18n-html="feat.f2p2">导出无绝对路径的 <code>heron.lock</code>，团队新成员一行复现</li>
-                <li data-i18n-html="feat.f2p3">回收站支持 <code>SKILL.md</code> 预览与单项/批量还原</li>
+                <li data-i18n="feat.f2p1">Semver 升级道自动拦截跨 major 跳变，后台静默检查更新并流式推送进度</li>
+                <li data-i18n-html="feat.f2p2">导出无绝对路径的 <code>heron.lock</code>（含 AI 远程来源），团队新成员一行复现</li>
+                <li data-i18n-html="feat.f2p3">备份自动保留策略 + 回收站 <code>SKILL.md</code> 预览与安全还原</li>
               </ul>
             </div>
             <div class="feature-visual merge-diagram-card">
               <div class="merge-head">
-                <span class="mono">code-review · git merge-tree</span>
+                <span class="mono">code-review · git merge-tree + AI</span>
                 <span class="pill-tag good mono">v1.3 ✓ Auto-Merged</span>
               </div>
               <svg class="merge-svg" viewBox="0 0 560 220" role="img" aria-label="Three-way Git merge diagram">
@@ -327,23 +432,23 @@
                 <text x="488" y="152" text-anchor="middle" font-size="13" font-weight="700" fill="currentColor">v1.3</text>
               </svg>
               <div class="merge-cli mono">
-                <div><span class="c-prompt">$</span> heron upgrade code-review</div>
-                <div class="c-good">✓ 三方合并完成 · 保留 3 处本地改动 · 已打标签 v1.3</div>
+                <div><span class="c-prompt">$</span> heron upgrade code-review &amp;&amp; heron resolve code-review --take ai</div>
+                <div class="c-good">✓ AI 三路合并完成 · 保留 3 处本地改动 · 已打标签 v1.3</div>
                 <div><span class="c-prompt">$</span> heron lock export &amp;&amp; heron lock apply --file heron.lock</div>
               </div>
             </div>
           </article>
 
-          <!-- Feature 3: 6 Markets & Cmd+K -->
+          <!-- Feature 3: 6 Markets, AI Install & Cmd+K Semantic Search -->
           <article class="feature-row">
             <div class="feature-copy">
-              <span class="feat-eyebrow mono">6 MARKETS · ⌘K QUICK SEARCH</span>
-              <h3 data-i18n="feat.f3Title">6 大市场一框直搜，⌘K 全局秒找</h3>
-              <p data-i18n="feat.f3Desc">内置对接 skills.sh、ClawHub、Qoder、SkillHub、ModelScope 与 SkillsMP，诚实区分「应用内可检索直装」与「浏览器引导」；支持任意 GitHub / GitLab / Monorepo 子目录链接直装，或收入收藏夹一键分发到多个 Agent。</p>
+              <span class="feat-eyebrow mono">6 MARKETS · ⌘K SEMANTIC SEARCH</span>
+              <h3 data-i18n="feat.f3Title">6 大市场一框直搜，⌘K 语义秒找与 AI 新建</h3>
+              <p data-i18n="feat.f3Desc">内置对接 skills.sh、ClawHub、Qoder、SkillHub、ModelScope 与 SkillsMP，支持任意 GitHub / GitLab / Monorepo 子目录链接直装，或在发现与安装页直接切换 AI 模式，从网页、Zip 压缩包或一句话描述生成标准 Skill。</p>
               <ul class="feat-list">
-                <li data-i18n-html="feat.f3p1">全局 <code>⌘K</code> / <code>Ctrl+K</code> 快捷搜索，瞬时定位已纳管与待收拢 Skill</li>
-                <li data-i18n-html="feat.f3p2">批量收拢弹窗提供 <code>dry-run</code> 完整变更清单，确认后再执行</li>
-                <li data-i18n-html="feat.f3p3">内置安全契约：操作前强制全量备份，遇非受管目录拒绝覆盖（<code>E_NOT_MANAGED</code>）</li>
+                <li data-i18n-html="feat.f3p1">全局 <code>⌘K</code> / <code>Ctrl+K</code> 接入 AI 摘要与意图词，支持语义检索与一键 AI 新建</li>
+                <li data-i18n-html="feat.f3p2">批量收拢弹窗支持 AI 采纳计划与 <code>dry-run</code> 清单预览，确认后再执行</li>
+                <li data-i18n-html="feat.f3p3">内置安全契约：per-slug 跨进程锁 + 操作前全量备份，拒绝静默覆盖（<code>E_NOT_MANAGED</code>）</li>
               </ul>
             </div>
             <div class="feature-visual visual-stack">
@@ -355,13 +460,13 @@
       </div>
     </section>
 
-    <!-- Section 4: 13 AI Clients & 4 Projection Modes -->
-    <section id="clients" class="sec-plain">
+    <!-- Section 5: 13 AI Clients & 4 Projection Modes -->
+    <section id="clients" class="sec-band">
       <div class="wrap">
         <div class="sec-head">
-          <div class="kicker mono">04 · CLIENTS &amp; PROJECTION MODES</div>
+          <div class="kicker mono">05 · CLIENTS &amp; PROJECTION MODES</div>
           <h2 class="sec-title" data-i18n="clients.title">13 款内置 AI 客户端 + 自定义 Agent，4 种跨平台投影</h2>
-          <p class="sec-desc" data-i18n="clients.desc">通过复合信号诚实探测本机已安装工具，未安装的工具绝不伪造生效；还可一键接入未知目录或手动添加自定义 Agent。</p>
+          <p class="sec-desc" data-i18n="clients.desc">通过复合信号诚实探测本机已安装工具，未安装的工具绝不伪造生效；还可一键接入未知目录或手动添加自定义 Agent，并支持投影时按客户端做 AI 格式适配。</p>
         </div>
 
         <div class="clients-grid">
@@ -408,26 +513,27 @@
               <code class="mode-name">copy</code>
               <span class="pill-tag warn mono">Drift Guard</span>
             </div>
-            <p data-i18n="modes.m4">单向受管副本，内置漂移检测（E_DRIFTED），绝不静默覆盖。</p>
+            <p data-i18n="modes.m4">受管副本，支持陈旧/本地编辑三方检测与 unproject --force 移入回收站解锁。</p>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- Section 5: CLI & Cross-Platform Download -->
-    <section id="download" class="sec-band">
+    <!-- Section 6: CLI & Cross-Platform Download -->
+    <section id="download" class="sec-plain">
       <div class="wrap">
         <div class="sec-head">
-          <div class="kicker mono">05 · CLI &amp; DOWNLOAD</div>
+          <div class="kicker mono">06 · CLI &amp; DOWNLOAD</div>
           <h2 class="sec-title" data-i18n="dl.title">GUI 与 CLI 同构内核，全平台免费开源</h2>
-          <p class="sec-desc" data-i18n-html="dl.desc">所有核心命令支持 <code>--json</code> 与 <code>--data-dir</code> 隔离运行；桌面端支持应用内 minisign 公钥验签自动更新。</p>
+          <p class="sec-desc" data-i18n-html="dl.desc">所有核心与 AI 命令均支持 <code>--json</code> 与 <code>--data-dir</code> 隔离运行；桌面端支持后台静默检查下载与 minisign 公钥验签一键重启更新。</p>
         </div>
 
         <div class="terminal-box">
           <div class="term-bar">
             <div class="term-dots"><i></i><i></i><i></i></div>
             <div class="term-tabs" id="cliTabs">
-              <button class="t-tab active" data-cli="adopt" type="button" data-i18n="cli.t1">极速收拢</button>
+              <button class="t-tab active" data-cli="ai" type="button" data-i18n="cli.tAi">Heron AI</button>
+              <button class="t-tab" data-cli="adopt" type="button" data-i18n="cli.t1">极速收拢</button>
               <button class="t-tab" data-cli="upgrade" type="button" data-i18n="cli.t2">三方合并升级</button>
               <button class="t-tab" data-cli="lock" type="button" data-i18n="cli.t3">团队锁文件</button>
             </div>
@@ -442,7 +548,7 @@
               <span>macOS</span>
               <span class="os-match-badge mono" data-i18n="dl.currentOs">当前系统</span>
             </div>
-            <div class="dl-files mono">Heron_0.2.1_aarch64.dmg<br />Heron_0.2.1_x64.dmg</div>
+            <div class="dl-files mono">Heron_0.3.0_aarch64.dmg<br />Heron_0.3.0_x64.dmg</div>
             <div class="dl-req" data-i18n="dl.macReq">Apple Silicon &amp; Intel · macOS 12+</div>
             <div class="dl-cta-row">
               <a class="dl-cta" href="https://kingfisher-api.v5ai.xin/v1/releases/heron/download/latest/darwin-aarch64" data-kf-platform="darwin-aarch64" data-i18n="dl.macArm">Apple Silicon →</a>
@@ -455,7 +561,7 @@
               <span>Windows</span>
               <span class="os-match-badge mono" data-i18n="dl.currentOs">当前系统</span>
             </div>
-            <div class="dl-files mono">Heron_0.2.1_x64-setup.exe</div>
+            <div class="dl-files mono">Heron_0.3.0_x64-setup.exe</div>
             <div class="dl-req" data-i18n="dl.winReq">Windows 10 1803+ · 内置 WebView2</div>
             <span class="dl-cta" data-i18n="dl.btnDirect">立即下载 →</span>
           </a>
@@ -463,17 +569,16 @@
           <a class="dl-card" data-os-group="linux" href="https://github.com/v5note/heron/releases/latest" data-kf-platform="linux-x86_64">
             <div class="dl-os">
               <span>Linux</span>
-              <span class="new-badge mono">NEW</span>
               <span class="os-match-badge mono" data-i18n="dl.currentOs">当前系统</span>
             </div>
-            <div class="dl-files mono">Heron_0.2.1_amd64.AppImage<br />heron_0.2.1_amd64.deb</div>
+            <div class="dl-files mono">Heron_0.3.0_amd64.AppImage<br />heron_0.3.0_amd64.deb</div>
             <div class="dl-req" data-i18n="dl.linuxReq">x64 · WebKitGTK 4.1 &amp; GTK 3</div>
             <span class="dl-cta" data-i18n="dl.btnDirect">立即下载 →</span>
           </a>
         </div>
 
         <p class="dl-footnote" data-i18n-html="dl.note">
-          环境要求：本机已安装 <strong>Git 2.38+</strong>。首次打开如遇系统未签名提示，macOS 请右键「打开」，Windows 请点「更多信息 → 仍要运行」；后续应用内更新均经过内置 <strong>minisign 公钥验签</strong>（<a href="https://github.com/v5note/heron/blob/main/docs/SIGNING.md" target="_blank" rel="noopener">签名说明</a>）。
+          环境要求：本机已安装 <strong>Git 2.38+</strong>。首次打开如遇系统未签名提示，macOS 请右键「打开」，Windows 请点「更多信息 → 仍要运行」；升级至 v0.3.0 后将通过 Kingfisher 自动后台下载更新并经内置 <strong>minisign 公钥验签</strong>（<a href="https://github.com/v5note/heron/blob/main/docs/SIGNING.md" target="_blank" rel="noopener">签名说明</a>）。
         </p>
       </div>
     </section>
@@ -485,7 +590,7 @@
         <img src="./assets/heron-icon.png" alt="Heron" />
         <div>
           <strong>Heron 苍鹭</strong>
-          <div class="footer-sub" data-i18n="footer.sub">MIT 开源 · 把散落的 Agent Skill 收拢成一份真实源</div>
+          <div class="footer-sub" data-i18n="footer.sub">MIT 开源 · AI 驱动的 Agent Skill 单一真实源</div>
         </div>
       </div>
       <div class="footer-links mono">

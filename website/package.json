@@ -1,6 +1,6 @@
 {
   "name": "heron-website",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "private": true,
   "description": "Heron 官方网站（静态站点）构建脚本",
   "type": "module",
