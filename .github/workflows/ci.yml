@@ -192,7 +192,7 @@ jobs:
             echo "::group::cargo build -p heron-cli --target $target"
             cargo build --release --locked -p heron-cli --target "$target"
             echo "::endgroup::"
-            if [ "$(uname -s)" = MINGW* ]; then
+            if [[ "$(uname -s)" == MINGW* ]]; then
               bin="target/$target/release/heron.exe"
               out="dist/heron_${VERSION}_${target}.zip"
               pwsh -NoProfile -Command "Compress-Archive -Path '$bin' -DestinationPath '$out'"
@@ -345,7 +345,7 @@ jobs:
             echo "::group::cargo build -p heron-cli --target $target"
             cargo build --release --locked -p heron-cli --target "$target"
             echo "::endgroup::"
-            if [ "$(uname -s)" = MINGW* ]; then
+            if [[ "$(uname -s)" == MINGW* ]]; then
               out="heron_${VERSION}_${target}.zip"
               pwsh -NoProfile -Command "Compress-Archive -Path 'target/$target/release/heron.exe' -DestinationPath '$out'"
             else
