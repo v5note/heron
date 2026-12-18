@@ -674,6 +674,15 @@ pub fn clear_backups(ctx: &mut Ctx) -> Result<PruneReport> {
 }
 
 fn copy_tree_preserving_backup(src: &Path, dst: &Path) -> Result<()> {
+    copy_tree_preserving_backup_impl(src, dst, true)
+}
+
+/// `keep_links` = recreate symlinks verbatim. The adopt/backup pipeline now stores links, so
+/// restore must carry them too — dropping them would make the restored skill hash differently from
+/// both the backup and the fingerprint that dedup/verify read. When a link cannot be recreated the
+/// target is materialized as content by recursing with `keep_links = false`, which *drops* nested
+/// links — that is the bound stopping a cyclic link (`assets -> ..`) from walking forever.
+fn copy_tree_preserving_backup_impl(src: &Path, dst: &Path, keep_links: bool) -> Result<()> {
     std::fs::create_dir_all(dst).map_err(|e| {
         HeronError::from(
             ErrorCode::Permission
@@ -714,10 +723,36 @@ fn copy_tree_preserving_backup(src: &Path, dst: &Path) -> Result<()> {
             )
         })?;
         if meta.file_type().is_symlink() {
-            continue;
-        }
-        if meta.is_dir() {
-            copy_tree_preserving_backup(&from, &to)?;
+            if !keep_links {
+                continue;
+            }
+            let target = std::fs::read_link(&from).map_err(|e| {
+                HeronError::from(
+                    ErrorCode::Permission
+                        .msg()
+                        .with("path", from.display().to_string())
+                        .with("detail", e.to_string()),
+                )
+            })?;
+            if !heron_platform::link::recreate_symlink(&from, &target, &to) {
+                // Platform refused: materialize the target as content, bounded (no further links).
+                match std::fs::metadata(&from) {
+                    Ok(m) if m.is_dir() => copy_tree_preserving_backup_impl(&from, &to, false)?,
+                    Ok(_) => {
+                        std::fs::copy(&from, &to).map_err(|e| {
+                            HeronError::from(
+                                ErrorCode::Permission
+                                    .msg()
+                                    .with("path", to.display().to_string())
+                                    .with("detail", e.to_string()),
+                            )
+                        })?;
+                    }
+                    Err(_) => {}
+                }
+            }
+        } else if meta.is_dir() {
+            copy_tree_preserving_backup_impl(&from, &to, keep_links)?;
         } else if meta.is_file() {
             std::fs::copy(&from, &to).map_err(|e| {
                 HeronError::from(

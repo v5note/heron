@@ -170,6 +170,41 @@ fn restore_copies_into_store_and_rejects_conflict() {
     assert_eq!(err.code(), "E_SLUG_CONFLICT");
 }
 
+#[cfg(unix)]
+#[test]
+fn restore_carries_symlinks_the_backup_was_written_with() {
+    // The adopt pipeline writes backups via the link-preserving copy_tree, so a snapshot may hold
+    // symlinks. Restoring had been dropping them, leaving the store copy hashing differently from
+    // both the snapshot and the fingerprint dedup/verify read. Restore must mirror the snapshot.
+    let env = Env::new();
+    let mut ctx = env.ctx();
+
+    let dir = seed_backup(&ctx, "2026-12-03T00-00-00-000Z", "adopt-delta", "delta", 0);
+    fs::create_dir_all(dir.join("references")).unwrap();
+    fs::write(dir.join("references/real.md"), "target").unwrap();
+    std::os::unix::fs::symlink("references/real.md", dir.join("alias.md")).unwrap();
+    std::os::unix::fs::symlink("gone.md", dir.join("dangling.md")).unwrap();
+
+    let id = backups::list_backups(&ctx).unwrap().entries[0].id.clone();
+    let _ = backups::restore_backup(&mut ctx, &id).unwrap();
+
+    let stored = ctx.skill_path("delta");
+    assert_eq!(
+        fs::read_link(stored.join("alias.md")).unwrap(),
+        PathBuf::from("references/real.md"),
+        "the relative link is restored verbatim"
+    );
+    assert!(
+        fs::read_link(stored.join("dangling.md")).is_ok(),
+        "even a dangling link survives the restore"
+    );
+    assert_eq!(
+        heron_service::adopt::content_hash(&dir).unwrap(),
+        heron_service::adopt::content_hash(&stored).unwrap(),
+        "the restored store copy hashes like the snapshot it came from"
+    );
+}
+
 #[test]
 fn poisoned_frontmatter_name_is_normalized_before_restore() {
     let env = Env::new();

@@ -267,6 +267,14 @@ fn ends_with_components(path: &Path, suffix: &Path) -> bool {
 }
 
 pub fn copy_tree(from: &Path, to: &Path) -> Result<()> {
+    copy_tree_impl(from, to, true)
+}
+
+/// `keep_links` = recreate symlinks verbatim (fingerprint counts them as content). When a link
+/// cannot be recreated the target is materialized as plain content by recursing with
+/// `keep_links = false`, which then *drops* nested links — that is what bounds the fallback against
+/// a cyclic directory link (`assets -> ..`), so it can never walk forever.
+fn copy_tree_impl(from: &Path, to: &Path, keep_links: bool) -> Result<()> {
     std::fs::create_dir_all(to).map_err(|e| {
         heron_core::HeronError::from(
             heron_core::ErrorCode::Permission
@@ -302,13 +310,14 @@ pub fn copy_tree(from: &Path, to: &Path) -> Result<()> {
             if entry.file_name() == ".git" {
                 continue;
             }
-            copy_tree(&entry.path(), &dst)?;
+            copy_tree_impl(&entry.path(), &dst, keep_links)?;
         } else if ty.is_symlink() {
             // A link is content: `fingerprint_dir` hashes its target string, and callers like
             // adopt's Replace placement delete the original directory after copying. Recreate the
-            // link verbatim — walking it could loop, dropping it loses it. If the platform refuses
-            // the link (Windows without privileges or developer mode), fall back to what the link
-            // actually points at rather than failing the whole copy.
+            // link verbatim — walking it could loop, dropping it loses it.
+            if !keep_links {
+                continue;
+            }
             let target = std::fs::read_link(entry.path()).map_err(|e| {
                 heron_core::HeronError::from(
                     heron_core::ErrorCode::Permission
@@ -318,8 +327,11 @@ pub fn copy_tree(from: &Path, to: &Path) -> Result<()> {
                 )
             })?;
             if !recreate_link(&entry.path(), &target, &dst) {
+                // The platform refused the link (Windows without privileges, or a filesystem with
+                // no symlink support): materialize the *content* it points at rather than failing
+                // the whole copy — but bounded, so a cyclic link terminates (see `keep_links`).
                 match std::fs::metadata(entry.path()) {
-                    Ok(meta) if meta.is_dir() => copy_tree(&entry.path(), &dst)?,
+                    Ok(meta) if meta.is_dir() => copy_tree_impl(&entry.path(), &dst, false)?,
                     Ok(_) => {
                         std::fs::copy(entry.path(), &dst).map_err(|e| {
                             heron_core::HeronError::from(
@@ -424,6 +436,38 @@ mod tests {
             content_hash(src.path()).unwrap(),
             content_hash(dst.path()).unwrap(),
             "the store copy must hash exactly like the adopted source"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_cyclic_link_is_recreated_not_walked() {
+        // The keep_links fallback used to recurse through a refused directory link with keep_links
+        // still on, so `assets -> ..` looped forever on a filesystem without symlink support. The
+        // fix: the keep path recreates the link verbatim (never walks), and the drop path
+        // (keep_links=false) skips links so it can't loop either.
+        let src = tempfile::tempdir().unwrap();
+        fs::create_dir_all(src.path().join("assets")).unwrap();
+        fs::write(src.path().join("SKILL.md"), "x").unwrap();
+        std::os::unix::fs::symlink("..", src.path().join("assets/loop")).unwrap();
+
+        let keep = tempfile::tempdir().unwrap();
+        copy_tree(src.path(), keep.path()).unwrap();
+        assert_eq!(
+            fs::read_link(keep.path().join("assets/loop")).unwrap(),
+            PathBuf::from(".."),
+            "kept verbatim as a link"
+        );
+
+        let bounded = tempfile::tempdir().unwrap();
+        copy_tree_impl(src.path(), bounded.path(), false).unwrap();
+        assert!(
+            !bounded
+                .path()
+                .join("assets/loop")
+                .symlink_metadata()
+                .is_ok(),
+            "the drop path skips the cyclic link, it never walks it"
         );
     }
 }

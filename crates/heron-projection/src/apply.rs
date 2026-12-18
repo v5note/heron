@@ -206,20 +206,11 @@ fn inode_kind(path: &Path) -> Result<String> {
 }
 
 /// Copy `from` into `to` via a temp sibling + rename, so a crash never leaves a partial copy.
-/// Symlinks inside the tree are skipped — the projection-copy shape, where the store copy is the
-/// authority the client copy mirrors.
+/// Symlinks are recreated verbatim: a copy-mode projection mirror must hash exactly like the store
+/// it snapshots, or `verify` reads the missing links as the copy being `Modified` forever. A link
+/// the platform refuses falls back to its content, materialized without following further links so a
+/// cyclic link cannot loop the walk.
 pub fn copy_tree_atomic(from: &Path, to: &Path) -> Result<()> {
-    copy_tree_atomic_impl(from, to, false)
-}
-
-/// Same atomic shape, but recreates every symlink verbatim. For copies that become the *only*
-/// remaining one — the cross-device trash fallback in `detected_ops`, which deletes the original
-/// right after — a dropped link is lost user data, not a mirror detail.
-pub fn copy_tree_atomic_keep_links(from: &Path, to: &Path) -> Result<()> {
-    copy_tree_atomic_impl(from, to, true)
-}
-
-fn copy_tree_atomic_impl(from: &Path, to: &Path, keep_links: bool) -> Result<()> {
     let parent = to.parent().ok_or_else(|| {
         heron_core::HeronError::from(
             ErrorCode::Permission
@@ -236,7 +227,7 @@ fn copy_tree_atomic_impl(from: &Path, to: &Path, keep_links: bool) -> Result<()>
 
     let temp = parent.join(format!(".{}.heron-tmp", file_name(to)?));
     let _ = std::fs::remove_dir_all(&temp);
-    copy_dir_recursive(from, &temp, keep_links)?;
+    copy_dir_recursive(from, &temp, true)?;
 
     // Replace the destination (it is either absent or a managed copy the caller vetted).
     if to.exists() {
@@ -258,6 +249,9 @@ fn copy_tree_atomic_impl(from: &Path, to: &Path, keep_links: bool) -> Result<()>
     Ok(())
 }
 
+/// `keep_links` = recreate symlinks verbatim (they are content, see [`copy_tree_atomic`]). The
+/// refusal fallback recurses with `keep_links = false`, which then drops nested links — that is the
+/// bound that stops a cyclic directory link (`assets -> ..`) from walking forever.
 fn copy_dir_recursive(from: &Path, to: &Path, keep_links: bool) -> Result<()> {
     std::fs::create_dir_all(to).map_err(|e| {
         ErrorCode::Permission
@@ -311,7 +305,8 @@ fn copy_dir_recursive(from: &Path, to: &Path, keep_links: bool) -> Result<()> {
                     .with("detail", e.to_string())
             })?;
         }
-        // Symlinks inside a projection mirror are skipped: the store copy is the authority.
+        // A symlink in the bounded fallback (`keep_links = false`) falls through and is dropped —
+        // that is what stops a cyclic link from looping the walk.
     }
     Ok(())
 }
@@ -374,18 +369,21 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn only_the_link_keeping_copy_carries_symlinks_through() {
-        // The trash fallback deletes the original after copying: there, a dropped symlink is lost
-        // data. The projection mirror may keep skipping links (the store is the authority), but the
-        // two shapes must not be conflated.
+    fn copy_tree_atomic_carries_symlinks_verbatim() {
+        // A copy-mode mirror must reproduce the store byte-for-byte or verify reads the missing
+        // links as `Modified`. Relative stays relative, dir links stay links, and a cyclic link
+        // (recreated, never walked) does not hang the copy.
         let src = tempfile::tempdir().unwrap();
         std::fs::write(src.path().join("SKILL.md"), "body").unwrap();
         std::os::unix::fs::symlink("SKILL.md", src.path().join("alias.md")).unwrap();
         std::os::unix::fs::symlink("/outside", src.path().join("ext")).unwrap();
+        // Self-referential: recreating it verbatim is the whole point — walking it would loop.
+        std::os::unix::fs::symlink("..", src.path().join("loop")).unwrap();
 
-        let keep = tempfile::tempdir().unwrap();
-        let dest = keep.path().join("trashed");
-        copy_tree_atomic_keep_links(src.path(), &dest).unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let dest = tmp.path().join("mirror");
+        copy_tree_atomic(src.path(), &dest).unwrap();
+
         assert_eq!(
             std::fs::read_link(dest.join("alias.md")).unwrap(),
             PathBuf::from("SKILL.md"),
@@ -393,15 +391,12 @@ mod tests {
         );
         assert!(
             std::fs::read_link(dest.join("ext")).is_ok(),
-            "dir links stay links"
+            "dir links stay links, never walked"
         );
-
-        let mirror = tempfile::tempdir().unwrap();
-        let dest = mirror.path().join("mirror");
-        copy_tree_atomic(src.path(), &dest).unwrap();
-        assert!(
-            !dest.join("alias.md").exists(),
-            "the projection mirror keeps its documented skip"
+        assert_eq!(
+            std::fs::read_link(dest.join("loop")).unwrap(),
+            PathBuf::from(".."),
+            "a cyclic link is recreated as a link, so the walk terminates"
         );
     }
 
