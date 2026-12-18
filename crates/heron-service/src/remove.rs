@@ -199,20 +199,25 @@ fn resolve_trash_dir(ctx: &Ctx, trash_id: &str) -> Result<PathBuf> {
 }
 
 fn parse_deleted_at(id: &str) -> Option<String> {
-    let idx = id.rfind("-20")?;
-    let s = &id[idx + 1..];
-    let b = s.as_bytes();
-    if b.len() >= 19
-        && b[4] == b'-'
-        && b[7] == b'-'
-        && b[10] == b'T'
-        && b[13] == b'-'
-        && b[16] == b'-'
-    {
-        Some(format!("{}:{}:{}Z", &s[..13], &s[14..16], &s[17..19]))
-    } else {
-        None
+    // The stamp embeds dashes everywhere (`2026-12-18T13-45-20-123456789Z`), so `-20` also
+    // occurs at a minutes/seconds/frac boundary. Take the *rightmost* candidate that still
+    // parses as a full timestamp, not simply the rightmost `-20`.
+    let mut end = id.len();
+    while let Some(idx) = id[..end].rfind("-20") {
+        let s = &id[idx + 1..];
+        let b = s.as_bytes();
+        if b.len() >= 19
+            && b[4] == b'-'
+            && b[7] == b'-'
+            && b[10] == b'T'
+            && b[13] == b'-'
+            && b[16] == b'-'
+        {
+            return Some(format!("{}:{}:{}Z", &s[..13], &s[14..16], &s[17..19]));
+        }
+        end = idx;
     }
+    None
 }
 
 /// List every skill directory parked in `dirs.trash()`.
@@ -473,4 +478,35 @@ fn read_meta(dir: &std::path::Path, fallback_slug: &str) -> (String, String) {
         return (name, desc);
     }
     (fallback_slug.to_owned(), String::new())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_deleted_at;
+
+    #[test]
+    fn parses_year_boundary_not_coincidental_dash20() {
+        // Seconds field is literally "20": the old rfind anchored there and lost the timestamp.
+        assert_eq!(
+            parse_deleted_at("wechat-mp-2026-12-18T13-45-20-123456789Z").as_deref(),
+            Some("2026-12-18T13:45:20Z")
+        );
+        // Fractional seconds starting with "20" (.201234567 → -201234567-).
+        assert_eq!(
+            parse_deleted_at("finesse-ui-2026-12-18T13-45-31-201234567Z").as_deref(),
+            Some("2026-12-18T13:45:31Z")
+        );
+        // Minutes "20" plus seconds "20" together.
+        assert_eq!(
+            parse_deleted_at("a-b-2026-12-18T13-20-20-000000000Z").as_deref(),
+            Some("2026-12-18T13:20:20Z")
+        );
+    }
+
+    #[test]
+    fn rejects_non_timestamp_suffixes() {
+        assert_eq!(parse_deleted_at("slug-plain-name"), None);
+        assert_eq!(parse_deleted_at("slug-2026"), None);
+        assert_eq!(parse_deleted_at(""), None);
+    }
 }
