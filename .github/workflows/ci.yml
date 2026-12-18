@@ -6,6 +6,13 @@ on:
     # Tags trigger the same workflow so `release`/`publish` can run for a version.
     tags: ["v*"]
   pull_request:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Existing release tag to attach CLI archives to (e.g. v0.3.0)
+        required: true
+        default: v0.3.0
+        type: string
 
 env:
   CARGO_TERM_COLOR: always
@@ -294,3 +301,58 @@ jobs:
           files: dist/*
           draft: false
           prerelease: false
+
+  # Manual backfill of standalone CLI archives onto an *existing* release: for tags whose
+  # commit predates the `Build CLI binaries` step in `release` (e.g. v0.3.0). Code is checked
+  # out at the tag itself, so the binaries match the release exactly. Trigger from the
+  # Actions page and pass the tag.
+  cli-assets:
+    name: cli assets (${{ matrix.os }})
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            targets: "aarch64-apple-darwin,x86_64-apple-darwin"
+          - os: windows-2022
+            targets: "x86_64-pc-windows-msvc"
+          - os: ubuntu-22.04
+            targets: "x86_64-unknown-linux-gnu"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.release_tag }}
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.targets }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: cli-${{ matrix.os }}
+      - name: Build, package and attach
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ inputs.release_tag }}"
+          VERSION="${TAG#v}"
+          IFS=',' read -ra TARGETS <<< "${{ matrix.targets }}"
+          files=()
+          for target in "${TARGETS[@]}"; do
+            echo "::group::cargo build -p heron-cli --target $target"
+            cargo build --release --locked -p heron-cli --target "$target"
+            echo "::endgroup::"
+            if [ "$(uname -s)" = MINGW* ]; then
+              out="heron_${VERSION}_${target}.zip"
+              pwsh -NoProfile -Command "Compress-Archive -Path 'target/$target/release/heron.exe' -DestinationPath '$out'"
+            else
+              out="heron_${VERSION}_${target}.tar.gz"
+              tar -C "target/$target/release" -czf "$out" heron
+            fi
+            files+=("$out")
+          done
+          ls -la "${files[@]}"
+          gh release upload "$TAG" "${files[@]}" --clobber
