@@ -263,6 +263,59 @@ fn trash_can_be_listed_restored_and_emptied() {
 }
 
 #[test]
+fn trash_restore_normalizes_a_poisoned_frontmatter_name() {
+    let env = Env::new();
+    write_skill(&env.home.join(".agents/skills/wechat-mp"), "wechat-mp");
+    let mut ctx = env.ctx();
+    scan::run(&mut ctx, &env.home, &ScanRequest::default()).unwrap();
+
+    let row = candidate(&ctx, "wechat-mp");
+    let plan = adopt::plan(&ctx, &row).unwrap();
+    adopt::execute(&mut ctx, &plan, AdoptPlacement::KeepOriginal).unwrap();
+    let rm = remove::plan(&ctx, "wechat-mp").unwrap();
+    let trash = rm.trash.clone().unwrap();
+    remove::apply(&mut ctx, &rm).unwrap();
+
+    // The trashed SKILL.md is third-party content: rewrite its `name` the way a hostile install
+    // would carry it. Restore must not let that value steer where the directory is renamed to.
+    fs::write(
+        Path::new(&trash).join("SKILL.md"),
+        "---\nname: ../../../evil-restore\ndescription: test\n---\n",
+    )
+    .unwrap();
+
+    let entries = remove::list_trash(&ctx).unwrap();
+    assert_eq!(
+        entries[0].slug, "evil-restore",
+        "listed slug must be canonical"
+    );
+    let restored = remove::restore(&mut ctx, &entries[0].id).unwrap();
+    assert_eq!(restored.slug, "evil-restore");
+    assert!(ctx.skill_path("evil-restore").join("SKILL.md").is_file());
+    assert!(
+        !env.tmp.path().join("evil-restore").exists(),
+        "restore renamed the trashed directory outside the store"
+    );
+
+    // Human-readable names land dash-lowercased like every other landing site.
+    let rm = remove::plan(&ctx, "evil-restore").unwrap();
+    let trash = rm.trash.clone().unwrap();
+    remove::apply(&mut ctx, &rm).unwrap();
+    fs::write(
+        Path::new(&trash).join("SKILL.md"),
+        "---\nname: WeChat MP Toolkit\ndescription: test\n---\n",
+    )
+    .unwrap();
+    let entries = remove::list_trash(&ctx).unwrap();
+    let restored = remove::restore(&mut ctx, &entries[0].id).unwrap();
+    assert_eq!(restored.slug, "wechat-mp-toolkit");
+    assert!(ctx
+        .skill_path("wechat-mp-toolkit")
+        .join("SKILL.md")
+        .is_file());
+}
+
+#[test]
 fn trash_rejects_path_traversal_and_flags_conflicts() {
     let env = Env::new();
     write_skill(&env.home.join(".agents/skills/wechat-mp"), "wechat-mp");

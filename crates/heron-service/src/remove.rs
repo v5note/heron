@@ -14,7 +14,7 @@
 
 use std::path::PathBuf;
 
-use heron_core::ErrorCode;
+use heron_core::{ErrorCode, Slug, SlugPolicy};
 use heron_store::models::SkillRow;
 use heron_store::repos::{event, projection, skill};
 
@@ -83,7 +83,12 @@ pub fn plan(ctx: &Ctx, slug: &str) -> Result<RemovePlan> {
 /// colliding with an entry that is still waiting to be restored.
 fn trash_path(ctx: &Ctx, slug: &str) -> PathBuf {
     let stamp = heron_platform::time::now_rfc3339().replace([':', '.', '+'], "-");
-    ctx.dirs.trash().join(format!("{slug}-{stamp}"))
+    // A row written before slugs were normalized may still hold a traversal-shaped slug; the
+    // trash destination must stay inside `dirs.trash()` regardless.
+    let safe = Slug::derive(slug, SlugPolicy::Lenient)
+        .map(|s| s.as_str().to_owned())
+        .unwrap_or_else(|_| slug.to_owned());
+    ctx.dirs.trash().join(format!("{safe}-{stamp}"))
 }
 
 /// Execute the plan: retract the links, move the content aside, forget the index rows.
@@ -272,6 +277,12 @@ pub fn restore(ctx: &mut Ctx, trash_id: &str) -> Result<SkillRow> {
             .into());
     }
     let slug = infer_trashed_slug(&trash_dir, trash_id);
+    // Defense in depth, plus the same check-then-rename-then-insert landing as `remove`/install:
+    // serialize against a concurrent landing of this slug (see Ctx::skill_landing_lock).
+    let slug = Slug::derive(&slug, SlugPolicy::Lenient)?
+        .as_str()
+        .to_owned();
+    let _landing = ctx.skill_landing_lock(&slug)?;
     if skill::get_ci(ctx.db.conn(), &slug)?.is_some() {
         return Err(ErrorCode::SlugConflict.msg().with("slug", slug).into());
     }
@@ -423,22 +434,29 @@ pub fn empty_trash(ctx: &mut Ctx) -> Result<usize> {
 }
 
 fn infer_trashed_slug(dir: &std::path::Path, id: &str) -> String {
+    // Strip the `-YYYY-MM-DDT...` suffix added by `trash_path`.
+    let from_id = match id.rfind("-20") {
+        Some(idx) if idx > 0 => &id[..idx],
+        _ => id,
+    };
+    let mut raw = String::new();
     if let Ok((parsed, _)) = heron_scan::parse_skill_dir(dir) {
         if let Some(name) = parsed.name {
             let trimmed = name.trim();
             if !trimmed.is_empty() {
-                return trimmed.to_owned();
+                raw = trimmed.to_owned();
             }
         }
     }
-    // Strip the `-YYYY-MM-DDT...` suffix added by `trash_path`.
-    if let Some(idx) = id.rfind("-20") {
-        let candidate = &id[..idx];
-        if !candidate.is_empty() {
-            return candidate.to_owned();
-        }
+    if raw.is_empty() {
+        raw = from_id.to_owned();
     }
-    id.to_owned()
+    // The trashed `SKILL.md` is third-party content: a `name: ../../evil` must never steer where
+    // `restore` renames the directory to. Normalize like every landing site does.
+    Slug::derive(&raw, SlugPolicy::Lenient)
+        .or_else(|_| Slug::derive(from_id, SlugPolicy::Lenient))
+        .map(|s| s.as_str().to_owned())
+        .unwrap_or(raw)
 }
 
 fn read_meta(dir: &std::path::Path, fallback_slug: &str) -> (String, String) {
