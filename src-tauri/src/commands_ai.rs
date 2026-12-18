@@ -605,9 +605,8 @@ pub(crate) async fn ai_recommend_project(
     tauri::async_runtime::spawn_blocking(move || {
         let state = app_clone.state::<AppState>();
         let ctx = state.ctx.lock().unwrap();
-        let out =
-            heron_service::ai::recommend_project(&ctx, &project_path, &cancel, Some(&sink))
-                .map_err(err);
+        let out = heron_service::ai::recommend_project(&ctx, &project_path, &cancel, Some(&sink))
+            .map_err(err);
         finish_ai_running(&app_clone, "recommend_project", &out);
         out
     })
@@ -669,9 +668,8 @@ pub(crate) async fn ai_discover_audit(
     tauri::async_runtime::spawn_blocking(move || {
         let state = app_clone.state::<AppState>();
         let mut ctx = state.ctx.lock().unwrap();
-        let out =
-            heron_service::ai::discover_audit(&mut ctx, &detected_path, &cancel, Some(&sink))
-                .map_err(err);
+        let out = heron_service::ai::discover_audit(&mut ctx, &detected_path, &cancel, Some(&sink))
+            .map_err(err);
         finish_ai_running(&app_clone, "discover_audit", &out);
         out
     })
@@ -749,9 +747,8 @@ pub(crate) async fn ai_discover_apply_plan(
     tauri::async_runtime::spawn_blocking(move || {
         let state = app_clone.state::<AppState>();
         let mut ctx = state.ctx.lock().unwrap();
-        let out =
-            heron_service::ai::discover_apply_plan(&mut ctx, &items, &cancel, Some(&sink))
-                .map_err(err);
+        let out = heron_service::ai::discover_apply_plan(&mut ctx, &items, &cancel, Some(&sink))
+            .map_err(err);
         finish_ai_running(&app_clone, "discover_apply_plan", &out);
         out
     })
