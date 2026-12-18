@@ -206,7 +206,20 @@ fn inode_kind(path: &Path) -> Result<String> {
 }
 
 /// Copy `from` into `to` via a temp sibling + rename, so a crash never leaves a partial copy.
+/// Symlinks inside the tree are skipped — the projection-copy shape, where the store copy is the
+/// authority the client copy mirrors.
 pub fn copy_tree_atomic(from: &Path, to: &Path) -> Result<()> {
+    copy_tree_atomic_impl(from, to, false)
+}
+
+/// Same atomic shape, but recreates every symlink verbatim. For copies that become the *only*
+/// remaining one — the cross-device trash fallback in `detected_ops`, which deletes the original
+/// right after — a dropped link is lost user data, not a mirror detail.
+pub fn copy_tree_atomic_keep_links(from: &Path, to: &Path) -> Result<()> {
+    copy_tree_atomic_impl(from, to, true)
+}
+
+fn copy_tree_atomic_impl(from: &Path, to: &Path, keep_links: bool) -> Result<()> {
     let parent = to.parent().ok_or_else(|| {
         heron_core::HeronError::from(
             ErrorCode::Permission
@@ -223,7 +236,7 @@ pub fn copy_tree_atomic(from: &Path, to: &Path) -> Result<()> {
 
     let temp = parent.join(format!(".{}.heron-tmp", file_name(to)?));
     let _ = std::fs::remove_dir_all(&temp);
-    copy_dir_recursive(from, &temp)?;
+    copy_dir_recursive(from, &temp, keep_links)?;
 
     // Replace the destination (it is either absent or a managed copy the caller vetted).
     if to.exists() {
@@ -245,7 +258,7 @@ pub fn copy_tree_atomic(from: &Path, to: &Path) -> Result<()> {
     Ok(())
 }
 
-fn copy_dir_recursive(from: &Path, to: &Path) -> Result<()> {
+fn copy_dir_recursive(from: &Path, to: &Path, keep_links: bool) -> Result<()> {
     std::fs::create_dir_all(to).map_err(|e| {
         ErrorCode::Permission
             .msg()
@@ -266,7 +279,30 @@ fn copy_dir_recursive(from: &Path, to: &Path) -> Result<()> {
             .file_type()
             .map_err(|e| ErrorCode::Permission.msg().with("detail", e.to_string()))?;
         if ty.is_dir() {
-            copy_dir_recursive(&src, &dst)?;
+            copy_dir_recursive(&src, &dst, keep_links)?;
+        } else if ty.is_symlink() && keep_links {
+            // Recreate verbatim; only when the platform refuses the link fall back to the content
+            // it points at, and skip a dangling one the way the old behaviour did.
+            let target = std::fs::read_link(&src).map_err(|e| {
+                ErrorCode::Permission
+                    .msg()
+                    .with("path", src.display().to_string())
+                    .with("detail", e.to_string())
+            })?;
+            if !link::recreate_symlink(&src, &target, &dst) {
+                match std::fs::metadata(&src) {
+                    Ok(meta) if meta.is_dir() => copy_dir_recursive(&src, &dst, false)?,
+                    Ok(_) => {
+                        std::fs::copy(&src, &dst).map_err(|e| {
+                            ErrorCode::Permission
+                                .msg()
+                                .with("path", dst.display().to_string())
+                                .with("detail", e.to_string())
+                        })?;
+                    }
+                    Err(_) => {}
+                }
+            }
         } else if ty.is_file() {
             std::fs::copy(&src, &dst).map_err(|e| {
                 ErrorCode::Permission
@@ -275,7 +311,7 @@ fn copy_dir_recursive(from: &Path, to: &Path) -> Result<()> {
                     .with("detail", e.to_string())
             })?;
         }
-        // Symlinks inside a skill are skipped: the store copy is the authority.
+        // Symlinks inside a projection mirror are skipped: the store copy is the authority.
     }
     Ok(())
 }
@@ -335,6 +371,39 @@ fn file_name(path: &Path) -> Result<String> {
 mod tests {
     use super::*;
     use crate::plan::{plan_projection, ProjectionRequest};
+
+    #[cfg(unix)]
+    #[test]
+    fn only_the_link_keeping_copy_carries_symlinks_through() {
+        // The trash fallback deletes the original after copying: there, a dropped symlink is lost
+        // data. The projection mirror may keep skipping links (the store is the authority), but the
+        // two shapes must not be conflated.
+        let src = tempfile::tempdir().unwrap();
+        std::fs::write(src.path().join("SKILL.md"), "body").unwrap();
+        std::os::unix::fs::symlink("SKILL.md", src.path().join("alias.md")).unwrap();
+        std::os::unix::fs::symlink("/outside", src.path().join("ext")).unwrap();
+
+        let keep = tempfile::tempdir().unwrap();
+        let dest = keep.path().join("trashed");
+        copy_tree_atomic_keep_links(src.path(), &dest).unwrap();
+        assert_eq!(
+            std::fs::read_link(dest.join("alias.md")).unwrap(),
+            PathBuf::from("SKILL.md"),
+            "the relative link arrives with its exact target"
+        );
+        assert!(
+            std::fs::read_link(dest.join("ext")).is_ok(),
+            "dir links stay links"
+        );
+
+        let mirror = tempfile::tempdir().unwrap();
+        let dest = mirror.path().join("mirror");
+        copy_tree_atomic(src.path(), &dest).unwrap();
+        assert!(
+            !dest.join("alias.md").exists(),
+            "the projection mirror keeps its documented skip"
+        );
+    }
 
     fn fixture() -> (tempfile::TempDir, ProjectionRequest) {
         let tmp = tempfile::tempdir().unwrap();

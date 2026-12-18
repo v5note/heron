@@ -226,3 +226,29 @@ pub fn relink(path: &Path, new_target: &Path) -> Result<LinkOutcome, Msg> {
 fn same_path(a: &Path, b: &Path) -> bool {
     Some(a) == Some(b) || dunce::simplified(a) == dunce::simplified(b)
 }
+
+/// Recreate an existing link at `dst` with the *same target string* — a relative target stays
+/// relative, a dangling target stays dangling. This is the "copy, do not dereference" primitive:
+/// callers moving or mirroring a user-owned tree (adopt copies, trash fallbacks) keep the link's
+/// exact content, which is also what `fingerprint_dir` hashes. Returns `false` when the platform
+/// refuses (Windows without privileges) — never an error; the caller picks a fallback.
+#[cfg(unix)]
+pub fn recreate_symlink(_link: &Path, target: &Path, dst: &Path) -> bool {
+    std::os::unix::fs::symlink(target, dst).is_ok()
+}
+
+#[cfg(windows)]
+pub fn recreate_symlink(link: &Path, target: &Path, dst: &Path) -> bool {
+    // Windows picks the flavour from what the link resolves to; a dangling link gets the file one.
+    let is_dir = std::fs::metadata(link).map(|m| m.is_dir()).unwrap_or(false);
+    if is_dir {
+        std::os::windows::fs::symlink_dir(target, dst).is_ok()
+    } else {
+        std::os::windows::fs::symlink_file(target, dst).is_ok()
+    }
+}
+
+#[cfg(not(any(unix, windows)))]
+pub fn recreate_symlink(_link: &Path, _target: &Path, _dst: &Path) -> bool {
+    false
+}

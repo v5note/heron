@@ -303,6 +303,36 @@ pub fn copy_tree(from: &Path, to: &Path) -> Result<()> {
                 continue;
             }
             copy_tree(&entry.path(), &dst)?;
+        } else if ty.is_symlink() {
+            // A link is content: `fingerprint_dir` hashes its target string, and callers like
+            // adopt's Replace placement delete the original directory after copying. Recreate the
+            // link verbatim — walking it could loop, dropping it loses it. If the platform refuses
+            // the link (Windows without privileges or developer mode), fall back to what the link
+            // actually points at rather than failing the whole copy.
+            let target = std::fs::read_link(entry.path()).map_err(|e| {
+                heron_core::HeronError::from(
+                    heron_core::ErrorCode::Permission
+                        .msg()
+                        .with("path", entry.path().display().to_string())
+                        .with("detail", e.to_string()),
+                )
+            })?;
+            if !recreate_link(&entry.path(), &target, &dst) {
+                match std::fs::metadata(entry.path()) {
+                    Ok(meta) if meta.is_dir() => copy_tree(&entry.path(), &dst)?,
+                    Ok(_) => {
+                        std::fs::copy(entry.path(), &dst).map_err(|e| {
+                            heron_core::HeronError::from(
+                                heron_core::ErrorCode::Permission
+                                    .msg()
+                                    .with("path", dst.display().to_string())
+                                    .with("detail", e.to_string()),
+                            )
+                        })?;
+                    }
+                    Err(_) => {}
+                }
+            }
         } else if ty.is_file() {
             std::fs::copy(entry.path(), &dst).map_err(|e| {
                 heron_core::HeronError::from(
@@ -315,6 +345,12 @@ pub fn copy_tree(from: &Path, to: &Path) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// Recreate `link`'s symlink at `dst` with the exact same target string. `false` = refused by the
+/// platform (caller decides the fallback), never a hard error.
+fn recreate_link(link: &Path, target: &Path, dst: &Path) -> bool {
+    heron_platform::link::recreate_symlink(link, target, dst)
 }
 
 /// Hash of a single file (used for legacy command files).
@@ -336,4 +372,58 @@ pub(super) fn single_file_hash(path: &Path) -> Result<Hash> {
 /// Convenience for tests: content hash of a directory.
 pub fn content_hash(dir: &Path) -> Result<Hash> {
     Ok(heron_scan::fingerprint_dir(dir, &FingerprintOptions::default())?.hash)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[cfg(unix)]
+    #[test]
+    fn copy_tree_keeps_symlinks_so_the_copy_hashes_like_the_source() {
+        // `fingerprint_dir` counts every link's target string as content (never following it),
+        // and adopt's Replace placement `remove_dir_all`s the original. Dropping links in the
+        // copy therefore (a) loses them outright and (b) desyncs the store hash from the
+        // adopted source, so dedup and verify misjudge every skill that ships a link.
+        let src = tempfile::tempdir().unwrap();
+        let dst = tempfile::tempdir().unwrap();
+        fs::create_dir_all(src.path().join("references")).unwrap();
+        fs::write(src.path().join("SKILL.md"), "body").unwrap();
+        fs::write(src.path().join("references/a.md"), "ref a").unwrap();
+        std::os::unix::fs::symlink("references/a.md", src.path().join("alias.md")).unwrap();
+        std::os::unix::fs::symlink("/outside/shared", src.path().join("references/shared"))
+            .unwrap();
+        std::os::unix::fs::symlink("nowhere", src.path().join("broken.md")).unwrap();
+
+        copy_tree(src.path(), dst.path()).unwrap();
+
+        assert!(
+            dst.path()
+                .join("alias.md")
+                .symlink_metadata()
+                .map(|m| m.is_symlink())
+                .unwrap_or(false),
+            "a file link must survive as a link"
+        );
+        assert_eq!(
+            fs::read_link(dst.path().join("alias.md")).unwrap(),
+            PathBuf::from("references/a.md"),
+            "and keep its exact target string"
+        );
+        let shared = dst.path().join("references/shared");
+        assert!(
+            shared
+                .symlink_metadata()
+                .map(|m| m.is_symlink())
+                .unwrap_or(false),
+            "a directory link is recreated, never walked"
+        );
+        assert!(fs::read_link(&shared).is_ok(), "dangling links survive too");
+        assert_eq!(
+            content_hash(src.path()).unwrap(),
+            content_hash(dst.path()).unwrap(),
+            "the store copy must hash exactly like the adopted source"
+        );
+    }
 }

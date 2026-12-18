@@ -104,6 +104,47 @@ fn adopt_moves_content_into_store_and_links_the_original() -> Result<()> {
     Ok(())
 }
 
+#[cfg(unix)]
+#[test]
+fn adopt_replace_loses_no_symlinked_content() -> Result<()> {
+    // A hand-wired skill: its notes live behind a relative link and a dangling link. Replace
+    // placement deletes the original directory after copying, so every entry the fingerprint
+    // counts must be present in the store copy — a dropped link is lost data and a hash mismatch
+    // that dedup and verify would both misjudge.
+    let env = Env::new();
+    env.write_skill(".agents/skills/linked", "linked");
+    let dir = env.home.join(".agents/skills/linked");
+    fs::create_dir_all(env.home.join("common")).unwrap();
+    fs::write(env.home.join("common/shared.md"), "shared notes").unwrap();
+    std::os::unix::fs::symlink("../../common/shared.md", dir.join("shared.md")).unwrap();
+    std::os::unix::fs::symlink("nowhere.md", dir.join("broken.md")).unwrap();
+
+    let mut ctx = env.ctx("cli");
+    env.scan(&mut ctx);
+    let row = find_row(&ctx, "linked");
+    let plan = adopt::plan(&ctx, &row)?;
+    let before = adopt::content_hash(&dir)?;
+
+    adopt::execute(&mut ctx, &plan, AdoptPlacement::Replace)?;
+
+    let stored = ctx.skill_path("linked");
+    assert_eq!(
+        fs::read_link(stored.join("shared.md")).unwrap(),
+        PathBuf::from("../../common/shared.md"),
+        "the relative link arrives with its exact target"
+    );
+    assert!(
+        fs::read_link(stored.join("broken.md")).is_ok(),
+        "even the dangling link is carried over"
+    );
+    assert_eq!(
+        before,
+        adopt::content_hash(&stored)?,
+        "the store copy hashes exactly like the source it replaced"
+    );
+    Ok(())
+}
+
 #[test]
 fn adopt_deduplicates_identical_content() -> Result<()> {
     let env = Env::new();

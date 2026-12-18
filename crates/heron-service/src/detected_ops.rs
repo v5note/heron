@@ -374,7 +374,9 @@ pub(crate) fn move_entry_to_trash(ctx: &Ctx, target_path: &Path) -> Result<PathB
     }
     if std::fs::rename(target_path, &dest).is_err() {
         if target_path.is_dir() {
-            heron_projection::apply::copy_tree_atomic(target_path, &dest)?;
+            // This copy is about to become the only one: the original is removed on the next
+            // line, so every entry — symlinks included, verbatim — has to arrive in the trash.
+            heron_projection::apply::copy_tree_atomic_keep_links(target_path, &dest)?;
             link::remove_dir(target_path)?;
         } else {
             std::fs::copy(target_path, &dest).map_err(|e| {
