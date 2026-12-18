@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Release-v0.2.2-111814.svg" alt="Release v0.2.2" />
+  <img src="https://img.shields.io/badge/Release-v0.3.0-111814.svg" alt="Release v0.3.0" />
   <img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License MIT" />
   <img src="https://img.shields.io/badge/Rust-1.80%2B%20(2021)-orange.svg" alt="Rust Version" />
   <img src="https://img.shields.io/badge/Tauri-v2-24c8db.svg" alt="Tauri 2" />
@@ -18,7 +18,7 @@
 </p>
 
 <p align="center">
-  English · <a href="README.zh-CN.md">中文文档</a> · <a href="releases/0.2.2.md">v0.2.2 Release Notes</a> · <a href="promo/">Promo Videos &amp; Covers</a>
+  English · <a href="README.zh-CN.md">中文文档</a> · <a href="releases/0.3.0.md">v0.3.0 Release Notes</a> · <a href="promo/">Promo Videos &amp; Covers</a>
 </p>
 
 <p align="center">
@@ -52,6 +52,7 @@
   - [Install](#install)
   - [Three Commands to Get Going](#three-commands-to-get-going)
 - [Desktop App Navigation](#desktop-app-navigation)
+- [Install the Heron CLI](#install-the-heron-cli)
 - [CLI Command Overview](#cli-command-overview)
 - [Design Principles & Safety Contracts](#design-principles--safety-contracts)
 - [Where Data Lives & Storage Isolation](#where-data-lives--storage-isolation)
@@ -242,12 +243,12 @@ heron lock apply --file heron.lock      # Install missing skills to reproduce th
 ### Install
 
 * **Desktop Application (Recommended)**: Download the installer for your platform from [Releases](https://github.com/v5note/heron/releases):
-  * **macOS (Apple Silicon)**: `Heron_0.2.2_aarch64.dmg`
-  * **macOS (Intel)**: `Heron_0.2.2_x64.dmg`
-  * **Windows (x64)**: `Heron_0.2.2_x64-setup.exe`
-  * **Linux (x64)**: `Heron_0.2.2_amd64.AppImage` / `heron_0.2.2_amd64.deb`
+  * **macOS (Apple Silicon)**: `Heron_0.3.0_aarch64.dmg`
+  * **macOS (Intel)**: `Heron_0.3.0_x64.dmg`
+  * **Windows (x64)**: `Heron_0.3.0_x64-setup.exe`
+  * **Linux (x64)**: `Heron_0.3.0_amd64.AppImage` / `Heron_0.3.0_amd64.deb`
   * *First-launch note*: Releases use Tauri's **minisign update signing** without paid OS code-signing certificates. On first launch, right-click → Open on macOS, click *"More info" → "Run anyway"* on Windows, or `chmod +x` the AppImage on Linux. Subsequent in-app updates are cryptographically verified via minisign. See [`docs/SIGNING.md`](docs/SIGNING.md) for details.
-* **Command Line**: Build from source or use the standalone `heron` binary:
+* **Command Line**: Standalone `heron` binaries for macOS / Windows / Linux — see the [Install the Heron CLI](#install-the-heron-cli) manual below, or build from source. Quick sanity check once installed:
   ```bash
   heron --version
   heron --help
@@ -296,6 +297,69 @@ The v0.2.0 desktop application adopts a **native macOS-style three-pane layout**
 | | **Health (`体检`)** | Read-only diagnostics for broken links, missing store directories, duplicate content, and pathological nesting (`skills/.claude/skills/`), with explicit confirmation dialogs for any cleanup. |
 | | **Projects (`项目`)** | Read-only master–detail view discovering workspace project skill targets (`.claude/skills`, `.cursor/skills`, etc.) with filtering and quick open-in-finder actions. |
 | | **Settings (`设置`)** | macOS System Settings–style sectioned navigation: 4 color themes (*Default*, *Dusk*, *Forest Ink*, *Evening Clear*), Auto/Light/Dark modes, language toggle, Recycle Bin (with `SKILL.md` preview & single/batch restore), data directory management, proxy, autostart, and minisign-verified app updates. |
+
+---
+
+## Install the Heron CLI
+
+`heron` is published on [Releases](https://github.com/v5note/heron/releases) as a **standalone, dependency-free binary**: a pure Rust build with no Tauri, WebView, or GTK requirement, so it also runs on headless servers and in CI. It reads and writes the **exact same store and database as the desktop app** — anything you adopt, project, or upgrade in the GUI is immediately visible in the terminal, and vice versa.
+
+### 1. Pick the archive for your platform
+
+| Platform | Archive | Contents |
+|---|---|---|
+| macOS (Apple Silicon) | `heron_0.3.0_aarch64-macos.tar.gz` | `heron` |
+| macOS (Intel) | `heron_0.3.0_x86_64-macos.tar.gz` | `heron` |
+| Windows x64 | `heron_0.3.0_x86_64-windows.zip` | `heron.exe` |
+| Linux x64 (glibc ≥ 2.35) | `heron_0.3.0_x86_64-linux.tar.gz` | `heron` |
+
+### 2. Install
+
+**macOS / Linux** (shown for Apple Silicon — swap the URL for your archive):
+
+```bash
+mkdir -p ~/.local/bin
+curl -fsSL https://github.com/v5note/heron/releases/download/v0.3.0/heron_0.3.0_aarch64-macos.tar.gz \
+  | tar -xz -C ~/.local/bin
+export PATH="$HOME/.local/bin:$PATH"   # append to ~/.zshrc or ~/.bashrc to persist
+```
+
+> [!NOTE]
+> Release binaries carry minisign update signatures but no paid OS code-signing. If Gatekeeper quarantines the macOS binary on first run, clear it once:
+> `xattr -d com.apple.quarantine ~/.local/bin/heron`
+
+**Windows (PowerShell)**:
+
+```powershell
+$dir = "$env:LOCALAPPDATA\Programs\heron"
+New-Item -ItemType Directory -Force $dir | Out-Null
+Invoke-WebRequest https://github.com/v5note/heron/releases/download/v0.3.0/heron_0.3.0_x86_64-windows.zip -OutFile "$env:TEMP\heron.zip"
+Expand-Archive "$env:TEMP\heron.zip" -DestinationPath $dir
+[Environment]::SetEnvironmentVariable('Path', [Environment]::GetEnvironmentVariable('Path', 'User') + ";$dir", 'User')
+```
+
+Open a new terminal so the updated `PATH` takes effect.
+
+### 3. Verify the installation
+
+```bash
+git --version   # Heron requires git 2.38+ on PATH (three-way merges use `git merge-tree --write-tree`)
+heron --version # prints the release version
+heron doctor    # non-destructive health check: git version, store layout, broken links
+heron scan      # first run: build the global skill index
+```
+
+### 4. Updating and removing the CLI
+
+The CLI has **no self-update** yet: download the archive of the new release and overwrite the old binary. Data and binary are fully decoupled — skills live in `~/.heron/skills/` and the index in the platform data directory (see [Where Data Lives & Storage Isolation](#where-data-lives--storage-isolation)), so deleting the binary never touches your skills. To retire Heron cleanly, first retract its links with `heron unproject <slug> --on <target>` (or the desktop app).
+
+### Build from source instead
+
+```bash
+cargo build -p heron-cli --release   # binary → target/release/heron
+```
+
+Then continue with the [CLI Command Overview](#cli-command-overview) below, or the complete [Command & Error Reference (docs/REFERENCE.md)](docs/REFERENCE.md).
 
 ---
 

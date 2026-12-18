@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Release-v0.2.2-111814.svg" alt="Release v0.2.2" />
+  <img src="https://img.shields.io/badge/Release-v0.3.0-111814.svg" alt="Release v0.3.0" />
   <img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License MIT" />
   <img src="https://img.shields.io/badge/Rust-1.80%2B%20(2021)-orange.svg" alt="Rust Version" />
   <img src="https://img.shields.io/badge/Tauri-v2-24c8db.svg" alt="Tauri 2" />
@@ -18,7 +18,7 @@
 </p>
 
 <p align="center">
-  中文文档 · <a href="README.md">English</a> · <a href="releases/0.2.2.md">v0.2.2 更新日志</a> · <a href="promo/">宣传片与封面</a>
+  中文文档 · <a href="README.md">English</a> · <a href="releases/0.3.0.md">v0.3.0 更新日志</a> · <a href="promo/">宣传片与封面</a>
 </p>
 
 <p align="center">
@@ -52,6 +52,7 @@
   - [安装与初始化](#安装与初始化)
   - [极速三步走](#极速三步走)
 - [图形界面导航](#图形界面导航)
+- [Heron 命令行安装](#heron-命令行安装)
 - [CLI 命令总览](#cli-命令总览)
 - [设计原则与安全契约](#设计原则与安全契约)
 - [存储路径与数据隔离](#存储路径与数据隔离)
@@ -242,12 +243,12 @@ heron lock apply --file heron.lock      # 团队新成员一条命令安装缺�
 ### 安装与初始化
 
 * **桌面应用（推荐）**：从 [Releases](https://github.com/v5note/heron/releases) 下载对应平台安装包：
-  * **macOS (Apple Silicon)**：`Heron_0.2.2_aarch64.dmg`
-  * **macOS (Intel)**：`Heron_0.2.2_x64.dmg`
-  * **Windows (x64)**：`Heron_0.2.2_x64-setup.exe`
-  * **Linux (x64)**：`Heron_0.2.2_amd64.AppImage` / `heron_0.2.2_amd64.deb`
+  * **macOS (Apple Silicon)**：`Heron_0.3.0_aarch64.dmg`
+  * **macOS (Intel)**：`Heron_0.3.0_x64.dmg`
+  * **Windows (x64)**：`Heron_0.3.0_x64-setup.exe`
+  * **Linux (x64)**：`Heron_0.3.0_amd64.AppImage` / `Heron_0.3.0_amd64.deb`
   * *首次打开说明*：发布包采用 Tauri 内置的 **minisign 更新签名**（未做付费系统级代码签名）。首次启动时，macOS 请右键点击 → 打开，Windows 请点「更多信息」→「仍要运行」，Linux AppImage 请 `chmod +x` 后运行；后续应用内自动更新均经过 minisign 公钥验签。详见 [`docs/SIGNING.md`](docs/SIGNING.md)。
-* **命令行使用**：可从源码编译或使用独立的 `heron` 可执行文件：
+* **命令行使用**：Releases 提供 macOS / Windows / Linux 三平台的独立 `heron` 二进制，安装步骤见下方 [Heron 命令行安装](#heron-命令行安装)，或从源码编译。安装后可快速自检：
   ```bash
   heron --version
   heron --help
@@ -297,6 +298,69 @@ v0.2.0 桌面端采用**原生 macOS 风格三栏布局**（可拖拽调宽的�
 | | **体检** | 只读健康诊断：检测坏链、存储缺失、重复内容、病态嵌套（如 `skills/.claude/skills/`）；任何清理修复操作均需二次确认。 |
 | | **项目** | 只读主从视图：自动发现并管理工作区工程目录中的客户端 Skill 落点，支持按项目/客户端筛选并快捷打开目录。 |
 | | **设置** | macOS 系统设置分区导航：4 套配色主题（默认 / 暮色 / 林墨 / 晚晴）、自动/浅色/深色模式、中英文切换、回收站（支持 `SKILL.md` 预览与单项/批量还原）、数据目录管理、代理、开机自启与 minisign 验签应用更新。 |
+
+---
+
+## Heron 命令行安装
+
+`heron` 命令行在 [Releases](https://github.com/v5note/heron/releases) 提供**独立、零依赖的二进制包**：纯 Rust 构建，不依赖 Tauri / WebView / GTK，可直接用于无头服务器与 CI 流水线。它与桌面端读写**同一存储与数据库**——GUI 里收拢、投影、升级过的 Skill，终端里立即可见，反之亦然。
+
+### 1. 选择对应平台的压缩包
+
+| 平台 | 压缩包 | 内含 |
+|---|---|---|
+| macOS (Apple Silicon) | `heron_0.3.0_aarch64-macos.tar.gz` | `heron` |
+| macOS (Intel) | `heron_0.3.0_x86_64-macos.tar.gz` | `heron` |
+| Windows x64 | `heron_0.3.0_x86_64-windows.zip` | `heron.exe` |
+| Linux x64（glibc ≥ 2.35） | `heron_0.3.0_x86_64-linux.tar.gz` | `heron` |
+
+### 2. 安装
+
+**macOS / Linux**（以 Apple Silicon 为例，其他平台替换 URL 即可）：
+
+```bash
+mkdir -p ~/.local/bin
+curl -fsSL https://github.com/v5note/heron/releases/download/v0.3.0/heron_0.3.0_aarch64-macos.tar.gz \
+  | tar -xz -C ~/.local/bin
+export PATH="$HOME/.local/bin:$PATH"   # 写入 ~/.zshrc 或 ~/.bashrc 以持久生效
+```
+
+> [!NOTE]
+> 发布包采用 minisign 更新签名，未做付费系统级代码签名。若 macOS 首次运行被 Gatekeeper 拦截，执行一次
+> `xattr -d com.apple.quarantine ~/.local/bin/heron` 即可。
+
+**Windows（PowerShell）**：
+
+```powershell
+$dir = "$env:LOCALAPPDATA\Programs\heron"
+New-Item -ItemType Directory -Force $dir | Out-Null
+Invoke-WebRequest https://github.com/v5note/heron/releases/download/v0.3.0/heron_0.3.0_x86_64-windows.zip -OutFile "$env:TEMP\heron.zip"
+Expand-Archive "$env:TEMP\heron.zip" -DestinationPath $dir
+[Environment]::SetEnvironmentVariable('Path', [Environment]::GetEnvironmentVariable('Path', 'User') + ";$dir", 'User')
+```
+
+新开一个终端，使更新后的 `PATH` 生效。
+
+### 3. 验证安装
+
+```bash
+git --version   # Heron 依赖 PATH 中的 git 2.38+（三方合并使用 `git merge-tree --write-tree`）
+heron --version # 打印当前版本
+heron doctor    # 只读体检：git 版本、存储结构、坏链等
+heron scan      # 首次运行：建立全局 Skill 索引
+```
+
+### 4. CLI 的升级与移除
+
+CLI 暂不支持自更新：下载新版本压缩包覆盖旧二进制即可。数据与二进制完全分离——Skill 存放于 `~/.heron/skills/`，索引在平台数据目录（见[存储路径与数据隔离](#存储路径与数据隔离)），删除二进制不会触碰任何数据。如需彻底退役 Heron，先用 `heron unproject <slug> --on <target>`（或桌面端）撤除其创建的链接。
+
+### 从源码构建
+
+```bash
+cargo build -p heron-cli --release   # 产物：target/release/heron
+```
+
+随后继续阅读下方 [CLI 命令总览](#cli-命令总览)，或完整规范 [命令与错误码参考 (docs/REFERENCE.md)](docs/REFERENCE.md)。
 
 ---
 
