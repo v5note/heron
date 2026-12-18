@@ -2186,6 +2186,26 @@ pub fn enrich_library_meta(
     cancel: &AtomicBool,
     sink: Option<&dyn ProgressSink>,
 ) -> Result<Vec<SkillAiMetaSummary>> {
+    enrich_library_meta_inner(ctx, None, slugs, cancel, sink)
+}
+
+pub fn enrich_library_meta_with_provider(
+    ctx: &mut Ctx,
+    provider: &dyn AiProvider,
+    slugs: Option<&[String]>,
+    cancel: &AtomicBool,
+    sink: Option<&dyn ProgressSink>,
+) -> Result<Vec<SkillAiMetaSummary>> {
+    enrich_library_meta_inner(ctx, Some(provider), slugs, cancel, sink)
+}
+
+fn enrich_library_meta_inner(
+    ctx: &mut Ctx,
+    provider: Option<&dyn AiProvider>,
+    slugs: Option<&[String]>,
+    cancel: &AtomicBool,
+    sink: Option<&dyn ProgressSink>,
+) -> Result<Vec<SkillAiMetaSummary>> {
     let all_skills = skill::list(ctx.db.conn(), false)?;
     let existing_metas: std::collections::HashMap<String, AiSkillMetaRow> =
         ai_repo::list_skill_meta(ctx.db.conn())?
@@ -2229,20 +2249,28 @@ pub fn enrich_library_meta(
     }
 
     if !to_enrich.is_empty() {
-        let cfg = get_config(ctx)?;
-        let provider = build_provider(&cfg)?;
+        let owned_provider;
+        let provider_ref: &dyn AiProvider = match provider {
+            Some(p) => p,
+            None => {
+                let cfg = get_config(ctx)?;
+                owned_provider = build_provider(&cfg)?;
+                owned_provider.as_ref()
+            }
+        };
         let catalog: Vec<SkillCatalogEntry> = to_enrich.iter().map(|(e, _, _)| e.clone()).collect();
         let stats: std::collections::HashMap<String, (String, u32)> = to_enrich
             .into_iter()
             .map(|(e, h, t)| (e.slug, (h, t)))
             .collect();
-        let enriched = plan_enrich_skills(provider.as_ref(), &catalog, cancel, sink)?;
+        let enriched = plan_enrich_skills(provider_ref, &catalog, cancel, sink)?;
         ctx.db.write(|tx| {
             for item in enriched {
-                let (content_hash, body_tokens) = stats
-                    .get(&item.slug)
-                    .cloned()
-                    .unwrap_or_else(|| (String::new(), 0));
+                // Skip hallucinated or unknown slugs returned by the LLM so we never
+                // violate the `ai_skill_meta.slug -> skill(slug)` foreign key constraint.
+                let Some((content_hash, body_tokens)) = stats.get(&item.slug).cloned() else {
+                    continue;
+                };
                 let existing = ai_repo::get_skill_meta(tx.conn(), &item.slug)?;
                 let mut meta = existing.unwrap_or(AiSkillMetaRow {
                     slug: item.slug.clone(),
@@ -2873,5 +2901,40 @@ mod tests {
             conflicts[0].target_id.as_deref(),
             Some(first_target.as_str())
         );
+    }
+
+    #[test]
+    fn enrich_library_meta_skips_unknown_slugs_from_llm() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut ctx = test_ctx(tmp.path());
+        let cancel = AtomicBool::new(false);
+
+        let install_mock = MockAiProvider::with_responses([
+            r#"{"suggested_slug":"rust-helper","display_name":"Rust Helper","description":"Rust tips","summary":"s","warnings":[],"files":[{"rel_path":"SKILL.md","content":"---\nname: rust-helper\ndescription: Rust tips\n---\n# Rust Helper\nPrefer Result over unwrap.","rationale":"main"}]}"#,
+        ]);
+        let plan = install_plan_with_provider(&install_mock, "rust", None, &cancel, None).unwrap();
+        install_apply(&mut ctx, &plan, false).unwrap();
+
+        let enrich_mock = MockAiProvider::with_responses([
+            r#"{"items":[{"slug":"ghost-skill","summary_zh":"幽灵技能","summary_en":"Ghost skill","ai_tags":["ghost"],"intent_phrases":["ghost"]},{"slug":"rust-helper","summary_zh":"Rust 错误处理助手","summary_en":"Rust error handling helper","ai_tags":["rust","error-handling"],"intent_phrases":["avoid unwrap"]}]}"#,
+        ]);
+        let metas = enrich_library_meta_with_provider(
+            &mut ctx,
+            &enrich_mock,
+            Some(&["rust-helper".to_owned()]),
+            &cancel,
+            None,
+        )
+        .unwrap();
+
+        assert_eq!(metas.len(), 1);
+        assert_eq!(metas[0].slug, "rust-helper");
+        assert_eq!(metas[0].summary_zh, "Rust 错误处理助手");
+        assert_eq!(metas[0].summary_en, "Rust error handling helper");
+        assert_eq!(metas[0].ai_tags, vec!["rust", "error-handling"]);
+        assert_eq!(metas[0].intent_phrases, vec!["avoid unwrap"]);
+        assert!(ai_repo::get_skill_meta(ctx.db.conn(), "ghost-skill")
+            .unwrap()
+            .is_none());
     }
 }
