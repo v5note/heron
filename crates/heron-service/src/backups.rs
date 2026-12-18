@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use heron_core::{ErrorCode, HeronError};
+use heron_core::{ErrorCode, HeronError, Slug, SlugPolicy};
 use heron_platform::time::{format_epoch_millis, parse_rfc3339_epoch_millis};
 use heron_store::models::SkillRow;
 use heron_store::repos::{event, skill};
@@ -162,6 +162,17 @@ fn parse_batch_timestamp(name: &str) -> Option<(i64, String)> {
     Some((ms, format_epoch_millis(ms)))
 }
 
+/// A backup's slug comes either from its `SKILL.md` frontmatter `name` or the leaf directory
+/// name — both carry third-party content once an installed skill is ever mutated. Normalize it
+/// through `Slug` (same Lenient policy as the install landing) so a poisoned
+/// `name: ../../evil` can never steer the restore write outside the store.
+fn canonical_slug(raw: &str, fallback: &str) -> String {
+    Slug::derive(raw, SlugPolicy::Lenient)
+        .or_else(|_| Slug::derive(fallback, SlugPolicy::Lenient))
+        .map(|s| s.as_str().to_owned())
+        .unwrap_or_else(|_| raw.to_owned())
+}
+
 fn parse_kind_and_slug(leaf_name: &str, dir: &Path) -> (String, String) {
     let (kind, stripped) = if let Some(rest) = leaf_name.strip_prefix("adopt-") {
         ("adopt".to_owned(), rest)
@@ -173,21 +184,28 @@ fn parse_kind_and_slug(leaf_name: &str, dir: &Path) -> (String, String) {
         ("other".to_owned(), leaf_name)
     };
 
+    let mut raw = String::new();
     if let Ok((parsed, _)) = heron_scan::parse_skill_dir(dir) {
         if let Some(name) = parsed.name {
             let trimmed = name.trim();
             if !trimmed.is_empty() {
-                return (kind, trimmed.to_owned());
+                raw = trimmed.to_owned();
             }
         }
     }
-
-    let slug = if stripped.is_empty() {
-        leaf_name.to_owned()
+    if raw.is_empty() {
+        raw = if stripped.is_empty() {
+            leaf_name.to_owned()
+        } else {
+            stripped.to_owned()
+        };
+    }
+    let fallback = if stripped.is_empty() {
+        leaf_name
     } else {
-        stripped.to_owned()
+        stripped
     };
-    (kind, slug)
+    (kind, canonical_slug(&raw, fallback))
 }
 
 fn read_meta(dir: &Path, fallback_slug: &str) -> (String, String) {
@@ -730,6 +748,14 @@ pub fn restore_backup(ctx: &mut Ctx, id: &str) -> Result<SkillRow> {
         .and_then(|s| s.to_str())
         .unwrap_or(id);
     let (_, slug) = parse_kind_and_slug(leaf, &backup_dir);
+    // Defense in depth: the listed slug is already canonicalized, but restore must never run on a
+    // name that failed normalization, wherever the id came from.
+    let slug = Slug::derive(&slug, SlugPolicy::Lenient)?
+        .as_str()
+        .to_owned();
+    // Same check-then-create landing as install/adopt: serialize against a concurrent landing of
+    // this slug (see Ctx::skill_landing_lock).
+    let _landing = ctx.skill_landing_lock(&slug)?;
     if skill::get_ci(ctx.db.conn(), &slug)?.is_some() {
         return Err(ErrorCode::SlugConflict.msg().with("slug", slug).into());
     }

@@ -171,6 +171,60 @@ fn restore_copies_into_store_and_rejects_conflict() {
 }
 
 #[test]
+fn poisoned_frontmatter_name_is_normalized_before_restore() {
+    let env = Env::new();
+    let mut ctx = env.ctx();
+
+    // A backup snapshot keeps the skill's raw frontmatter `name`, which is third-party content:
+    // a traversal-shaped name must be normalized, never steer the restore write outside the store.
+    seed_backup(
+        &ctx,
+        "2026-12-02T00-00-00-000Z",
+        "adopt-victim",
+        "../../evil-name",
+        0,
+    );
+    let summary = backups::list_backups(&ctx).unwrap();
+    let id = summary.entries[0].id.clone();
+    assert_eq!(summary.entries[0].slug, "evil-name");
+
+    let row = backups::restore_backup(&mut ctx, &id).unwrap();
+    assert_eq!(row.slug, "evil-name");
+    assert!(ctx.skill_path("evil-name").join("SKILL.md").is_file());
+    assert!(
+        !env.data.join("evil-name").exists(),
+        "restore escaped the store into the data dir"
+    );
+    assert!(
+        !env.tmp.path().join("evil-name").exists(),
+        "restore escaped the data dir entirely"
+    );
+
+    // Human-readable frontmatter names get the same lowercase-dash treatment as any landing.
+    seed_backup(
+        &ctx,
+        "2026-12-03T00-00-00-000Z",
+        "adopt-toolkit",
+        "WeChat MP Toolkit",
+        0,
+    );
+    let summary = backups::list_backups(&ctx).unwrap();
+    let id = summary
+        .entries
+        .iter()
+        .find(|e| e.slug == "wechat-mp-toolkit")
+        .expect("listed slug should be canonical")
+        .id
+        .clone();
+    let row = backups::restore_backup(&mut ctx, &id).unwrap();
+    assert_eq!(row.slug, "wechat-mp-toolkit");
+    assert!(ctx
+        .skill_path("wechat-mp-toolkit")
+        .join("SKILL.md")
+        .is_file());
+}
+
+#[test]
 fn rejects_path_traversal_and_persists_retention_policy() {
     let env = Env::new();
     let mut ctx = env.ctx();
