@@ -172,6 +172,31 @@ jobs:
             echo "::endgroup::"
           done
 
+      # Standalone command line binary, same targets as the GUI bundles. heron-cli is pure Rust
+      # (no Tauri/GTK), so this needs nothing beyond the Rust toolchain. Archived per target so
+      # users can `curl` a CLI without installing the app.
+      - name: Build CLI binaries
+        shell: bash
+        run: |
+          VERSION="${{ steps.meta.outputs.version }}"
+          mkdir -p dist
+          IFS=',' read -ra TARGETS <<< "${{ matrix.targets }}"
+          for target in "${TARGETS[@]}"; do
+            echo "::group::cargo build -p heron-cli --target $target"
+            cargo build --release --locked -p heron-cli --target "$target"
+            echo "::endgroup::"
+            if [ "$(uname -s)" = MINGW* ]; then
+              bin="target/$target/release/heron.exe"
+              out="dist/heron_${VERSION}_${target}.zip"
+              pwsh -NoProfile -Command "Compress-Archive -Path '$bin' -DestinationPath '$out'"
+            else
+              bin="target/$target/release/heron"
+              out="dist/heron_${VERSION}_${target}.tar.gz"
+              tar -C "target/$target/release" -czf "$out" heron
+            fi
+            ls -la "$out"
+          done
+
       # Collect what the updater consumes (.app.tar.gz / .nsis.zip plus their .sig) and the
       # installers humans download (.dmg / .exe). Filenames are preserved: Tauri already encodes
       # the architecture, and latest.json keys off the suffix.
