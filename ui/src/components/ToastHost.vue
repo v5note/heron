@@ -15,9 +15,13 @@ const { t } = useI18n();
 const ICONS: Record<Toast["level"], IconName> = { ok: "check", warn: "alert", error: "alert" };
 
 function run(toast: Toast) {
-  const to = toast.action?.to;
+  const action = toast.action;
   store.dismissToast(toast.id);
-  if (to) void router.push(to);
+  if (action?.onClick) {
+    action.onClick();
+    return;
+  }
+  if (action?.to) void router.push(action.to);
 }
 </script>
 

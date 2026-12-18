@@ -3,6 +3,15 @@
 import { defineStore } from "pinia";
 import { api, onEvent, type AdoptResult, type AppError, type CancelAck, type StartAck } from "../api";
 import { readAutostart, writeAutostart } from "../api/autostart";
+import {
+  checkForUpdate,
+  downloadUpdate,
+  formatUpdaterError,
+  installDownloadedUpdate,
+  installUpdate,
+  isUpdateDownloaded,
+  type UpdateInfo,
+} from "../api/updater";
 import type {
   AgentUnmanagedSkill, AiConfig, AiErrorPayload, AiProgressPayload, AiResultPayload, AppPaths,
   ClientRow, CustomClientInput, DetectedRow, DoctorDone, DoctorProgress, DoctorReport, FavoriteRow,
@@ -31,8 +40,29 @@ export interface Toast {
   id: number;
   level: "ok" | "warn" | "error";
   text: string;
-  /** For toasts that end a long job: the one place the result lives ("查看" → the stream). */
-  action?: { label: string; to: string };
+  /** Optional action button: either navigates to a route (`to`) or runs a callback (`onClick`). */
+  action?: { label: string; to?: string; onClick?: () => void };
+}
+
+export type AppUpdateStatus =
+  | "idle"
+  | "checking"
+  | "up_to_date"
+  | "available"
+  | "downloading"
+  | "ready"
+  | "installing"
+  | "error";
+
+export interface AppUpdateState {
+  status: AppUpdateStatus;
+  info: UpdateInfo | null;
+  downloaded: number;
+  total: number | null;
+  progressPercent: number | null;
+  error: string | null;
+  /** Version for which we already showed the "ready to restart" toast in this session. */
+  notifiedVersion: string | null;
 }
 
 /** The palette id on `<html data-theme>`; light/dark is a second, orthogonal axis (`ColorMode`). */
@@ -116,7 +146,10 @@ const COLOR_MODE_KEY = "heron.colorMode";
 const PROJECTION_MODE_KEY = "heron.projectionMode";
 const AUTO_SCAN_KEY = "heron.autoScan";
 const AUTO_DOCTOR_KEY = "heron.autoDoctor";
+const AUTO_UPDATE_KEY = "heron.autoUpdate";
 const KEEP_LOCAL_KEY = "heron.keepLocalOnUpdate";
+const AUTO_UPDATE_INITIAL_DELAY_MS = 5_000;
+const AUTO_UPDATE_INTERVAL_MS = 6 * 60 * 60 * 1000;
 const SHORTCUTS_KEY = "heron.shortcuts";
 const THEME_IDS: readonly ThemeId[] = ["default", "dusk", "forest-ink", "wanqing"];
 const SCAN_PHASES: readonly string[] = ["prepare", "walk", "parse", "persist", "summary", "done", "canceled"];
@@ -145,6 +178,8 @@ const runWatchdogs: Record<RunKey, number | undefined> = { verify: undefined, do
 // than once (every view guards on `ready`, but App.vue calls it unconditionally on mount), and a
 // machine-wide walk should start exactly once at boot — not again on each re-init.
 let bootScanDone = false;
+let autoUpdateDelayTimer: number | undefined;
+let autoUpdateIntervalTimer: number | undefined;
 let initInFlight: Promise<void> | null = null;
 let starLoadInFlight: Promise<void> | null = null;
 let loadDetectedInFlight: Promise<void> | null = null;
@@ -166,6 +201,22 @@ function initialRun(phase = ""): ActionRun {
     running: false, phase, done: 0, total: 0, percent: null, findings: 0,
     cancelRequested: false, startedAt: 0, flash: null, failed: false, currentRemote: "",
   };
+}
+
+function initialAppUpdate(): AppUpdateState {
+  return {
+    status: "idle",
+    info: null,
+    downloaded: 0,
+    total: null,
+    progressPercent: null,
+    error: null,
+    notifiedVersion: null,
+  };
+}
+
+function inTauriRuntime(): boolean {
+  return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 }
 
 function clamp(value: number, low: number, high: number): number {
@@ -246,12 +297,13 @@ function initialPrefs(): { theme: ThemeId; colorMode: ColorMode } {
  * on-screen state: symlink projection, auto-scan on, auto-doctor off, keep local edits on.
  */
 function initialGeneral(): {
-  projectionMode: ProjectionMode; autoScan: boolean; autoDoctor: boolean; keepLocal: boolean;
+  projectionMode: ProjectionMode; autoScan: boolean; autoDoctor: boolean; autoUpdate: boolean; keepLocal: boolean;
 } {
   return {
     projectionMode: localStorage.getItem(PROJECTION_MODE_KEY) === "copy" ? "copy" : "symlink",
     autoScan: localStorage.getItem(AUTO_SCAN_KEY) !== "0",
     autoDoctor: localStorage.getItem(AUTO_DOCTOR_KEY) === "1",
+    autoUpdate: localStorage.getItem(AUTO_UPDATE_KEY) !== "0",
     keepLocal: localStorage.getItem(KEEP_LOCAL_KEY) !== "0",
   };
 }
@@ -298,6 +350,8 @@ export const useAppStore = defineStore("app", {
      * `false` until then, including in a browser dev session with no Rust host.
      */
     autostart: false,
+    /** Shared application self-update state (background check, silent download, ready-to-restart). */
+    appUpdate: initialAppUpdate(),
     /** What the OS says right now; only consulted while `colorMode` is `system`. */
     systemIsDark: systemPrefersDark(),
     busy: false,
@@ -493,6 +547,207 @@ export const useAppStore = defineStore("app", {
       this.keepLocal = on;
       localStorage.setItem(KEEP_LOCAL_KEY, on ? "1" : "0");
     },
+    setAutoUpdate(on: boolean) {
+      this.autoUpdate = on;
+      localStorage.setItem(AUTO_UPDATE_KEY, on ? "1" : "0");
+      if (on) {
+        this.startAutoUpdateScheduler();
+      } else {
+        this.stopAutoUpdateScheduler();
+      }
+    },
+    stopAutoUpdateScheduler() {
+      if (autoUpdateDelayTimer !== undefined) {
+        clearTimeout(autoUpdateDelayTimer);
+        autoUpdateDelayTimer = undefined;
+      }
+      if (autoUpdateIntervalTimer !== undefined) {
+        clearInterval(autoUpdateIntervalTimer);
+        autoUpdateIntervalTimer = undefined;
+      }
+    },
+    startAutoUpdateScheduler() {
+      if (!this.autoUpdate || !inTauriRuntime()) return;
+      if (autoUpdateDelayTimer !== undefined || autoUpdateIntervalTimer !== undefined) return;
+      autoUpdateDelayTimer = window.setTimeout(() => {
+        autoUpdateDelayTimer = undefined;
+        if (this.autoUpdate) {
+          void this.checkAppUpdate({ silent: true, autoDownload: true });
+        }
+      }, AUTO_UPDATE_INITIAL_DELAY_MS);
+      autoUpdateIntervalTimer = window.setInterval(() => {
+        if (this.autoUpdate) {
+          void this.checkAppUpdate({ silent: true, autoDownload: true });
+        }
+      }, AUTO_UPDATE_INTERVAL_MS);
+    },
+    notifyAppUpdateReady(version: string, force = false) {
+      if (!force && this.appUpdate.notifiedVersion === version) return;
+      this.appUpdate.notifiedVersion = version;
+      this.toast("ok", messageFor("settings.updateReadyToast", { version }), {
+        action: {
+          label: messageFor("settings.restartNow"),
+          onClick: () => void this.applyAppUpdate(),
+        },
+        ms: 15_000,
+      });
+    },
+    async downloadAppUpdateInBackground(silent: boolean): Promise<boolean> {
+      const info = this.appUpdate.info;
+      if (!info) return false;
+      if (isUpdateDownloaded()) {
+        this.appUpdate.status = "ready";
+        this.appUpdate.progressPercent = 100;
+        this.notifyAppUpdateReady(info.version, !silent);
+        return true;
+      }
+      if (this.appUpdate.status === "downloading" || this.appUpdate.status === "installing") {
+        return false;
+      }
+      this.appUpdate.status = "downloading";
+      this.appUpdate.downloaded = 0;
+      this.appUpdate.total = null;
+      this.appUpdate.progressPercent = null;
+      this.appUpdate.error = null;
+      try {
+        const ok = await downloadUpdate((done, total) => {
+          this.appUpdate.downloaded = done;
+          this.appUpdate.total = total;
+          this.appUpdate.progressPercent =
+            total && total > 0 ? Math.min(100, Math.round((done / total) * 100)) : null;
+        });
+        if (!ok) {
+          this.appUpdate.status = "up_to_date";
+          this.appUpdate.info = null;
+          return false;
+        }
+        this.appUpdate.status = "ready";
+        this.appUpdate.progressPercent = 100;
+        this.notifyAppUpdateReady(info.version, !silent);
+        return true;
+      } catch (e) {
+        const detail = formatUpdaterError(e);
+        this.appUpdate.status = "available";
+        this.appUpdate.error = detail || null;
+        if (silent) {
+          console.debug("heron: background update download failed:", e);
+        } else {
+          console.error(e);
+          this.toast(
+            "error",
+            detail ? messageFor("settings.updateInstallFailed", { detail }) : messageFor("settings.updateFailed"),
+          );
+        }
+        return false;
+      }
+    },
+    async checkAppUpdate(options?: { silent?: boolean; autoDownload?: boolean; fromMenu?: boolean }): Promise<UpdateInfo | null> {
+      const silent = options?.silent ?? false;
+      const autoDownload = options?.autoDownload ?? this.autoUpdate;
+      const fromMenu = options?.fromMenu ?? false;
+
+      if (this.appUpdate.status === "installing" || this.appUpdate.status === "checking") {
+        return this.appUpdate.info;
+      }
+      if (this.appUpdate.status === "downloading") {
+        if (!silent && this.appUpdate.info) {
+          this.toast("ok", messageFor("settings.updateAvailableDownloading", { version: this.appUpdate.info.version }));
+        }
+        return this.appUpdate.info;
+      }
+      if (this.appUpdate.status === "ready" && this.appUpdate.info && isUpdateDownloaded()) {
+        if (!silent) {
+          this.notifyAppUpdateReady(this.appUpdate.info.version, true);
+        }
+        return this.appUpdate.info;
+      }
+
+      this.appUpdate.status = "checking";
+      this.appUpdate.error = null;
+      try {
+        const info = await checkForUpdate();
+        if (!info) {
+          this.appUpdate.info = null;
+          this.appUpdate.status = "up_to_date";
+          if (!silent) {
+            this.toast("ok", messageFor("settings.upToDate"));
+          }
+          return null;
+        }
+        this.appUpdate.info = info;
+        if (isUpdateDownloaded()) {
+          this.appUpdate.status = "ready";
+          this.appUpdate.progressPercent = 100;
+          this.notifyAppUpdateReady(info.version, !silent);
+          return info;
+        }
+        this.appUpdate.status = "available";
+        if (autoDownload) {
+          if (!silent) {
+            this.toast("ok", messageFor("settings.updateAvailableDownloading", { version: info.version }));
+          }
+          void this.downloadAppUpdateInBackground(silent);
+          return info;
+        }
+        if (!silent) {
+          if (fromMenu) {
+            this.toast("warn", `${messageFor("settings.updateAvailable")} v${info.version}`, {
+              action: { label: messageFor("nav.settings"), to: "/settings?section=system" },
+              ms: 12_000,
+            });
+          } else {
+            this.toast("ok", `${messageFor("settings.updateAvailable")} v${info.version}`);
+          }
+        }
+        return info;
+      } catch (e) {
+        const detail = formatUpdaterError(e);
+        if (silent) {
+          this.appUpdate.status = this.appUpdate.info ? "available" : "idle";
+          console.debug("heron: silent update check failed:", e);
+        } else {
+          this.appUpdate.status = "error";
+          this.appUpdate.error = detail || null;
+          console.error(e);
+          this.toast(
+            "warn",
+            detail ? messageFor("settings.updateCheckFailed", { detail }) : messageFor("settings.updateFailed"),
+          );
+        }
+        return null;
+      }
+    },
+    async applyAppUpdate(): Promise<void> {
+      if (this.appUpdate.status === "installing") return;
+      const alreadyDownloaded = isUpdateDownloaded();
+      this.appUpdate.error = null;
+      try {
+        if (alreadyDownloaded) {
+          this.appUpdate.status = "installing";
+          await installDownloadedUpdate();
+          return;
+        }
+        this.appUpdate.status = "downloading";
+        this.appUpdate.downloaded = 0;
+        this.appUpdate.total = null;
+        this.appUpdate.progressPercent = null;
+        await installUpdate((done, total) => {
+          this.appUpdate.downloaded = done;
+          this.appUpdate.total = total;
+          this.appUpdate.progressPercent =
+            total && total > 0 ? Math.min(100, Math.round((done / total) * 100)) : null;
+        });
+      } catch (e) {
+        this.appUpdate.status = isUpdateDownloaded() ? "ready" : (this.appUpdate.info ? "available" : "error");
+        const detail = formatUpdaterError(e);
+        this.appUpdate.error = detail || null;
+        this.toast(
+          "error",
+          detail ? messageFor("settings.updateInstallFailed", { detail }) : messageFor("settings.updateFailed"),
+        );
+        console.error(e);
+      }
+    },
     setShortcut(id: ShortcutId, combo: string) {
       const defaults = defaultShortcuts(this.isMac);
       const next = { ...this.shortcutOverrides };
@@ -631,6 +886,7 @@ export const useAppStore = defineStore("app", {
             bootScanDone = true;
             void this.startScan();
           }
+          this.startAutoUpdateScheduler();
         });
       })();
       return initInFlight;

@@ -25,7 +25,6 @@ import {
 } from "@tauri-apps/api/menu";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import pkg from "../package.json";
-import { checkForUpdate, formatUpdaterError } from "./api/updater";
 import { i18n } from "./i18n";
 import { router } from "./router";
 import { useAppStore } from "./stores/app";
@@ -54,27 +53,11 @@ export const actions: Record<string, () => void> = {
   website: () => void openUrl(homepage),
   checkUpdate: async () => {
     const store = useAppStore();
-    try {
-      const update = await checkForUpdate();
-      if (!update) {
-        store.toast("ok", label("settings.upToVersion", { version: pkg.version }));
-        return;
-      }
-      // The menu finds the release; installing it stays the Settings page's job, so the progress bar
-      // and the relaunch confirmation are not duplicated here. A failed check is a warn, not an
-      // error — same as the page, because in a dev build there is simply no update feed.
-      store.toast("warn", `${label("settings.updateAvailable")} ${update.version}`, {
-        action: { label: label("nav.settings"), to: "/settings" },
-        ms: 12_000,
-      });
-    } catch (e) {
-      console.error(e);
-      const detail = formatUpdaterError(e);
-      store.toast(
-        "warn",
-        detail ? label("settings.updateCheckFailed", { detail }) : label("settings.updateFailed"),
-      );
-    }
+    await store.checkAppUpdate({
+      silent: false,
+      autoDownload: store.autoUpdate,
+      fromMenu: true,
+    });
   },
 };
 

@@ -461,7 +461,26 @@ async function winClose() {
             <span class="health-dot" :class="gitState" />
             <span :class="gitState === 'bad' ? 'tone-bad' : ''">{{ gitLabel }}</span>
           </button>
-          <span class="rail-ver" :title="t('shell.appVersion', { version: appVersion })">v{{ appVersion }}</span>
+          <button
+            v-if="store.appUpdate.status === 'ready' && store.appUpdate.info"
+            type="button"
+            class="rail-ver-ready"
+            :title="t('shell.updateReadyHint', { version: store.appUpdate.info.version })"
+            @click="store.applyAppUpdate()"
+          >
+            <span class="update-dot" aria-hidden="true" />
+            <span>{{ t("shell.updateReadyPill") }}</span>
+          </button>
+          <button
+            v-else-if="store.appUpdate.status === 'downloading' && store.appUpdate.info"
+            type="button"
+            class="rail-ver rail-ver-btn"
+            :title="t('shell.updateDownloadingHint', { version: store.appUpdate.info.version, progress: store.appUpdate.progressPercent !== null ? `${store.appUpdate.progressPercent}%` : '…' })"
+            @click="go('/settings?section=system')"
+          >
+            ↓ {{ store.appUpdate.progressPercent !== null ? `${store.appUpdate.progressPercent}%` : "…" }}
+          </button>
+          <span v-else class="rail-ver" :title="t('shell.appVersion', { version: appVersion })">v{{ appVersion }}</span>
           <button
             type="button"
             class="rail-theme-btn"
@@ -815,6 +834,36 @@ async function winClose() {
   font-size: 10.5px;
   color: var(--faint);
   white-space: nowrap;
+}
+.rail-ver-btn {
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 99px;
+  color: var(--accent);
+  background: var(--accent-weak);
+}
+.rail-ver-ready {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 99px;
+  background: var(--accent);
+  color: #ffffff;
+  font-size: 10.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  transition: filter 140ms var(--ease);
+}
+.rail-ver-ready:hover { filter: brightness(1.08); }
+.update-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #ffffff;
+  flex: none;
 }
 .rail-theme-btn {
   width: 22px;

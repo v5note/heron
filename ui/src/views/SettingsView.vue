@@ -11,7 +11,7 @@ import type {
   BackupsSummary, CliProviderStatus, ProviderHealth, ProxyConfig, PruneReport, PruneRequest,
   TrashEntry, TrashPreview,
 } from "../api/types";
-import { checkForUpdate, formatUpdaterError, installUpdate, type UpdateInfo } from "../api/updater";
+
 import { setLocale } from "../i18n";
 import { useAppStore, type ThemeId } from "../stores/app";
 import { displayPath } from "../utils/paths";
@@ -178,10 +178,29 @@ async function testAiConnection() {
 
 
 
-const update = ref<UpdateInfo | null>(null);
-const checkedUpToDate = ref(false);
-const checking = ref(false);
-const progress = ref<string | null>(null);
+const update = computed(() => store.appUpdate.info);
+const updateStatus = computed(() => store.appUpdate.status);
+const checkedUpToDate = computed(() => store.appUpdate.status === "up_to_date");
+const checking = computed(() => store.appUpdate.status === "checking");
+const updateProgressText = computed(() => {
+  const pct = store.appUpdate.progressPercent;
+  return pct !== null ? `${pct}%` : "…";
+});
+const updateActionBusy = computed(
+  () => store.appUpdate.status === "downloading" || store.appUpdate.status === "installing",
+);
+const updateActionLabel = computed(() => {
+  if (store.appUpdate.status === "downloading") {
+    return t("settings.updateDownloadingShort", { progress: updateProgressText.value });
+  }
+  if (store.appUpdate.status === "installing") {
+    return t("settings.installingUpdate");
+  }
+  if (store.appUpdate.status === "ready") {
+    return t("settings.restartToUpdate");
+  }
+  return t("settings.installUpdate");
+});
 // 代理配置：包含用户保存的地址、是否启用以及实际生效的地址
 const proxyInput = ref("");
 const proxyConfig = ref<ProxyConfig>({ url: null, enabled: true, current: null });
@@ -857,42 +876,11 @@ function openReleaseNotes(tab?: ReleaseNotesTab) {
 }
 
 async function checkUpdate() {
-  checking.value = true;
-  try {
-    update.value = await checkForUpdate();
-    checkedUpToDate.value = !update.value;
-    store.toast(
-      "ok",
-      update.value ? `${t("settings.updateAvailable")} v${update.value.version}` : t("settings.upToDate"),
-    );
-  } catch (e) {
-    // A failed check must never look like a failed app: report the actual reason and move on.
-    const detail = formatUpdaterError(e);
-    store.toast(
-      "warn",
-      detail ? t("settings.updateCheckFailed", { detail }) : t("settings.updateFailed"),
-    );
-    console.error(e);
-  } finally {
-    checking.value = false;
-  }
+  await store.checkAppUpdate({ silent: false, autoDownload: store.autoUpdate });
 }
 
 async function applyUpdate() {
-  try {
-    progress.value = "…";
-    await installUpdate((done, total) => {
-      progress.value = total ? `${Math.round((done / total) * 100)}%` : "…";
-    });
-  } catch (e) {
-    progress.value = null;
-    const detail = formatUpdaterError(e);
-    store.toast(
-      "error",
-      detail ? t("settings.updateInstallFailed", { detail }) : t("settings.updateFailed"),
-    );
-    console.error(e);
-  }
+  await store.applyAppUpdate();
 }
 
 onMounted(async () => {
@@ -1232,6 +1220,22 @@ onBeforeUnmount(stopRecording);
                   :aria-checked="store.keepLocal"
                   :aria-label="t('settings.keepLocal')"
                   @click="store.setKeepLocal(!store.keepLocal)"
+                />
+              </div>
+
+              <div class="inset-row">
+                <div class="row-info">
+                  <div class="row-name">{{ t("settings.autoUpdate") }}</div>
+                  <div class="row-meta">{{ t("settings.autoUpdateHint") }}</div>
+                </div>
+                <button
+                  type="button"
+                  class="native-switch"
+                  :class="{ on: store.autoUpdate }"
+                  role="switch"
+                  :aria-checked="store.autoUpdate"
+                  :aria-label="t('settings.autoUpdate')"
+                  @click="store.setAutoUpdate(!store.autoUpdate)"
                 />
               </div>
 
@@ -2078,7 +2082,10 @@ onBeforeUnmount(stopRecording);
                 <div class="row-info">
                   <div class="row-name">{{ t("settings.updates") }}</div>
                   <div class="row-meta">
-                    <span v-if="update">{{ t("settings.updateAvailable") }} v{{ update.version }}</span>
+                    <span v-if="update && updateStatus === 'ready'">{{ t("settings.updateReady", { version: update.version }) }}</span>
+                    <span v-else-if="update && updateStatus === 'downloading'">{{ t("settings.updateDownloading", { version: update.version, progress: updateProgressText }) }}</span>
+                    <span v-else-if="updateStatus === 'installing'">{{ t("settings.installingUpdate") }}</span>
+                    <span v-else-if="update">{{ t("settings.updateAvailable") }} v{{ update.version }}</span>
                     <span v-else-if="checkedUpToDate">{{ t("settings.upToVersion", { version: currentVersion }) }}</span>
                     <span v-else>{{ t("settings.currentVersion", { version: currentVersion }) }}</span>
                   </div>
@@ -2090,8 +2097,8 @@ onBeforeUnmount(stopRecording);
                   <button v-if="!update" type="button" class="btn sm" :disabled="checking" @click="checkUpdate">
                     {{ t("settings.checkUpdate") }}
                   </button>
-                  <button v-else type="button" class="btn sm accent" :disabled="!!progress" @click="applyUpdate">
-                    {{ progress ?? t("settings.installUpdate") }}
+                  <button v-else type="button" class="btn sm accent" :disabled="updateActionBusy" @click="applyUpdate">
+                    {{ updateActionLabel }}
                   </button>
                 </div>
               </div>
@@ -2501,10 +2508,10 @@ onBeforeUnmount(stopRecording);
             v-if="update && releaseNotesTab === 'available'"
             type="button"
             class="btn accent"
-            :disabled="!!progress"
+            :disabled="updateActionBusy"
             @click="applyUpdate"
           >
-            {{ progress ?? t("settings.installUpdate") }}
+            {{ updateActionLabel }}
           </button>
         </div>
       </div>
