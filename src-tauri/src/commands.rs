@@ -610,7 +610,8 @@ pub(crate) fn custom_client_add(
     input: heron_service::clients::CustomClientInput,
 ) -> Result<heron_store::models::ClientRow, Msg> {
     let mut ctx = state.ctx.lock().unwrap();
-    heron_service::clients::add_custom_client(&mut ctx.db, &state.home, input).map_err(err)
+    let store = ctx.dirs.store();
+    heron_service::clients::add_custom_client(&mut ctx.db, &state.home, &store, input).map_err(err)
 }
 
 #[tauri::command]
@@ -620,7 +621,9 @@ pub(crate) fn custom_client_update(
     input: heron_service::clients::CustomClientInput,
 ) -> Result<heron_store::models::ClientRow, Msg> {
     let mut ctx = state.ctx.lock().unwrap();
-    heron_service::clients::update_custom_client(&mut ctx.db, &state.home, &id, input).map_err(err)
+    let store = ctx.dirs.store();
+    heron_service::clients::update_custom_client(&mut ctx.db, &state.home, &store, &id, input)
+        .map_err(err)
 }
 
 #[tauri::command]

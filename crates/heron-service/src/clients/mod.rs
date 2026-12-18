@@ -602,7 +602,12 @@ fn title_case_slug(slug: &str) -> String {
 }
 
 /// Register a custom Agent directory (`is_custom = true`) and create its `<id>:global` target.
-pub fn add_custom_client(db: &mut Db, home: &Path, input: CustomClientInput) -> Result<ClientRow> {
+pub fn add_custom_client(
+    db: &mut Db,
+    home: &Path,
+    store_root: &Path,
+    input: CustomClientInput,
+) -> Result<ClientRow> {
     let display_name = input.display_name.trim().to_owned();
     if display_name.is_empty() {
         return Err(heron_core::ErrorCode::SlugInvalid
@@ -631,7 +636,7 @@ pub fn add_custom_client(db: &mut Db, home: &Path, input: CustomClientInput) -> 
             .into());
     }
 
-    let resolved = resolve_custom_skills_path(&input.skills_path, home)?;
+    let resolved = resolve_custom_skills_path(&input.skills_path, home, store_root)?;
     let link_modes = normalize_link_modes(input.link_modes);
     let row = ClientRow {
         id: id.clone(),
@@ -679,6 +684,7 @@ pub fn add_custom_client(db: &mut Db, home: &Path, input: CustomClientInput) -> 
 pub fn update_custom_client(
     db: &mut Db,
     home: &Path,
+    store_root: &Path,
     id: &str,
     input: CustomClientInput,
 ) -> Result<ClientRow> {
@@ -701,7 +707,7 @@ pub fn update_custom_client(
             .with("field", "displayName")
             .into());
     }
-    let resolved = resolve_custom_skills_path(&input.skills_path, home)?;
+    let resolved = resolve_custom_skills_path(&input.skills_path, home, store_root)?;
     let link_modes = if input.link_modes.is_empty() {
         existing.link_modes.clone()
     } else {
@@ -770,7 +776,7 @@ pub fn remove_custom_client(ctx: &mut crate::Ctx, id: &str) -> Result<()> {
     Ok(())
 }
 
-fn resolve_custom_skills_path(raw: &str, home: &Path) -> Result<String> {
+fn resolve_custom_skills_path(raw: &str, home: &Path, store_root: &Path) -> Result<String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return Err(heron_core::ErrorCode::Internal
@@ -780,7 +786,10 @@ fn resolve_custom_skills_path(raw: &str, home: &Path) -> Result<String> {
     }
     let expanded = heron_platform::probe::expand_platform_path(trimmed, home);
     let norm = heron_platform::paths::normalize(&expanded);
-    let store = heron_platform::paths::normalize(&home.join(".heron").join("skills"));
+    // The guard must use the *configured* store: with a data-dir override the store lives nowhere
+    // near home, so a home-derived guess would both let the real store through (self-scan and
+    // self-project loop) and refuse an innocent `~/.heron/skills` that is not our store.
+    let store = heron_platform::paths::normalize(store_root);
     if heron_platform::paths::is_same_or_inside(&store, &norm) {
         return Err(heron_core::ErrorCode::SafetyRefused
             .msg()

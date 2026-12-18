@@ -484,12 +484,14 @@ fn custom_client_crud_and_builtin_protection() {
     let db = Db::open(&dirs.db_path()).unwrap();
     let mut ctx = crate::Ctx::new(dirs, db, "cli");
     bootstrap(&mut ctx.db, home).unwrap();
+    let store = ctx.dirs.store();
 
     let custom_dir = home.join(".windsurf/skills");
     std::fs::create_dir_all(&custom_dir).unwrap();
     let created = add_custom_client(
         &mut ctx.db,
         home,
+        &store,
         CustomClientInput {
             id: None,
             display_name: "Windsurf".to_owned(),
@@ -509,6 +511,7 @@ fn custom_client_crud_and_builtin_protection() {
     let dup = add_custom_client(
         &mut ctx.db,
         home,
+        &store,
         CustomClientInput {
             id: Some("windsurf".into()),
             display_name: "Windsurf 2".into(),
@@ -523,6 +526,7 @@ fn custom_client_crud_and_builtin_protection() {
     let updated = update_custom_client(
         &mut ctx.db,
         home,
+        &store,
         "windsurf",
         CustomClientInput {
             id: None,
@@ -545,4 +549,51 @@ fn custom_client_crud_and_builtin_protection() {
     assert!(target::get(ctx.db.conn(), "windsurf:global")
         .unwrap()
         .is_none());
+}
+
+/// The store guard must follow the *configured* store. A custom data directory means the library
+/// lives nowhere near home, so `~/.heron/skills` is just another folder — while the real store
+/// still has to be refused, or a client pointed at it would scan and project into the library.
+#[test]
+fn store_guard_follows_the_configured_data_dir() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let data = tmp.path().join("elsewhere");
+    std::fs::create_dir_all(&home).unwrap();
+    let dirs =
+        heron_platform::dirs::Dirs::resolve_with_override("heron-test", Some(&data)).unwrap();
+    dirs.ensure().unwrap();
+    let db = Db::open(&dirs.db_path()).unwrap();
+    let mut ctx = crate::Ctx::new(dirs, db, "cli");
+    bootstrap(&mut ctx.db, &home).unwrap();
+    let store = ctx.dirs.store();
+    std::fs::create_dir_all(&store).unwrap();
+
+    let err = add_custom_client(
+        &mut ctx.db,
+        &home,
+        &store,
+        CustomClientInput {
+            id: Some("lookalike".into()),
+            display_name: "Lookalike".into(),
+            skills_path: home.join(".heron/skills").to_string_lossy().into_owned(),
+            link_modes: vec![],
+        },
+    )
+    .expect("~/.heron/skills is not the store when the data dir is relocated");
+    assert_eq!(err.id, "lookalike");
+
+    let err = add_custom_client(
+        &mut ctx.db,
+        &home,
+        &store,
+        CustomClientInput {
+            id: Some("selfloop".into()),
+            display_name: "Self Loop".into(),
+            skills_path: store.to_string_lossy().into_owned(),
+            link_modes: vec![],
+        },
+    )
+    .unwrap_err();
+    assert_eq!(err.code(), "E_SAFETY_REFUSED");
 }
