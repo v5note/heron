@@ -428,6 +428,8 @@ pub fn find_in_path(binary: &str) -> Option<PathBuf> {
         return Some(direct);
     }
 
+    // `mut` is only exercised on macOS below, where GUI apps may inherit a minimal PATH.
+    #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
     let mut search_dirs: Vec<PathBuf> = std::env::var_os("PATH")
         .map(|p| std::env::split_paths(&p).collect())
         .unwrap_or_default();
