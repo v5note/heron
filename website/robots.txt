@@ -1,0 +1,5 @@
+User-agent: *
+Allow: /
+Disallow: /drafts/
+
+Sitemap: https://heron.v5ai.xin/sitemap.xml

@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"
+        xmlns:image="http://www.google.com/schemas/sitemap-image/1.1"
+        xmlns:video="http://www.google.com/schemas/sitemap-video/1.1">
+  <url>
+    <loc>https://heron.v5ai.xin/</loc>
+    <lastmod>2026-12-21</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>1.0</priority>
+    <image:image>
+      <image:loc>https://heron.v5ai.xin/assets/promo-cover-landscape.png</image:loc>
+      <image:title>Heron 苍鹭 — AI 驱动的跨平台 Agent Skill 管理器</image:title>
+    </image:image>
+    <image:image>
+      <image:loc>https://heron.v5ai.xin/assets/v2-graph-light.webp</image:loc>
+      <image:title>Heron 关系星图界面</image:title>
+    </image:image>
+    <video:video>
+      <video:thumbnail_loc>https://heron.v5ai.xin/assets/promo-cover-landscape.png</video:thumbnail_loc>
+      <video:title>Heron 苍鹭产品宣传片 — 24 秒看懂 Agent Skill 单一真实源</video:title>
+      <video:description>从散落重复的隐藏目录，到一键收拢、关系星图投影、6 大市场安装与三方合并升级，全流程实机演示。</video:description>
+      <video:content_loc>https://heron.v5ai.xin/assets/promo-24s.mp4</video:content_loc>
+      <video:duration>24</video:duration>
+    </video:video>
+  </url>
+</urlset>

@@ -1,0 +1,34 @@
+# Heron 苍鹭 (Heron Skill Manager)
+
+> Cross-platform local Agent Skill Manager (Rust + Tauri 2 + CLI) with a built-in Heron AI capability layer. Consolidates skills scattered across 13+ AI coding clients into a single Git-managed source of truth (`~/.heron/skills/`).
+
+- Website: https://heron.v5ai.xin/
+- GitHub Repository: https://github.com/v5note/heron
+- Releases & Downloads: https://github.com/v5note/heron/releases/latest
+- License: MIT
+- Latest Version: v0.3.0
+- Platforms: macOS 12+ (Apple Silicon & Intel), Windows 10/11 x64, Linux x64
+
+## Core Capabilities
+
+- **Single Source of Truth**: Scans local AI coding clients, backs up existing files first, deduplicates with Blake3 hashing, and stores each skill as an independent Git repository in `~/.heron/skills/<slug>/.git`.
+- **Heron AI (v0.3)**: Read-only `heron-ai` layer supporting HTTP LLMs and local CLI Agents under strict **Plan → Preview → Apply** confirmation:
+  - Universal AI Install & Create (`heron ai install <url|zip|prompt>`)
+  - Dual-Layer Security Audit & Conflict Doctor (`heron ai audit --all`)
+  - AI 3-Way Git Conflict Merge (`heron resolve <slug> --take ai`)
+  - Token Optimization (`heron ai optimize <slug> --dry-run`)
+  - Semantic Search Summaries & Inbox Consolidation Plan (`heron ai discover plan --dry-run`)
+  - Project Tech-Stack Skill Recommendation (`heron ai recommend --dir . --apply`)
+- **4 Cross-Platform Projection Modes**: `symlink` (macOS/Linux), `junction` (Windows, no admin required), `pointer` (proxy `SKILL.md`), and `copy` (drift-guarded managed copy).
+- **3-Way Git Upgrades & Team Lockfile**: Uses `git merge-tree --write-tree` for upgrades without losing local prompt edits; supports exact-tag `heron rollback` and portable `heron.lock` export/apply.
+- **6 Integrated Marketplaces**: skills.sh, ClawHub, Qoder, SkillHub, ModelScope, SkillsMP, plus direct GitHub / GitLab / Monorepo subdirectory installs.
+
+## Supported AI Coding Clients (13 Built-in + Custom Agents)
+
+Claude Code, Codex, Cursor, Trae, Trae CN, Qoder, WorkBuddy, Cline, GitHub Copilot, Grok Build, Antigravity, opencode, Agents (`.agents`), plus user-defined custom agents.
+
+## Documentation
+
+- User Guide: https://github.com/v5note/heron/blob/main/docs/GUIDE.md
+- CLI Reference: https://github.com/v5note/heron/blob/main/docs/REFERENCE.md
+- Signing & Verification: https://github.com/v5note/heron/blob/main/docs/SIGNING.md

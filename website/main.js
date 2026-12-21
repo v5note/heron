@@ -323,8 +323,23 @@
     }
   }
 
+  const PAGE_META = {
+    zh: {
+      title: 'Heron 苍鹭 — AI 驱动的跨平台 Agent Skill 管理器 | 单一真实源',
+      description: 'Heron 苍鹭是一款开源跨平台本地 Agent Skill 管理器（Rust + Tauri 2）。扫描本机 Claude Code、Cursor、Codex、Cline、Copilot、Antigravity 等 13 款 AI 编码客户端与自定义 Agent，收拢至受 Git 管理的单一真实源；内置 Heron AI 提供万能安装、双层安全审计、AI 三路冲突合并、Token 瘦身与项目技术栈推荐。',
+    },
+    en: {
+      title: 'Heron — AI-Powered Cross-Platform Agent Skill Manager | Single Source of Truth',
+      description: 'Heron is an open-source local Agent Skill Manager (Rust + Tauri 2) that consolidates skills across 13+ AI coding clients (Claude Code, Cursor, Codex, Cline, Copilot, Antigravity) into one Git-managed source of truth, powered by Heron AI.',
+    },
+  };
+
   function applyLang() {
     html.lang = lang === 'zh' ? 'zh-CN' : 'en';
+    const meta = PAGE_META[lang] || PAGE_META.zh;
+    document.title = meta.title;
+    const descEl = document.querySelector('meta[name="description"]');
+    if (descEl) descEl.setAttribute('content', meta.description);
     document.getElementById('langToggle').textContent = lang === 'zh' ? 'EN' : '中';
     document.querySelectorAll('[data-i18n]').forEach((el) => {
       const k = el.dataset.i18n;
@@ -630,12 +645,18 @@
     }
   });
 
-  // Init
-  updateShowcase();
-  updateFlow();
-  updateCli();
-  updateVideoNote();
-  updateDownloadUI();
+  // Init (support ?lang=en or ?lang=zh)
+  const urlLang = new URLSearchParams(window.location.search).get('lang');
+  if (urlLang === 'en') {
+    lang = 'en';
+    applyLang();
+  } else {
+    updateShowcase();
+    updateFlow();
+    updateCli();
+    updateVideoNote();
+    updateDownloadUI();
+  }
   detectPlatform().then((platform) => {
     if (platform && KF_PLATFORM_MAP[platform]) {
       detectedPlatform = platform;

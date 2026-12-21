@@ -1,0 +1,19 @@
+{
+  "name": "Heron 苍鹭 — AI 驱动的 Agent Skill 管理器",
+  "short_name": "Heron 苍鹭",
+  "description": "跨平台本地 Agent Skill 管理器（Rust + Tauri 2），扫描 13 款 AI 编码客户端收拢至受 Git 管理的单一真实源，内置 Heron AI 能力层。",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#f0a875",
+  "lang": "zh-CN",
+  "icons": [
+    {
+      "src": "./assets/heron-icon.png",
+      "sizes": "1024x1024",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}

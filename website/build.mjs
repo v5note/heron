@@ -37,6 +37,8 @@ async function buildHtml() {
   return Buffer.byteLength(out);
 }
 
+const STATIC_ROOT_FILES = ['robots.txt', 'sitemap.xml', 'llms.txt', 'site.webmanifest'];
+
 async function buildAssets() {
   // CSS / JS：esbuild 压缩
   await build({
@@ -54,6 +56,13 @@ async function buildAssets() {
     target: ['es2020'],
     logLevel: 'silent',
   });
+  // SEO 与站点元数据静态文件：原样复制到 dist 根目录
+  for (const f of STATIC_ROOT_FILES) {
+    const srcPath = join(root, f);
+    if (existsSync(srcPath)) {
+      cpSync(srcPath, join(dist, f));
+    }
+  }
   // 静态资源：原样复制（drafts 为内部设计草稿，不进入部署产物）
   if (existsSync(join(root, 'assets'))) {
     cpSync(join(root, 'assets'), join(dist, 'assets'), { recursive: true });
@@ -95,7 +104,9 @@ if (!watchMode) {
       }
     }, 100);
   };
-  for (const f of ['index.html', 'styles.css', 'main.js']) {
-    watch(join(root, f), { persistent: true }, (event) => rebuild(event));
+  for (const f of ['index.html', 'styles.css', 'main.js', ...STATIC_ROOT_FILES]) {
+    if (existsSync(join(root, f))) {
+      watch(join(root, f), { persistent: true }, (event) => rebuild(event));
+    }
   }
 }
