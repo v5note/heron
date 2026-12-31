@@ -134,7 +134,6 @@
         <a href="#features" data-i18n="nav.features">核心能力</a>
         <a href="#clients" data-i18n="nav.clients">13 款客户端</a>
         <a href="#download" data-i18n="nav.downloadLink">CLI &amp; 下载</a>
-        <a href="#feedback" data-i18n="nav.feedback">留言反馈</a>
       </nav>
 
       <div class="nav-controls">
@@ -715,18 +714,6 @@
         </p>
       </div>
     </section>
-
-    <!-- Section 7: Feedback & Issue Collection -->
-    <section id="feedback" class="sec-band">
-      <div class="wrap">
-        <div class="sec-head">
-          <div class="kicker mono">07 · FEEDBACK &amp; ISSUES</div>
-          <h2 class="sec-title" data-i18n="feedback.title">留言评价与问题反馈</h2>
-          <p class="sec-desc" data-i18n="feedback.desc">欢迎分享使用体验、提交 Bug 或功能建议，支持直接粘贴截图；所有公开留言经审核后展示。</p>
-        </div>
-        <div id="kf-feedback"></div>
-      </div>
-    </section>
   </main>
 
   <footer class="site-footer">
@@ -751,18 +738,5 @@
   <div class="toast mono" id="toast" role="status" aria-live="polite"></div>
 
   <script src="./main.js"></script>
-  <!-- 官网留言与问题收集组件 (Shadow DOM 样式隔离，不影响站点样式) -->
-  <script
-    id="kf-feedback-script"
-    defer
-    src="https://kingfisher-api.v5ai.xin/v1/feedback/widget.js"
-    data-site-key="heron_website"
-    data-mount="#kf-feedback"
-    data-page-path="*"
-    data-theme="light"
-    data-lang="zh-CN"
-  ></script>
-  <!-- 浏览监测 -->
-  <script defer src="https://kingfisher-api.v5ai.xin/v1/collect/probe.js" data-site-key="heron_website"></script>
 </body>
 </html>

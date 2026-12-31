@@ -8,9 +8,16 @@
     "build": "node build.mjs",
     "dev": "node build.mjs --watch",
     "clean": "rm -rf dist",
-    "serve": "python3 -m http.server 8080 --directory dist"
+    "serve": "python3 -m http.server 8080 --directory dist",
+    "deploy": "node build.mjs && bubo-deploy"
+  },
+  "bubo": {
+    "endpoint": "https://bubo-admin.v5ai.xin",
+    "site": "heron_website",
+    "dir": "dist"
   },
   "devDependencies": {
+    "@v5ai/bubo-deploy": "^0.1.2",
     "esbuild": "^0.25.0",
     "html-minifier-terser": "^7.2.0"
   }

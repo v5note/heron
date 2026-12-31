@@ -136,7 +136,6 @@
       'nav.features': 'Features',
       'nav.clients': '13 Clients',
       'nav.downloadLink': 'CLI & Download',
-      'nav.feedback': 'Feedback',
       'nav.cta': 'Download',
       'hero.badge': 'v0.3.0 Released · Introducing Heron AI · macOS / Windows / Linux',
       'hero.title': 'One Source of Truth<br />for <span class="title-mark">Every</span> Agent Skill',
@@ -244,8 +243,6 @@
       'dl.cliWin': 'Windows CLI →',
       'dl.cliLinux': 'Linux CLI →',
       'dl.note': 'Prerequisite: <strong>Git 2.38+</strong>. On first launch, right-click → Open on macOS or click "More info → Run anyway" on Windows. From v0.3.0 onward, updates download silently in the background via Kingfisher and are verified with <strong>minisign</strong> (<a href="https://github.com/v5note/heron/blob/main/docs/SIGNING.md" target="_blank" rel="noopener">Signing Docs</a>).',
-      'feedback.title': 'Comments & Issue Feedback',
-      'feedback.desc': 'Share your experience, report bugs, or suggest features—paste screenshots directly. Public posts appear after moderation.',
       'footer.sub': 'MIT Open Source · AI-powered single source of truth for Agent Skills',
     },
   };
@@ -337,21 +334,6 @@
     },
   };
 
-  function syncFeedbackWidget() {
-    const theme = html.getAttribute('data-color-mode') === 'dark' ? 'dark' : 'light';
-    const nextLang = lang === 'zh' ? 'zh-CN' : 'en';
-    const scriptEl = document.getElementById('kf-feedback-script');
-    if (scriptEl) {
-      scriptEl.setAttribute('data-theme', theme);
-      scriptEl.setAttribute('data-lang', nextLang);
-    }
-    window.dispatchEvent(
-      new CustomEvent('kf-feedback:config', {
-        detail: { theme, lang: nextLang },
-      })
-    );
-  }
-
   function applyLang() {
     html.lang = lang === 'zh' ? 'zh-CN' : 'en';
     const meta = PAGE_META[lang] || PAGE_META.zh;
@@ -372,7 +354,6 @@
     updateCli();
     updateVideoNote();
     updateDownloadUI();
-    syncFeedbackWidget();
   }
 
   // Event listeners
@@ -389,7 +370,6 @@
     const next = html.getAttribute('data-color-mode') === 'dark' ? 'light' : 'dark';
     html.setAttribute('data-color-mode', next);
     updateShowcase();
-    syncFeedbackWidget();
   });
 
   document.getElementById('langToggle').addEventListener('click', () => {
